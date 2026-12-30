@@ -845,7 +845,13 @@ impl World {
                         _ => "rateLimited",
                     };
                     let reply = Self::problem(status, kind, retry.as_deref());
-                    return Self::cut(reply, inner.stall_errors);
+                    let stall = inner.stall_errors;
+                    drop(inner);
+                    // Held here, not even its headers were sent.
+                    if self.pause(Stage::NewOrder, &name).is_none() {
+                        return Reply::Hang;
+                    }
+                    return Self::cut(reply, stall);
                 }
                 let order = Order {
                     name: name.clone(),

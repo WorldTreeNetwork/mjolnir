@@ -90,6 +90,13 @@ pub enum ProducedBy {
 }
 
 impl ProducedBy {
+    fn parse(word: &str) -> Self {
+        match word {
+            "adopted" => Self::Adopted,
+            word => Authority::parse(word).map_or(Self::Unknown, Self::By),
+        }
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::By(authority) => authority.as_str(),
@@ -359,11 +366,7 @@ pub fn produced_by(root: &Path, name: &str, leaf_sha256: &str) -> ProducedBy {
         .rev()
         .find(|leaf| leaf.sha256 == leaf_sha256)
         .map(|leaf| leaf.by);
-    match word.as_deref() {
-        Some("adopted") => ProducedBy::Adopted,
-        Some(word) => Authority::parse(word).map_or(ProducedBy::Unknown, ProducedBy::By),
-        None => ProducedBy::Unknown,
-    }
+    word.map_or(ProducedBy::Unknown, |word| ProducedBy::parse(&word))
 }
 
 /// Add the entry of a leaf about to be stored. Of the entries there, only the
@@ -380,7 +383,13 @@ fn record_leaf(
     leaf: Leaf,
 ) -> Result<(), StoreError> {
     let mut leaves = read_leaves(root, name)?;
-    leaves.retain(|entry| Some(entry.sha256.as_str()) == in_place && entry.sha256 != leaf.sha256);
+    // An entry whose word says nothing is not kept either. It can be of any
+    // length, and with it the record could be too long to be read back.
+    leaves.retain(|entry| {
+        Some(entry.sha256.as_str()) == in_place
+            && entry.sha256 != leaf.sha256
+            && ProducedBy::parse(&entry.by) != ProducedBy::Unknown
+    });
     leaves.truncate(PROVENANCE_ENTRIES - 1);
     leaves.push(leaf);
     let bytes = serde_json::to_vec(&ProvenanceFile { v: 1, leaves })
@@ -638,6 +647,7 @@ pub(crate) mod fault {
 
     thread_local! {
         static PLANTED: RefCell<Vec<(&'static str, String)>> = const { RefCell::new(Vec::new()) };
+        static ONCE: RefCell<Vec<(&'static str, String)>> = const { RefCell::new(Vec::new()) };
     }
 
     /// Until [`clear`], `step` fails for every path that ends in `end`.
@@ -645,8 +655,19 @@ pub(crate) mod fault {
         PLANTED.with_borrow_mut(|planted| planted.push((step, end.to_owned())));
     }
 
+    /// The same for the next time only.
+    pub fn plant_once(step: &'static str, end: &str) {
+        ONCE.with_borrow_mut(|planted| planted.push((step, end.to_owned())));
+    }
+
+    /// How many of those have not happened.
+    pub fn left() -> usize {
+        ONCE.with_borrow(Vec::len)
+    }
+
     pub fn clear() {
         PLANTED.with_borrow_mut(Vec::clear);
+        ONCE.with_borrow_mut(Vec::clear);
     }
 
     thread_local! {
@@ -667,7 +688,13 @@ pub(crate) mod fault {
                 .iter()
                 .any(|(at, end)| *at == step && path.ends_with(end))
         });
-        if hit {
+        let once = ONCE.with_borrow_mut(|planted| {
+            let at = planted
+                .iter()
+                .position(|(at, end)| *at == step && path.ends_with(end));
+            at.map(|at| planted.remove(at))
+        });
+        if hit || once.is_some() {
             return Err(std::io::Error::other(format!("planted: {step}")));
         }
         Ok(())
@@ -914,10 +941,52 @@ mod tests {
         fs::write(provenance_path(root, name), "{").unwrap();
         let (newer, _) = put(&pem_dated(2034), Authority::Request).unwrap();
         assert_eq!(newer.produced_by, produced_by(root, name, &newer.sha256));
+        // The record's own sync fails and the one after the bundle does not:
+        // that one is of the same directory, and both files are durable.
+        fault::plant_once("sync", name);
+        let (last, durable) = put(&pem_dated(2035), Authority::Http01).unwrap();
+        assert!(durable, "the second sync succeeded");
+        assert_eq!(fault::left(), 0, "the first one failed");
+        assert_eq!(last.produced_by, produced_by(root, name, &last.sha256));
         // A directory in its place takes no record.
         fs::remove_file(provenance_path(root, name)).unwrap();
         fs::create_dir(provenance_path(root, name)).unwrap();
-        assert!(put(&pem_dated(2035), Authority::Request).is_err());
+        assert!(put(&pem_dated(2036), Authority::Request).is_err());
+    }
+
+    /// The entry of the bundle in place has a word nobody knows, of almost the
+    /// length a record may have. With it the next record could not be read.
+    #[test]
+    fn tg19_an_entry_that_says_nothing_does_not_cost_the_next_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let name = "a.example.com";
+        let lock = StoreLock::try_take(root).unwrap().unwrap();
+        let put = |pem: &[u8]| {
+            let now = SystemTime::now();
+            store_bundle(&lock, root, name, pem, None, Authority::Request, now).unwrap()
+        };
+        let (old, _) = put(&pem_dated(2030));
+        let mut file = serde_json::json!({"v": 1, "leaves": [
+            {"sha256": old.sha256, "by": "", "stored_unix": 1}
+        ]});
+        let bare = file.to_string().len();
+        file["leaves"][0]["by"] = "x".repeat(PROVENANCE_MAX as usize - bare).into();
+        fs::write(provenance_path(root, name), file.to_string()).unwrap();
+        assert_eq!(read_leaves(root, name).unwrap().len(), 1, "it is read");
+        assert_eq!(produced_by(root, name, &old.sha256), ProducedBy::Unknown);
+        let (new, _) = put(&pem_dated(2033));
+        assert_eq!(new.produced_by, ProducedBy::By(Authority::Request));
+        assert_eq!(new.produced_by, produced_by(root, name, &new.sha256));
+        // One that says something stays beside the next, `adopted` too.
+        let kept = fs::read_to_string(provenance_path(root, name)).unwrap();
+        fs::write(
+            provenance_path(root, name),
+            kept.replace("\"request\"", "\"adopted\""),
+        )
+        .unwrap();
+        put(&pem_dated(2034));
+        assert_eq!(produced_by(root, name, &new.sha256), ProducedBy::Adopted);
     }
 
     #[test]

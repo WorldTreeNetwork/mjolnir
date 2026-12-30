@@ -9,7 +9,9 @@ use std::path::PathBuf;
 use mjolnir_gateway::store::StoreLock;
 use serde_json::{json, Value};
 
-use super::more::{attempt, attempt_path, cert_entry, node_id, now_unix, reload, write_dropin};
+use super::more::{
+    attempt, attempt_path, cert_entry, node_id, now_unix, reload, wall, write_dropin,
+};
 use super::serving::{
     ask, ask_line_as, error_of, give_socket, proxied, raw, root_and_nobody, sock_dir, until_closed,
     wait_ready, Dir, THIRD,
@@ -586,6 +588,25 @@ fn tg59_a_retry_after_is_kept_when_its_answer_never_ends() {
     assert!(near(until), "{until}, now {}", now_unix());
     drop(gw);
 
+    // The headers come late, and the wait counts from there.
+    env.world.stall_errors(false);
+    env.world.allow_orders(S3, 1);
+    env.world.set_order_error(S3, 429, Some("10800"));
+    env.world.hold(Stage::NewOrder, S3);
+    env.request(&[S3]);
+    let gw = start(&env);
+    env.world.wait_held(Stage::NewOrder, S3);
+    std::thread::sleep(Duration::from_millis(1_500));
+    let sent = wall();
+    env.world.release(Stage::NewOrder, S3);
+    wait_attempt(&gw, &sock, S3, "failed");
+    let seen = wall();
+    let (until, _) = attempt(&env, S3).unwrap();
+    assert!(until as f64 >= sent + 10_800.0, "{until}, sent at {sent}");
+    assert!((until as f64) < seen + 10_801.0, "{until}, seen at {seen}");
+    drop(gw);
+    env.world.stall_errors(true);
+
     env.world.set_account_error(Some((429, Some("10800"))));
     env.world.allow_accounts(2);
     std::fs::remove_file(env.state().join("acme/account.json")).unwrap();
@@ -642,6 +663,64 @@ fn tg72_an_order_is_seen_as_the_request_it_was_made_for() {
     gw.wait_log("superseded");
     assert!(eventually(WAIT, || wanted(&sock, name) == Value::Null));
     assert_eq!(bundle(&env, name), kept);
+    env.finish();
+}
+
+/// The other way round: the turn was begun for the request, and the base
+/// configuration declares the name while the account is opened. The order is
+/// the base configuration's, in a turn of its own, and it shows as running
+/// after both declarations are gone, until it ends.
+#[test]
+fn tg72_a_turn_for_a_request_ends_when_the_configuration_takes_the_name() {
+    let (env, sock, _dir) = shop();
+    let name = "example.com";
+    env.world.allow_orders(name, 1);
+    env.world.hold(Stage::Account, "");
+    env.world.hold(Stage::CertFetch, name);
+    seed_due(&env, name, "request");
+    let kept = bundle(&env, name);
+    let without = format!(
+        "{}certificates = \"none\"\n{}",
+        domain("other.example", "none", Some(false)),
+        env.acme("")
+    );
+    env.write_config(&without);
+    env.request(&[name]);
+    let gw = start(&env);
+    env.world.wait_held(Stage::Account, "");
+    env.write_config(&site(&env, "http-01", "", ""));
+    reload_all(&gw);
+    let row = wanted(&sock, name);
+    assert_eq!(row["state"], "running", "{row}");
+    assert_eq!(row["declared_by"], "request", "{row}");
+    env.world.release(Stage::Account, "");
+    env.world.wait_held(Stage::CertFetch, name);
+    assert!(gw.log().contains("declared anew"), "{}", gw.log());
+    let open = |when: &str| {
+        let row = wanted(&sock, name);
+        assert_eq!(row["state"], "running", "{when}: {row}");
+        assert_eq!(row["declared_by"], "domain", "{when}: {row}");
+    };
+    open("the order is open");
+    env.write_config(&without);
+    let digest = env.request(&[]);
+    reload_all(&gw);
+    let requests = report(&sock, None)["requests"]["in_force"].clone();
+    assert_eq!(requests["sha256"], digest);
+    open("nothing declares the name");
+    env.world.release(Stage::CertFetch, name);
+    gw.wait_log("superseded");
+    assert!(eventually(WAIT, || wanted(&sock, name) == Value::Null));
+    assert_eq!(bundle(&env, name), kept);
+
+    // The configuration declares it again, and no turn is going on.
+    let made = seed_due(&env, name, "request");
+    drop(made);
+    seed_bundle(&env.state(), name, days(-1), days(80));
+    env.write_config(&site(&env, "http-01", "", ""));
+    reload_all(&gw);
+    let row = wait_state(&gw, &sock, name, "transfer_pending");
+    assert_eq!(row["declared_by"], "domain", "{row}");
     env.finish();
 }
 
@@ -1153,13 +1232,17 @@ fn tg17_a_kill_after_the_claim_leaves_the_owner_and_the_wait() {
     env.world.hold(Stage::NewOrder, S1);
     env.write_config(&only_requests(&env));
     env.request(&[S1]);
+    let began = wall();
     let mut gw = start(&env);
     env.world.wait_held(Stage::NewOrder, S1);
+    let sent = wall();
     gw.kill();
     env.world.release(Stage::NewOrder, S1);
     assert_eq!(authority(&env, S1).as_deref(), Some("request\n"));
     assert!(!bundle_path(&env.state(), S1).exists());
-    assert!(attempt(&env, S1).unwrap().0 >= now_unix() + 3_500);
+    let (until, _) = attempt(&env, S1).unwrap();
+    assert!(until as f64 >= began + 3_600.0, "{until}, began at {began}");
+    assert!((until as f64) < sent + 3_610.0, "{until}, sent at {sent}");
     let gw = start(&env);
     wait_state(&gw, &sock, S1, "waiting");
     settle(&env);
@@ -1169,6 +1252,43 @@ fn tg17_a_kill_after_the_claim_leaves_the_owner_and_the_wait() {
     issued(&env, S1, 1);
     wait_state(&gw, &sock, S1, "ok");
     env.finish();
+}
+
+/// The disk takes three seconds over the attempt record. The order is sent
+/// after that, and the gateway is killed with the order open: what a restart
+/// finds covers an hour from the order, not from before the write.
+#[test]
+fn tg17_a_kill_after_a_slow_record_leaves_an_hour_from_the_order() {
+    // A request, and a name of the configuration under DNS-01.
+    for requested in [true, false] {
+        let (mut env, _sock, _dir) = shop();
+        env = env.with_issue_gate();
+        env.world.allow_orders(S1, 1);
+        env.world.hold(Stage::NewOrder, S1);
+        env.issue_gate().hold("attempt:renamed");
+        if requested {
+            env.write_config(&only_requests(&env));
+            env.request(&[S1]);
+        } else {
+            env.write_config(&site(&env, "none", "", &pinned(&[S1])));
+        }
+        let mut gw = start(&env);
+        env.issue_gate().wait_at("attempt:renamed");
+        std::thread::sleep(Duration::from_secs(3));
+        // The order cannot have been sent before this.
+        let start_at = wall();
+        env.issue_gate().pass("attempt:renamed");
+        env.world.wait_held(Stage::NewOrder, S1);
+        gw.kill();
+        env.world.release(Stage::NewOrder, S1);
+        let (until, backoff) = attempt(&env, S1).unwrap();
+        assert!(
+            until as f64 >= start_at + 3_600.0,
+            "{until}, sent after {start_at}"
+        );
+        assert_eq!(backoff, 3_600);
+        env.finish();
+    }
 }
 
 #[test]
@@ -1682,10 +1802,14 @@ fn tg38_the_answer_is_there_while_its_attempt_runs_and_not_after() {
     let (mut env, sock, _dir) = shop();
     env.timing.budget = 4_000;
     env.world.allow_any_order();
-    let ends = ["ok", "refused", "late", "dropped", "panic"];
+    let ends = ["ok", "refused", "late", "dropped", "panic", "cancelled"];
     let name = |end: &str| format!("{end}.example.com");
     env.extra_env
         .push(("MJOLNIR_TEST_PANIC_ORDER".into(), name("panic")));
+    // Two seconds into this one the whole order is dropped, before its budget
+    // ends and while the CA has not answered.
+    env.extra_env
+        .push(("MJOLNIR_TEST_CANCEL_ORDER".into(), name("cancelled")));
     env.write_config(&only_requests(&env));
     env.request(&[]);
     let gw = start(&env);
@@ -1719,7 +1843,7 @@ fn tg38_the_answer_is_there_while_its_attempt_runs_and_not_after() {
             env.request(&[]);
             reload_all(&gw);
         }
-        if end != "late" {
+        if !["late", "cancelled"].contains(&end) {
             env.world.release(Stage::ChallengeReady, &name);
         }
         let gone = eventually(WAIT, || answer_at(&gw, "GET", &token).0 == 404);
@@ -1741,7 +1865,7 @@ fn tg38_the_answer_is_there_while_its_attempt_runs_and_not_after() {
                 "validation"
             ),
             "late" => assert_eq!(wait_attempt(&gw, &sock, &name, "failed")["kind"], "timeout"),
-            "panic" => {
+            "panic" | "cancelled" => {
                 assert_eq!(
                     wait_attempt(&gw, &sock, &name, "failed")["kind"],
                     "internal"
@@ -1853,6 +1977,36 @@ fn tg40_check_and_classify_say_the_issuer() {
     env.request(&[S2]);
     let beside: Value = serde_json::from_slice(&check(false).stdout).unwrap();
     assert!(rows(&beside).contains_key(S2) && !rows(&beside).contains_key(S1));
+    // It counts when a gateway would take it, and a candidate always does.
+    let live = env.requests_path();
+    let mode = |mode| {
+        std::fs::set_permissions(&live, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    let implicit = |kind: &str| {
+        let out = check(false);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        let said = text(&out.stderr);
+        assert!(said.contains(&format!("refused: {kind};")), "{said}");
+        let all: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert!(!rows(&all).contains_key(S2), "{kind}: {all}");
+        let live = live.to_str().unwrap();
+        let args = ["config", "check", "--json", "--config", config];
+        let named = env.run(&[&args[..], &["--requests", live]].concat());
+        let all: Value = serde_json::from_slice(&named.stdout).unwrap();
+        assert!(rows(&all).contains_key(S2), "{kind}: {all}");
+        let args = ["config", "classify", S2, "--config", config, "--json"];
+        let said: Value = serde_json::from_slice(&env.run(&args).stdout).unwrap();
+        assert_eq!(said["declared"], Value::Null, "{said}");
+    };
+    mode(0o666);
+    implicit("io");
+    mode(0o640);
+    let moved = env.dir().join("moved.json");
+    std::fs::rename(&live, &moved).unwrap();
+    std::os::unix::fs::symlink(&moved, &live).unwrap();
+    implicit("not_regular");
+    std::fs::remove_file(&live).unwrap();
+    std::fs::rename(&moved, &live).unwrap();
 
     let good = std::fs::read_to_string(config).unwrap();
     std::fs::write(config, good.replace("\"http-01\"", "\"tls-alpn\"")).unwrap();
@@ -1916,6 +2070,34 @@ fn tg40_check_and_classify_say_the_issuer() {
         classify(gone.to_str().unwrap(), "www.example.com", false),
         "reject\n"
     );
+    env.finish();
+}
+
+/// Root asks for a gateway that runs as somebody else. The file has to be
+/// root's or that user's, not root's or the asker's.
+#[test]
+fn linux_tg40_root_sees_the_requests_as_the_gateway_would() {
+    let Some((uid, gid)) = root_and_nobody() else {
+        return;
+    };
+    let env = Env::new();
+    env.write_config(&only_requests(&env));
+    env.request(&[S1]);
+    std::fs::create_dir_all(env.state()).unwrap();
+    std::os::unix::fs::chown(env.state(), Some(uid), Some(gid)).unwrap();
+    let config = env.config_path();
+    for (owner, counts) in [(0, true), (uid, true), (THIRD, false)] {
+        std::os::unix::fs::chown(env.requests_path(), Some(owner), None).unwrap();
+        let out = env.run(&[
+            "config",
+            "check",
+            "--json",
+            "--config",
+            config.to_str().unwrap(),
+        ]);
+        let all: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(rows(&all).contains_key(S1), counts, "{owner}: {all}");
+    }
     env.finish();
 }
 

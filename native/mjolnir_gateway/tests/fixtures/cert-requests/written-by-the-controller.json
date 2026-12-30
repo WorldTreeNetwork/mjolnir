@@ -1,0 +1,1 @@
+{"names":[{"binding":"app","binding_ref":"shop","name":"a.example.com","requested_by":"localhost","requested_unix":1798598838},{"binding":"app","binding_ref":"shop","name":"c.example.com","requested_by":"localhost","requested_unix":1798598838}],"version":1,"withdrawing":["b.example.com"],"write":"b19e74588166951cfbf57c8cbc68ae6c"}

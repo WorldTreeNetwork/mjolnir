@@ -47,6 +47,8 @@ pub const ACCOUNT_RETRY: Duration = Duration::from_secs(5 * 60);
 pub const LOCAL_RETRY: Duration = Duration::from_secs(10 * 60);
 /// How long a start section waits for the store lock.
 pub const LOCK_PATIENCE: Duration = Duration::from_secs(5);
+/// How often the wait of one attempt is written before the attempt is put off.
+const WAIT_WRITES: usize = 3;
 const LOCK_POLL: Duration = Duration::from_millis(50);
 /// Time kept back from an attempt for deleting its TXT record, and the time
 /// one pass may spend on records left by earlier attempts.
@@ -628,9 +630,8 @@ impl<S> Memory<S> {
     /// declared any more is left alone: its directory may be gone for good.
     /// Returns whether something is left to write.
     fn write_floors(&mut self, snapshot: &Snapshot) -> bool {
-        let now = store::unix_secs(self.clock.wall());
-        self.floors
-            .retain(|_, floor| floor.next_permitted_unix > now);
+        let now = self.clock.wall();
+        self.floors.retain(|_, floor| !is_over(floor, now));
         let declared = |name: &str| {
             let row = snapshot.declared.get(name);
             row.is_some_and(|declaration| declaration.word().is_some())
@@ -1152,6 +1153,7 @@ impl<N: Network> Worker<'_, N> {
         let budget = view.snapshot.attempt_budget;
         let deadline = Instant::now() + budget;
         let work_deadline = deadline - CLEANUP_RESERVE.min(budget / 5);
+        let requested = by_request(&view.snapshot, name);
         let ended = loop {
             let prepared = AssertUnwindSafe(self.prepare(&view, name, began, work_deadline))
                 .catch_unwind()
@@ -1164,7 +1166,8 @@ impl<N: Network> Worker<'_, N> {
                     break self.retry(&view, name, began, FailKind::Internal, "panicked");
                 }
             };
-            match self.start_section(&prepared, name, began, deadline).await {
+            let start = self.start_section(&prepared, name, requested, began, deadline);
+            match start.await {
                 Start::Order(attempt) => {
                     self.attempt(attempt, &prepared, name, work_deadline, deadline)
                         .await;
@@ -1415,6 +1418,7 @@ impl<N: Network> Worker<'_, N> {
         &mut self,
         prepared: &Prepared,
         name: &str,
+        requested: bool,
         began: At,
         deadline: Instant,
     ) -> Start {
@@ -1439,6 +1443,13 @@ impl<N: Network> Worker<'_, N> {
         let Some((declaration, word)) = declared.and_then(|d| Some((d, d.word()?))) else {
             return Start::Ended(Ended::quiet("not declared"));
         };
+        // A turn belongs to the request or to the base configuration, from its
+        // choice to its end. A withdrawal waits for the turn that was begun for
+        // the request, so that one must not become an order of the other kind.
+        // The name is chosen again, in a turn of its own.
+        if declaration.by_request() != requested {
+            return Start::Ended(Ended::quiet("declared anew"));
+        }
         if !self.still_fits(prepared, &view, declaration) {
             return Start::Stale(view);
         }
@@ -1462,10 +1473,8 @@ impl<N: Network> Worker<'_, N> {
                 let detail = format!("attempt record is unreadable: {err}");
                 return Start::Ended(self.retry(&view, name, began, FailKind::Store, detail));
             }
-            AttemptRead::Present(record) => match store::from_unix(record.next_permitted_unix) {
-                Some(permitted) if wall >= permitted => Some(record),
-                _ => return Start::Ended(Ended::quiet("waiting")),
-            },
+            AttemptRead::Present(record) if is_over(&record, wall) => Some(record),
+            AttemptRead::Present(_) => return Start::Ended(Ended::quiet("waiting")),
         };
         let now = self.memory.clock.at();
         let first = declaration.by_request() && !matches!(stored, Stored::Cert { own: true, .. });
@@ -1485,35 +1494,24 @@ impl<N: Network> Worker<'_, N> {
             .authorities
             .insert(name.to_owned(), store::read_authority(&directory, name));
         let backoff = next_backoff(previous.as_ref(), None);
-        let writing = self.memory.clock.at();
-        let mut record = attempt_record(self.memory.clock.wall(), backoff);
-        #[cfg(test)]
-        self.memory.trace.disk("attempt").await;
-        if let Err(err) = store::write_attempt(&directory, name, &record) {
-            // The record may be in place although its directory was not
-            // synced. Its wait then counts, and not the ten minutes.
-            let in_place = matches!(
-                store::read_attempt(&directory, name),
-                AttemptRead::Present(found) if found == record
-            );
-            let detail = format!("attempt record was not written: {err}");
-            if in_place {
+        let record = match self.write_wait(&directory, name, backoff).await {
+            Ok(record) => record,
+            // A record that is in place counts, synced or not, and not the ten
+            // minutes.
+            Err((detail, true)) => {
                 return Start::Ended(Ended {
                     state: "failed",
                     kind: Some(FailKind::Store),
                     detail,
-                });
+                })
             }
-            return Start::Ended(self.retry(&view, name, began, FailKind::Store, detail));
-        }
-        // The attempt starts here, with everything on disk that has to be. Its
-        // place and its wait count from now, however long the disk took.
+            Err((detail, false)) => {
+                return Start::Ended(self.retry(&view, name, began, FailKind::Store, detail))
+            }
+        };
+        // The attempt starts here, with everything on disk that has to be.
         self.memory.floors.remove(name);
         let started = self.memory.clock.at();
-        if started - writing >= Duration::from_secs(1) {
-            record = attempt_record(self.memory.clock.wall(), backoff);
-            self.memory.floors.insert(name.to_owned(), record.clone());
-        }
         if first {
             self.memory.sched.take_place(started);
             let position = snapshot.declared.position(name).unwrap_or_default();
@@ -1533,7 +1531,7 @@ impl<N: Network> Worker<'_, N> {
         let authorities = self.known_words();
         let places = self.known_places(started);
         shared.edit(&current, |state| {
-            // The turn may have been prepared under another declaration.
+            // The base configuration may have changed the method meanwhile.
             state.running = Some(Running {
                 name: name.to_owned(),
                 declaration: declaration.clone(),
@@ -1551,6 +1549,45 @@ impl<N: Network> Worker<'_, N> {
             record,
             snapshot,
         })
+    }
+
+    /// Write down the wait of an attempt that is about to start. When this
+    /// returns the record is synced and lasts for the whole of `backoff` from
+    /// now, however long the disk took: a restart reads nothing else. A record
+    /// the disk was too slow for is written again, with the time the last
+    /// write took on top. An error says whether a record is in place.
+    async fn write_wait(
+        &mut self,
+        directory: &Path,
+        name: &str,
+        backoff: Duration,
+    ) -> Result<AttemptRecord, (String, bool)> {
+        let mut slack = Duration::ZERO;
+        for _ in 0..WAIT_WRITES {
+            let writing = self.memory.clock.at();
+            let wall = self.memory.clock.wall();
+            let record = attempt_record(wall + slack, backoff);
+            #[cfg(test)]
+            self.memory.trace.disk("attempt").await;
+            if let Err(err) = store::write_attempt(directory, name, &record) {
+                let now = self.memory.clock.wall();
+                let in_place = matches!(
+                    store::read_attempt(directory, name),
+                    AttemptRead::Present(found) if !is_over(&found, now)
+                );
+                return Err((format!("attempt record was not written: {err}"), in_place));
+            }
+            let start = self.memory.clock.wall();
+            if store::from_unix(record.next_permitted_unix)
+                .and_then(|end| end.duration_since(start).ok())
+                .is_some_and(|left| left >= Duration::from_secs(record.backoff_secs))
+            {
+                return Ok(record);
+            }
+            slack = self.memory.clock.at() - writing;
+        }
+        let detail = "the disk is too slow to write down the wait of an attempt";
+        Err((detail.to_owned(), true))
     }
 
     /// The order and what follows from it.
@@ -1763,6 +1800,11 @@ impl<N: Network> Worker<'_, N> {
     }
 }
 
+fn by_request(snapshot: &Snapshot, name: &str) -> bool {
+    let declaration = snapshot.declared.get(name);
+    declaration.is_some_and(Declaration::by_request)
+}
+
 /// A request does not take a name whose record says that the operator's
 /// configuration owned it.
 fn is_held(declaration: &Declaration, read: &AuthorityRead) -> bool {
@@ -1813,6 +1855,12 @@ fn account_kind(kind: FailKind) -> FailKind {
 /// being kept at all.
 fn wait_end(now: Instant, wait: Duration) -> Instant {
     now.checked_add(wait).unwrap_or(now + BACKOFF_MAX)
+}
+
+/// Whether the wait of a record has passed. The record has whole seconds, and
+/// the clock is not rounded for the comparison: up, it would end the wait early.
+fn is_over(record: &AttemptRecord, now: SystemTime) -> bool {
+    store::from_unix(record.next_permitted_unix).is_some_and(|permitted| now >= permitted)
 }
 
 /// The record of a wait that starts at `now`, with the same fallback.

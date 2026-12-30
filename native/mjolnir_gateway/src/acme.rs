@@ -1480,6 +1480,25 @@ mod tests {
         assert!(proof(&[pending(&"a".repeat(129))]).is_err());
     }
 
+    /// The library's type has no member for `wildcard`, so nothing here can
+    /// see it. What a CA offers for a wildcard (RFC 8555, section 7.1.4 and
+    /// 8.3) has no HTTP-01 challenge, and that is refused, for the ordered
+    /// name too.
+    #[test]
+    fn tg38_an_authorization_of_a_wildcard_proves_no_http01_order() {
+        let read = |challenge: &str| -> instant_acme::Authorization {
+            serde_json::from_str(&format!(
+                r#"{{"status":"pending","wildcard":true,
+                "identifier":{{"type":"dns","value":"a.example.com"}},
+                "challenges":[{challenge}]}}"#
+            ))
+            .unwrap()
+        };
+        let dns =
+            r#"{"type":"dns-01","status":"pending","token":"t","url":"https://ca.example/d"}"#;
+        assert!(proof_for("a.example.com", Method::Http01, &[read(dns)]).is_err());
+    }
+
     #[test]
     fn challenge_fqdn_is_prefixed_with_underscore_acme_challenge() {
         assert_eq!(

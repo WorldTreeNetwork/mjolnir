@@ -133,6 +133,70 @@ impl Network for Live {
         deadline: Instant,
         created: &mut Option<TxtId>,
     ) -> Result<Vec<u8>, OrderFail> {
+        let order = self.one_order(snapshot, session, name, dns, deadline, created);
+        if crate::hooks::var("MJOLNIR_TEST_CANCEL_ORDER").as_deref() == Some(name) {
+            // The whole of it is dropped where it stands.
+            let cancelled = tokio::time::timeout(std::time::Duration::from_secs(2), order);
+            return cancelled
+                .await
+                .unwrap_or_else(|_| Err(failed(FailKind::Internal, "a test cancelled it")));
+        }
+        order.await
+    }
+
+    async fn delete_txt(
+        &self,
+        snapshot: &Snapshot,
+        token: &str,
+        name: &str,
+        txt: &TxtId,
+        deadline: Instant,
+    ) {
+        let client = match cloudflare(snapshot, token) {
+            Ok(client) => client,
+            Err(err) => {
+                tracing::error!(name, record = %txt.id, error = %err, "TXT delete failed; the record stays outstanding");
+                return;
+            }
+        };
+        let deleted = tokio::time::timeout_at(
+            deadline,
+            client.delete_txt(&ZoneId(txt.zone.clone()), &RecordId(txt.id.clone())),
+        )
+        .await;
+        match deleted {
+            Err(_) => {
+                tracing::error!(name, record = %txt.id, "TXT delete ran out of time; the record stays outstanding");
+            }
+            Ok(Ok(())) => {
+                if let Ok(mut ids) = store::read_txt_ids(&snapshot.directory, name) {
+                    ids.retain(|existing| existing != txt);
+                    let _ = store::write_txt_ids(&snapshot.directory, name, &ids);
+                }
+            }
+            Ok(Err(err)) => {
+                tracing::error!(
+                    name,
+                    zone = %txt.zone,
+                    record = %txt.id,
+                    error = %err,
+                    "TXT delete failed; the record stays outstanding"
+                );
+            }
+        }
+    }
+}
+
+impl Live {
+    async fn one_order(
+        &self,
+        snapshot: &Snapshot,
+        session: &CaSession,
+        name: &str,
+        dns: Option<&Dns>,
+        deadline: Instant,
+        created: &mut Option<TxtId>,
+    ) -> Result<Vec<u8>, OrderFail> {
         let method = match dns {
             Some(_) => Method::Dns01,
             None => Method::Http01,
@@ -186,48 +250,6 @@ impl Network for Live {
             panic!("a test asked for it");
         }
         finished
-    }
-
-    async fn delete_txt(
-        &self,
-        snapshot: &Snapshot,
-        token: &str,
-        name: &str,
-        txt: &TxtId,
-        deadline: Instant,
-    ) {
-        let client = match cloudflare(snapshot, token) {
-            Ok(client) => client,
-            Err(err) => {
-                tracing::error!(name, record = %txt.id, error = %err, "TXT delete failed; the record stays outstanding");
-                return;
-            }
-        };
-        let deleted = tokio::time::timeout_at(
-            deadline,
-            client.delete_txt(&ZoneId(txt.zone.clone()), &RecordId(txt.id.clone())),
-        )
-        .await;
-        match deleted {
-            Err(_) => {
-                tracing::error!(name, record = %txt.id, "TXT delete ran out of time; the record stays outstanding");
-            }
-            Ok(Ok(())) => {
-                if let Ok(mut ids) = store::read_txt_ids(&snapshot.directory, name) {
-                    ids.retain(|existing| existing != txt);
-                    let _ = store::write_txt_ids(&snapshot.directory, name, &ids);
-                }
-            }
-            Ok(Err(err)) => {
-                tracing::error!(
-                    name,
-                    zone = %txt.zone,
-                    record = %txt.id,
-                    error = %err,
-                    "TXT delete failed; the record stays outstanding"
-                );
-            }
-        }
     }
 }
 

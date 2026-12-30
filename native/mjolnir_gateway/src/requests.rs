@@ -81,10 +81,14 @@ pub fn read(path: &Path) -> Read {
 /// account, so it has to be the controller's file: not a link, of root or of
 /// the gateway's own user, and writable by nobody else.
 pub fn read_live(path: &Path) -> Read {
+    // SAFETY: no arguments, no failure.
+    read_live_as(path, unsafe { libc::geteuid() })
+}
+
+/// The same read by another process, for a gateway that runs as user `own`.
+pub fn read_live_as(path: &Path, own: u32) -> Read {
     let read = crate::files::read_record(path, MAX_BYTES, |meta| {
         use std::os::unix::fs::MetadataExt;
-        // SAFETY: no arguments, no failure.
-        let own = unsafe { libc::geteuid() };
         check_owner(meta.uid(), own, meta.mode())
     });
     if let Err(err) = &read {
@@ -301,30 +305,43 @@ mod tests {
         assert_eq!(refusal(read(&path)), (Refusal::TooLarge, false));
     }
 
-    /// Every text of the corpus has the outcome written beside it. The file is
-    /// data, so the controller's reader can be run over the same texts. That
-    /// one is stricter: it takes no file with a row this reader would skip.
+    /// Every file of the corpus has the outcome its index says. The files are
+    /// for the controller's reader too: `about` in the index says what has to
+    /// hold between the two.
     #[test]
     fn tg60_the_corpus_of_malformed_files() {
-        let corpus = include_str!("../tests/cert-requests-corpus.json");
-        let corpus: Vec<serde_json::Value> = serde_json::from_str(corpus).unwrap();
-        assert!(corpus.len() > 20);
-        for row in &corpus {
-            let text = row["text"].as_str().unwrap();
-            let got = match parse(text.as_bytes()) {
-                Read::Missing => unreachable!(),
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let index = std::fs::read(fixtures.join("cert-requests.expected.json")).unwrap();
+        let index: serde_json::Value = serde_json::from_slice(&index).unwrap();
+        let rows = index["files"].as_array().unwrap();
+        let mut listed: Vec<&str> = rows
+            .iter()
+            .map(|row| row["file"].as_str().unwrap())
+            .collect();
+        for row in rows {
+            let path = fixtures
+                .join("cert-requests")
+                .join(row["file"].as_str().unwrap());
+            let got = match read(&path) {
+                Read::Missing => panic!("{row}: no such file"),
                 Read::Refused { kind, sha256 } => {
                     assert!(sha256.is_some(), "{row}");
-                    serde_json::json!({"refused": kind.as_str()})
+                    serde_json::json!({"file": row["file"], "refused": kind.as_str()})
                 }
-                Read::Accepted(file) => {
-                    serde_json::json!({"names": file.names, "skipped": file.skipped})
-                }
+                Read::Accepted(file) => serde_json::json!(
+                    {"file": row["file"], "names": file.names, "skipped": file.skipped}
+                ),
             };
-            for (key, value) in got.as_object().unwrap() {
-                assert_eq!(&row[key], value, "{row}");
-            }
+            assert_eq!(&got, row);
         }
+        let mut there: Vec<String> = std::fs::read_dir(fixtures.join("cert-requests"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        listed.sort();
+        there.sort();
+        assert_eq!(there, listed, "every file is in the index");
+        assert!(there.len() >= 30);
     }
 
     #[test]

@@ -19,6 +19,12 @@ pub(super) fn now_unix() -> u64 {
         .as_secs()
 }
 
+/// Unix seconds with their fraction.
+pub(super) fn wall() -> f64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    now.unwrap().as_secs_f64()
+}
+
 pub(super) fn attempt_path(env: &Env, name: &str) -> PathBuf {
     name_dir(&env.state(), name).join("attempt.json")
 }

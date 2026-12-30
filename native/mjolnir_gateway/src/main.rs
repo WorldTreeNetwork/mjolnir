@@ -1661,15 +1661,32 @@ fn default_config() -> PathBuf {
     PathBuf::from("/etc/mjolnir/gateway.toml")
 }
 
+/// The user the gateway runs as: the owner of its state directory, which it
+/// makes itself or is given. Without one, whoever asks.
+fn gateway_user() -> u32 {
+    use std::os::unix::fs::MetadataExt;
+    match std::fs::metadata(state_root()) {
+        Ok(meta) => meta.uid(),
+        // SAFETY: no arguments, no failure.
+        Err(_) => unsafe { libc::geteuid() },
+    }
+}
+
 /// The names of the requests file for an offline command. One that was named
 /// on the command line has to be there and be accepted. The one beside the
-/// base file is read as the gateway reads it at a start: refused is empty.
+/// base file is read as the gateway reads it at a start, with the same rules
+/// for a link, the owner and the mode: refused is empty.
 fn offline_requests(base: &Path, named: Option<&Path>) -> Result<Vec<String>, String> {
     use mjolnir_gateway::requests::{self, Read};
     let path = named
         .map(Path::to_path_buf)
         .unwrap_or_else(|| requests::path_beside(base));
-    let problem = match requests::read(&path) {
+    let read = if named.is_some() {
+        requests::read(&path)
+    } else {
+        requests::read_live_as(&path, gateway_user())
+    };
+    let problem = match read {
         Read::Accepted(accepted) => return Ok(accepted.names),
         Read::Missing if named.is_none() => return Ok(Vec::new()),
         Read::Missing => "there is no such file",

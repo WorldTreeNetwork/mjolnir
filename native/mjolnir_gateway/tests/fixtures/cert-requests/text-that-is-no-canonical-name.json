@@ -1,0 +1,1 @@
+{"version": 1, "names": [{"name": "../x"}, {"name": "a/b"}, {"name": "UPPER.example.com"}, {"name": "*.example.com"}, {"name": "a.example.com."}, {"name": "a..example.com"}, {"name": ""}, {"name": "-a.example.com"}, {"name": "a_b.example.com"}, {"name": "a.example.com\n"}, {"name": "ok.example.com"}]}

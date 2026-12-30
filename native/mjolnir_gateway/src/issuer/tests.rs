@@ -169,6 +169,8 @@ struct Net {
     /// The `Retry-After` of the first answers to an order of a name, or to
     /// the registration (""). They arrive before anything takes time.
     hints: Script<Vec<Duration>>,
+    /// So long into an order its headers arrive, with the hints.
+    headers_after: std::cell::Cell<Duration>,
 }
 
 impl Net {
@@ -251,6 +253,9 @@ impl Network for Net {
             .push(self.clock.at(), What::Order(name.to_owned()));
         let nth = self.nth(2, name);
         let (takes, out) = (self.order.borrow())(name, nth);
+        let headers = self.headers_after.get();
+        tokio::time::sleep(headers).await;
+        let takes = takes.saturating_sub(headers);
         (self.hints.borrow())(name, nth)
             .into_iter()
             .for_each(|hint| heard.note(hint));
@@ -406,6 +411,7 @@ impl Rig {
                 zone: RefCell::new(Box::new(|_, _| (Duration::ZERO, Look::Seen))),
                 account: RefCell::new(Box::new(|_, _| (Duration::ZERO, None))),
                 hints: RefCell::new(Box::new(|_, _| Vec::new())),
+                headers_after: Default::default(),
             },
             trace,
             wall,
@@ -1593,7 +1599,7 @@ clock_test!(
         let Ok(prepared) = prepared else {
             panic!("not prepared")
         };
-        let start = worker.start_section(&prepared, name, Duration::ZERO, far);
+        let start = worker.start_section(&prepared, name, true, Duration::ZERO, far);
         assert!(matches!(start.await, Start::Ended(ended) if ended.state == "waiting"));
         assert_eq!(rig.wait_of(name), None);
     }
@@ -2484,13 +2490,247 @@ clock_test!(
                 rig.trace.slow(step, 20 * SEC);
                 rig.run(30 * MIN, vec![]).await;
                 let what = format!("{name}, {step}");
-                assert_eq!(rig.wait_of(name), Some(HOUR + 20 * SEC), "{what}");
+                let wait = rig.wait_of(name).unwrap();
+                assert!(wait >= HOUR + 20 * SEC, "{what}: {wait:?}");
+                assert!(wait <= HOUR + 40 * SEC, "{what}: {wait:?}");
                 let until = rig.name_state(name).next_permitted_unix;
-                assert_eq!(until, Some(rig.unix(HOUR + 20 * SEC)), "{what}");
+                assert_eq!(until, Some(rig.unix(wait)), "{what}");
                 rig.run(90 * MIN, vec![]).await;
-                within_a_minute(rig.trace.attempts_of(name)[1], HOUR + 20 * SEC);
+                assert_eq!(rig.trace.attempts_of(name)[1], wait, "{what}");
             }
         }
+    }
+);
+
+// The CA is asked at a fraction of a second, and the disk crosses a second or
+// takes long. Whatever it does, the record a restart finds when the order is
+// sent lasts for the whole hour from there.
+clock_test!(
+    tg54_the_wait_on_disk_covers_an_hour_from_the_order_itself,
+    {
+        let ms = Duration::from_millis;
+        for (requested, name) in [(true, "n1.shop.example"), (false, "d.op.example")] {
+            for (first, disk) in [
+                (0, vec![]),
+                (0, vec![20 * SEC]),
+                (900, vec![ms(200)]),
+                (900, vec![ms(99)]),
+                (950, vec![ms(100), ms(100)]),
+                (300, vec![3 * SEC, 2 * SEC]),
+            ] {
+                let what = format!("{name}, {first} ms, {disk:?}");
+                let one = names(&[name]);
+                let config = Cfg {
+                    dns: if requested { vec![] } else { one.clone() },
+                    requests: if requested { one } else { vec![] },
+                    ..Cfg::default()
+                };
+                let dir = tempfile::tempdir().unwrap();
+                std::fs::create_dir_all(dir.path().join("acme/names")).unwrap();
+                std::fs::write(dir.path().join("token"), "tok").unwrap();
+                let whole = store::from_unix(store::unix_secs(SystemTime::now())).unwrap();
+                let path = dir.path().join("acme");
+                let found: Rc<RefCell<Option<AttemptRead>>> = Default::default();
+                let seen = Rc::clone(&found);
+                let rig = Rig::over(dir, config, whole + ms(first)).orders(move |name, _| {
+                    *seen.borrow_mut() = Some(store::read_attempt(&path, name));
+                    (HOUR, Out::Good)
+                });
+                for takes in &disk {
+                    rig.trace.slow("attempt", *takes);
+                }
+                // The process ends with the order open.
+                let took: Duration = disk.iter().sum();
+                rig.run(took + SEC, vec![]).await;
+                let sent = rig.trace.times(|w| matches!(w, What::Order(_)));
+                assert_eq!(sent, [took], "{what}");
+                let Some(AttemptRead::Present(record)) = found.take() else {
+                    panic!("{what}: no record")
+                };
+                let until = store::from_unix(record.next_permitted_unix).unwrap();
+                let sent = rig.wall + sent[0];
+                let left = until.duration_since(sent).unwrap();
+                assert!(left >= HOUR, "{what}: {left:?}");
+                let most = HOUR + SEC + disk.first().copied().unwrap_or_default();
+                assert!(left < most, "{what}: {left:?}");
+                assert_eq!(record.backoff_secs, 3600, "{what}");
+
+                let next = rig.restarted();
+                next.run(2 * HOUR, vec![]).await;
+                let again = next.wall + next.trace.attempts_of(name)[0];
+                let gap = again.duration_since(sent).unwrap();
+                assert!(gap >= HOUR, "{what}: the next one after {gap:?}");
+                within_a_minute(gap, HOUR);
+            }
+        }
+    }
+);
+
+clock_test!(tg54_no_order_is_sent_that_the_disk_cannot_keep_up_with, {
+    let all = many("n", 1);
+    let rig = Rig::new(cfg(&[], &all));
+    // Each write takes longer than the one before showed.
+    for takes in [2 * SEC, 5 * SEC, 9 * SEC] {
+        rig.trace.slow("attempt", takes);
+    }
+    rig.run(30 * MIN, vec![]).await;
+    assert!(rig.trace.attempts().is_empty());
+    assert!(rig.trace.times(|w| matches!(w, What::Order(_))).is_empty());
+    let last = rig.name_state(&all[0]).last_attempt.unwrap();
+    assert_eq!((last.state, last.kind), ("failed", Some(FailKind::Store)));
+    assert_eq!(last.seq, None);
+    assert!(rig.state().places.is_empty());
+    // One that is slow all the time is allowed for after the first write.
+    let steady = Rig::new(cfg(&[], &all));
+    for _ in 0..3 {
+        steady.trace.slow("attempt", 3 * SEC);
+    }
+    steady.run(MIN, vec![]).await;
+    assert_eq!(steady.trace.attempts_of(&all[0]), [6 * SEC]);
+    // What the disk has counts, and then the name has its turn.
+    let wait = rig.wait_of(&all[0]).unwrap();
+    assert!(wait >= HOUR);
+    rig.run(3 * HOUR, vec![]).await;
+    assert_eq!(rig.trace.attempts_of(&all[0]), [wait]);
+});
+
+clock_test!(
+    tg59_a_wait_that_was_not_written_lasts_to_its_last_fraction_of_a_second,
+    {
+        let name = "n1.shop.example";
+        let ms = Duration::from_millis;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("acme/names")).unwrap();
+        let whole = store::from_unix(store::unix_secs(SystemTime::now())).unwrap();
+        // The hint comes at second 0.9 and ends at 10800.9. The record says
+        // 10801, and the disk does not take it.
+        let rig = Rig::over(dir, cfg(&[], &many("n", 1)), whole + ms(900)).orders(|_, nth| {
+            if nth > 0 {
+                return (Duration::ZERO, Out::Good);
+            }
+            store::fault::plant("rename", "attempt.json");
+            let out = Out::Fail(FailKind::RateLimited, Some(3 * HOUR));
+            (Duration::ZERO, out)
+        });
+        // Second 10800.1 is this long after the start.
+        let late = 3 * HOUR - ms(800);
+        rig.run(
+            4 * HOUR,
+            vec![
+                event(late - ms(10), |rig| {
+                    assert_eq!(rig.trace.attempts_of(name).len(), 1);
+                    store::fault::clear();
+                }),
+                event(late, |rig| rig.reload(|_| {})),
+            ],
+        )
+        .await;
+        store::fault::clear();
+        let second = rig.trace.attempts_of(name)[1];
+        assert!(second >= 3 * HOUR, "{second:?}");
+        within_a_minute(second, 3 * HOUR);
+    }
+);
+
+clock_test!(tg59_a_retry_after_counts_from_when_its_header_came, {
+    let name = "n1.shop.example";
+    // The headers take three minutes. The rest never comes, or comes at once.
+    for out in [Out::Good, Out::Fail(FailKind::RateLimited, Some(3 * HOUR))] {
+        let stalled = matches!(out, Out::Good);
+        let rig = Rig::new(cfg(&[], &many("n", 1)))
+            .orders(move |_, nth| match nth {
+                0 if stalled => (HOUR, out),
+                0 => (3 * MIN, out),
+                _ => (3 * MIN, Out::Good),
+            })
+            .hints(|name, nth| vec![3 * HOUR; usize::from(!name.is_empty() && nth == 0)]);
+        rig.net.headers_after.set(3 * MIN);
+        rig.run(2 * HOUR, vec![]).await;
+        assert_eq!(rig.wait_of(name), Some(3 * HOUR + 3 * MIN), "{stalled}");
+        rig.run(4 * HOUR, vec![]).await;
+        let second = rig.trace.attempts_of(name)[1];
+        assert_eq!(second, 3 * HOUR + 3 * MIN, "{stalled}");
+    }
+});
+
+clock_test!(
+    tg72_a_turn_for_a_request_never_becomes_an_order_of_the_base_configuration,
+    {
+        let name = "p.op.example";
+        let one = names(&[name]);
+        let rig = Rig::new(cfg(&[], &one))
+            .accounts(|_| (MIN, None))
+            .orders(|_, _| (2 * MIN, Out::Good));
+        rig.own(name, "request");
+        rig.seed(name, Duration::ZERO);
+        let by = |rig: &Rig| {
+            let state = rig.state();
+            let turn = state.running.as_ref()?;
+            Some(serde_json::to_value(turn.declaration.declared_by).unwrap())
+        };
+        let word = |rig: &Rig| store::read_authority(&rig.acme(), name);
+        rig.run(
+            10 * MIN,
+            vec![
+                event(30 * SEC, move |rig| {
+                    assert_eq!(by(rig).unwrap(), "request");
+                    rig.reload(|cfg| cfg.base = cfg.requests.clone());
+                }),
+                event(50 * SEC, move |rig| {
+                    // The base configuration has the name, and the turn is
+                    // still the request's.
+                    assert_eq!(by(rig).unwrap(), "request");
+                    assert_eq!(word(rig), AuthorityRead::Word(Authority::Request));
+                }),
+                event(90 * SEC, move |rig| {
+                    // That turn ended without an order. This is another one.
+                    assert_eq!(rig.trace.turns_of(name).len(), 2);
+                    assert_eq!(rig.trace.attempts_of(name), [MIN]);
+                    assert_eq!(by(rig).unwrap(), "domain");
+                    assert_eq!(word(rig), AuthorityRead::Word(Authority::Http01));
+                    rig.reload(|cfg| {
+                        cfg.base.clear();
+                        cfg.requests.clear();
+                    });
+                }),
+                event(2 * MIN, move |rig| {
+                    // Nothing declares the name, and its order still shows.
+                    assert!(rig.state().requests.names().is_empty());
+                    assert!(rig.state().declared.get(name).is_none());
+                    assert_eq!(by(rig).unwrap(), "domain");
+                }),
+                event(4 * MIN, move |rig| {
+                    assert_eq!(by(rig), None);
+                    assert!(!rig.state().names.contains_key(name));
+                }),
+            ],
+        )
+        .await;
+        let last = rig.trace.attempts_of(name);
+        assert_eq!(last.len(), 1, "nothing was ordered after the withdrawal");
+    }
+);
+
+clock_test!(
+    tg72_a_turn_goes_on_when_the_base_configuration_changes_the_method,
+    {
+        let name = "p.op.example";
+        let one = names(&[name]);
+        let rig = Rig::new(cfg(&one, &[]))
+            .accounts(|_| (MIN, None))
+            .orders(|_, _| (2 * MIN, Out::Good));
+        rig.run(
+            90 * SEC,
+            vec![event(30 * SEC, |rig| {
+                rig.reload(|cfg| cfg.dns = std::mem::take(&mut cfg.base))
+            })],
+        )
+        .await;
+        assert_eq!(rig.trace.turns_of(name).len(), 1);
+        assert_eq!(rig.trace.attempts_of(name), [MIN]);
+        let state = rig.state();
+        let turn = state.running.as_ref().unwrap();
+        assert_eq!(turn.declaration.issuer, Some(Issuer::Dns01));
     }
 );
 
@@ -2710,7 +2950,15 @@ fn made_for(names: &[&str], from: SystemTime, to: SystemTime, key: &rcgen::KeyPa
 /// The same faulty answers for the two kinds of an HTTP-01 name. The word for
 /// what produced the certificate stays with it too.
 type Answer = (&'static str, fn(&str, SystemTime) -> Vec<u8>);
-const BAD_ANSWERS: [Answer; 9] = [
+const BAD_ANSWERS: [Answer; 11] = [
+    // The one in place has ten days left.
+    ("the same end", |name, now| {
+        made(name, now - HOUR, now + 10 * DAY)
+    }),
+    ("a key and no certificate", |_, _| {
+        let key = rcgen::KeyPair::generate().unwrap();
+        key.serialize_pem().into_bytes()
+    }),
     ("another key", |name, now| {
         let (one, two) = (rcgen::KeyPair::generate(), rcgen::KeyPair::generate());
         let cert = made_for(&[name], now - HOUR, now + 90 * DAY, &one.unwrap());
@@ -2752,7 +3000,8 @@ const BAD_ANSWERS: [Answer; 9] = [
 clock_test!(tg03_no_faulty_answer_replaces_an_http01_certificate, {
     for (what, answer) in BAD_ANSWERS {
         let all = names(&["b.op.example", "r.shop.example"]);
-        let rig = Rig::new(cfg(&all[..1], &all[1..])).orders(move |_, _| (SEC, Out::Made(answer)));
+        let rig = Rig::new(cfg(&all[..1], &all[1..]))
+            .orders(move |_, _| (Duration::ZERO, Out::Made(answer)));
         rig.own(&all[0], "http-01");
         rig.own(&all[1], "request");
         let mut before = Vec::new();
