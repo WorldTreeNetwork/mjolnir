@@ -37,7 +37,7 @@ const NO_SOCKET: &str = "serving socket was not created";
 
 /// A directory of mode 0700 under `/tmp`, short enough for a socket path, and
 /// gone with the test.
-struct Dir(tempfile::TempDir);
+pub(super) struct Dir(tempfile::TempDir);
 
 impl std::ops::Deref for Dir {
     type Target = Path;
@@ -46,7 +46,7 @@ impl std::ops::Deref for Dir {
     }
 }
 
-fn sock_dir() -> Dir {
+pub(super) fn sock_dir() -> Dir {
     let dir = tempfile::Builder::new()
         .prefix("mgs")
         .tempdir_in("/tmp")
@@ -62,6 +62,13 @@ fn set_socket(env: &mut Env, sock: &Path) {
     ));
 }
 
+/// Give the gateway a socket in `dir`. Returns its path.
+pub(super) fn give_socket(env: &mut Env, dir: &Path) -> PathBuf {
+    let sock = dir.join("s.sock");
+    set_socket(env, &sock);
+    sock
+}
+
 fn hook(env: &mut Env, key: &str, value: &str) {
     env.extra_env.push((key.into(), value.into()));
 }
@@ -74,7 +81,7 @@ fn env_with_socket(dir: &Path) -> (Env, PathBuf) {
 }
 
 /// `app.example.com` is routed to the backend that answers `body`.
-fn proxied(gw: &Gw, body: &str) {
+pub(super) fn proxied(gw: &Gw, body: &str) {
     assert_eq!(
         http_get(gw.plain, "app.example.com"),
         Some((200, body.to_owned())),
@@ -109,7 +116,7 @@ fn stale_socket(path: &Path) {
     drop(UnixListener::bind(path).unwrap());
 }
 
-fn wait_ready(gw: &Gw) {
+pub(super) fn wait_ready(gw: &Gw) {
     gw.wait_log("serving socket is listening");
 }
 
@@ -142,7 +149,7 @@ fn read_line(stream: &mut UnixStream) -> Vec<u8> {
     buf
 }
 
-fn ask(sock: &Path, host: Option<&str>) -> serde_json::Value {
+pub(super) fn ask(sock: &Path, host: Option<&str>) -> serde_json::Value {
     let mut stream =
         UnixStream::connect(sock).unwrap_or_else(|err| panic!("connect {sock:?}: {err}"));
     stream
@@ -164,14 +171,14 @@ fn ask(sock: &Path, host: Option<&str>) -> serde_json::Value {
 }
 
 /// Send `bytes` and read to the end. The gateway must close the connection.
-fn raw(sock: &Path, bytes: &[u8]) -> Vec<u8> {
+pub(super) fn raw(sock: &Path, bytes: &[u8]) -> Vec<u8> {
     let mut stream = UnixStream::connect(sock).unwrap();
     stream.write_all(bytes).unwrap();
     until_closed(&mut stream)
 }
 
 /// Everything up to the close. A reset is a close with something unread.
-fn until_closed(stream: &mut UnixStream) -> Vec<u8> {
+pub(super) fn until_closed(stream: &mut UnixStream) -> Vec<u8> {
     if let Err(err) = stream.set_read_timeout(Some(Duration::from_secs(10))) {
         // macOS refuses this once the peer has closed. No read blocks then.
         assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
@@ -188,14 +195,14 @@ fn until_closed(stream: &mut UnixStream) -> Vec<u8> {
     }
 }
 
-fn error_of(sock: &Path, request: &str) -> String {
+pub(super) fn error_of(sock: &Path, request: &str) -> String {
     let answer: serde_json::Value = serde_json::from_slice(&raw(sock, request.as_bytes())).unwrap();
     assert_eq!(answer.as_object().unwrap().len(), 2, "{answer}");
     assert_eq!(answer["v"], 1);
     answer["error"].as_str().unwrap().to_owned()
 }
 
-fn generation(value: &serde_json::Value) -> i64 {
+pub(super) fn generation(value: &serde_json::Value) -> i64 {
     value["applied"]["generation"].as_i64().unwrap()
 }
 
@@ -1733,7 +1740,7 @@ fn fixture(present: bool, reason: &str) -> bool {
 }
 
 /// The ids of `nobody`, on Linux as root.
-fn root_and_nobody() -> Option<(u32, u32)> {
+pub(super) fn root_and_nobody() -> Option<(u32, u32)> {
     if !on_linux("needs Linux") {
         return None;
     }
@@ -1750,7 +1757,7 @@ fn root_and_nobody() -> Option<(u32, u32)> {
 }
 
 /// Nothing runs as this user, and it is not `nobody`.
-const THIRD: u32 = 64_321;
+pub(super) const THIRD: u32 = 64_321;
 
 #[test]
 fn linux_the_name_has_its_mode_from_the_moment_it_exists() {
@@ -2169,7 +2176,11 @@ fn linux_a_full_backlog_is_waited_for_while_requests_are_answered() {
 /// The last two differ on Linux: a unix socket closed with bytes it has not
 /// read gives its peer a reset, or fails the write if it closed before that.
 /// The child uses only libc after `fork`: this process has other threads.
-fn ask_as(path: &Path, uid: u32, gid: u32) -> char {
+pub(super) fn ask_as(path: &Path, uid: u32, gid: u32) -> char {
+    ask_line_as(path, uid, gid, ASK)
+}
+
+pub(super) fn ask_line_as(path: &Path, uid: u32, gid: u32, line: &[u8]) -> char {
     let (addr, length) = sockaddr(path);
     let mut pipe = [0i32; 2];
     assert_eq!(unsafe { libc::pipe(pipe.as_mut_ptr()) }, 0);
@@ -2193,7 +2204,7 @@ fn ask_as(path: &Path, uid: u32, gid: u32) -> char {
                     } else {
                         b'e'
                     }
-                } else if libc::write(fd, ASK.as_ptr().cast(), ASK.len()) < 0 {
+                } else if libc::write(fd, line.as_ptr().cast(), line.len()) < 0 {
                     if errno() == libc::EPIPE {
                         b'u'
                     } else {

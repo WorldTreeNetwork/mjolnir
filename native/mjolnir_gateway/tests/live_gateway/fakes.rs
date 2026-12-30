@@ -307,8 +307,8 @@ struct Inner {
     account_error: Option<(u16, Option<String>)>,
     /// Error type and detail of a refused registration.
     account_problem: Option<(String, String)>,
-    /// RFC 7638 thumbprint of the key of the last registration.
-    thumbprint: Option<String>,
+    /// RFC 7638 thumbprints of the keys that were registered.
+    thumbprints: Vec<String>,
     accounts_allowed: u32,
     /// Where the CA looks for HTTP-01 answers: the gateway's plain listener.
     validate_at: Option<u16>,
@@ -759,7 +759,7 @@ impl World {
                 return Reply::Hang;
             }
             let mut inner = self.lock();
-            inner.thumbprint = thumbprint(&request.body);
+            inner.thumbprints.extend(thumbprint(&request.body));
             let seen = inner
                 .events
                 .iter()
@@ -801,7 +801,11 @@ impl World {
                     return Self::problem(403, "rejectedIdentifier", None);
                 }
                 if let Some((status, retry)) = inner.order_error.get(&name).cloned() {
-                    return Self::problem(status, "rateLimited", retry.as_deref());
+                    let kind = match status {
+                        500 => "serverInternal",
+                        _ => "rateLimited",
+                    };
+                    return Self::problem(status, kind, retry.as_deref());
                 }
                 let order = Order {
                     name: name.clone(),
@@ -1014,11 +1018,11 @@ impl World {
     fn validate(&self, name: &str, token: &str) -> Option<(String, String)> {
         let (refuse, own, want) = {
             let inner = self.lock();
-            let thumbprint = inner.thumbprint.clone();
+            let keys = inner.thumbprints.iter();
             (
                 inner.refuse_validation.get(name).cloned(),
                 inner.own_answer.get(name).cloned(),
-                thumbprint.map(|key| format!("{token}.{key}")),
+                keys.map(|key| format!("{token}.{key}")).collect::<Vec<_>>(),
             )
         };
         if let Some(kind) = refuse {
@@ -1061,12 +1065,12 @@ impl World {
             },
         );
         // An account the test seeded was never registered here.
-        let right = match want {
-            Some(want) => body == want,
-            None => body
-                .strip_prefix(token)
+        let right = if want.is_empty() {
+            body.strip_prefix(token)
                 .and_then(|rest| rest.strip_prefix('.'))
-                .is_some_and(|key| key.len() == 43),
+                .is_some_and(|key| key.len() == 43)
+        } else {
+            want.contains(&body)
         };
         if status == 200 && right {
             return None;

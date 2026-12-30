@@ -1007,5 +1007,6 @@ fn t06_nothing_due_contacts_neither_the_ca_nor_cloudflare() {
     env.finish();
 }
 
+mod certs;
 mod more;
 mod review;

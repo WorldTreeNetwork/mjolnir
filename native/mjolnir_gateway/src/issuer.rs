@@ -188,7 +188,11 @@ struct Current {
 
 struct Shared {
     current: Mutex<Current>,
-    /// Written only under the lock on `current`. Readers take no lock.
+    /// Held for one change of `state` and never while waiting for anything,
+    /// so noting a read does not wait for a section. Taken after `current`.
+    editing: Mutex<()>,
+    /// Readers take no lock. All but `last_read` is written only by a holder
+    /// of `current`.
     state: Arc<ArcSwap<State>>,
 }
 
@@ -207,6 +211,11 @@ impl Shared {
     }
 
     fn edit(&self, _held: &MutexGuard<'_, Current>, change: impl FnOnce(&mut State)) {
+        self.change(change);
+    }
+
+    fn change(&self, change: impl FnOnce(&mut State)) {
+        let _editing = self.editing.lock().unwrap_or_else(|e| e.into_inner());
         let mut next = State::clone(&self.state.load());
         change(&mut next);
         self.state.store(Arc::new(next));
@@ -280,10 +289,10 @@ impl Handle {
     }
 
     /// The requests file was read. The list in force does not change here.
+    /// The routes of a reload go live after this, so it never waits for a
+    /// section.
     pub fn note_read(&self, last_read: LastRead) {
-        let current = self.shared.lock();
-        self.shared
-            .edit(&current, |state| state.last_read = last_read);
+        self.shared.change(|state| state.last_read = last_read);
     }
 
     pub fn state(&self) -> Arc<ArcSwap<State>> {
@@ -359,6 +368,7 @@ pub fn prepare(initial: Snapshot, last_read: LastRead) -> (Handle, Parked) {
             entered: Arc::new(entered),
             cursor: None,
         }),
+        editing: Mutex::new(()),
         state: Arc::new(ArcSwap::from_pointee(state)),
     });
     let (wake, woken) = watch::channel(());
@@ -817,8 +827,10 @@ impl<N: Network> Worker<'_, N> {
             // A record of a name that is not due is left alone: a certificate
             // that looks fresh now does not show that the last order ended
             // well. Only a stored certificate removes it.
+            let mut permitted_unix = None;
             let wait_until = match store::read_attempt(&snapshot.directory, &row.name) {
                 AttemptRead::Present(record) if due_at.is_zero() => {
+                    permitted_unix = Some(record.next_permitted_unix);
                     store::from_unix(record.next_permitted_unix)
                         .and_then(|permitted| permitted.duration_since(wall).ok())
                         .map_or(At::ZERO, |left| now.saturating_add(left))
@@ -844,6 +856,7 @@ impl<N: Network> Worker<'_, N> {
                 },
                 due_at,
                 wait_until,
+                permitted_unix,
                 position: snapshot.declared.position(&row.name).unwrap_or_default(),
                 entered: if by_request {
                     view.entered.get(&row.name).copied().unwrap_or(view.seq)
@@ -873,9 +886,7 @@ impl<N: Network> Worker<'_, N> {
                 candidate.name.clone(),
                 NameState {
                     state,
-                    next_permitted_unix: until
-                        .filter(|at| *at > now)
-                        .map(|at| self.memory.clock.unix(at)),
+                    next_permitted_unix: until,
                     last_attempt: self.memory.last.get(&candidate.name).copied(),
                 },
             );
@@ -928,7 +939,7 @@ impl<N: Network> Worker<'_, N> {
     }
 
     /// The word for a name, and when it may have another turn.
-    fn describe(&self, view: &View, candidate: &Candidate, now: At) -> (&'static str, Option<At>) {
+    fn describe(&self, view: &View, candidate: &Candidate, now: At) -> (&'static str, Option<u64>) {
         let name = &candidate.name;
         let sched = &self.memory.sched;
         let block = sched.blocked(now, name);
@@ -960,7 +971,12 @@ impl<N: Network> Worker<'_, N> {
         }
         match block {
             Some(Block::Retry { until, .. }) => {
-                return ("local_retry", Some(until.max(candidate.wait_until)));
+                let until = if candidate.wait_until > until {
+                    candidate.permitted_unix
+                } else {
+                    Some(self.memory.clock.unix(until))
+                };
+                return ("local_retry", until);
             }
             Some(Block::Zone { .. }) => return ("zone_not_visible", None),
             _ => {}
@@ -974,7 +990,7 @@ impl<N: Network> Worker<'_, N> {
             return ("deferred", None);
         }
         if candidate.wait_until > now {
-            return ("waiting", Some(candidate.wait_until));
+            return ("waiting", candidate.permitted_unix);
         }
         ("due", None)
     }

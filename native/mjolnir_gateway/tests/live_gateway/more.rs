@@ -8,7 +8,7 @@ use std::time::UNIX_EPOCH;
 use super::*;
 
 /// The z32 form of a real Iroh node id.
-fn node_id() -> String {
+pub(super) fn node_id() -> String {
     z32::encode(iroh::SecretKey::from_bytes(&[7u8; 32]).public().as_bytes())
 }
 
@@ -19,7 +19,7 @@ pub(super) fn now_unix() -> u64 {
         .as_secs()
 }
 
-fn attempt_path(env: &Env, name: &str) -> PathBuf {
+pub(super) fn attempt_path(env: &Env, name: &str) -> PathBuf {
     name_dir(&env.state(), name).join("attempt.json")
 }
 
@@ -40,14 +40,14 @@ fn write_attempt(env: &Env, name: &str, text: &str) -> Vec<u8> {
     text.as_bytes().to_vec()
 }
 
-fn write_dropin(env: &Env, file: &str, text: &str) {
+pub(super) fn write_dropin(env: &Env, file: &str, text: &str) {
     let dir = env.dir().join("gateway.d");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join(file), text).unwrap();
 }
 
 /// A `[[cert]]` entry whose files hold `cert_pem` and `key_pem`.
-fn cert_entry(env: &Env, host: &str, cert_pem: &str, key_pem: &str) -> String {
+pub(super) fn cert_entry(env: &Env, host: &str, cert_pem: &str, key_pem: &str) -> String {
     let cert = env.dir().join(format!("{host}.crt"));
     let key = env.dir().join(format!("{host}.key"));
     std::fs::write(&cert, cert_pem).unwrap();

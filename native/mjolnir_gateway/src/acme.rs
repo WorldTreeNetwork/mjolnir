@@ -1333,6 +1333,49 @@ mod tests {
         );
     }
 
+    fn problem(kind: &str) -> instant_acme::Problem {
+        serde_json::from_value(serde_json::json!({
+            "type": format!("urn:ietf:params:acme:error:{kind}"),
+            "detail": "a detail",
+            "status": 400,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn each_answer_of_the_ca_has_its_word() {
+        use instant_acme::Error;
+        // On a challenge or an order, and on any other request.
+        for (kind, proof, request) in [
+            ("unauthorized", "validation", "ca_error"),
+            ("connection", "validation", "ca_error"),
+            ("dns", "validation", "ca_error"),
+            ("incorrectResponse", "validation", "ca_error"),
+            ("tls", "validation", "ca_error"),
+            ("rateLimited", "rate_limited", "rate_limited"),
+            ("rejectedIdentifier", "rejected_name", "rejected_name"),
+            ("unsupportedIdentifier", "rejected_name", "rejected_name"),
+            ("caa", "rejected_name", "rejected_name"),
+            ("serverInternal", "ca_error", "ca_error"),
+            ("malformed", "ca_error", "ca_error"),
+            ("never-heard-of", "ca_error", "ca_error"),
+        ] {
+            assert_eq!(FailKind::of_problem(&problem(kind)).as_str(), proof);
+            let error = Error::Api(problem(kind));
+            assert_eq!(FailKind::of_error(&error).as_str(), request, "{kind}");
+        }
+        let mut other = problem("caa");
+        other.r#type = Some("https://ca.example/caa".into());
+        assert_eq!(FailKind::of_problem(&other), FailKind::CaError);
+        let json = serde_json::from_str::<u8>("x").unwrap_err();
+        assert_eq!(FailKind::of_error(&Error::Json(json)), FailKind::CaError);
+        let gone = std::io::Error::other("no route");
+        assert_eq!(
+            FailKind::of_error(&Error::Other(Box::new(gone))),
+            FailKind::CaUnreachable
+        );
+    }
+
     #[test]
     fn a_token_that_is_not_base64url_is_refused() {
         for token in ["../x", "/etc/x", "a/b", "a.b", "a b", "é"] {

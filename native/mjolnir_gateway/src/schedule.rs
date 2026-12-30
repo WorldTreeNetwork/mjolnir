@@ -43,6 +43,8 @@ pub struct Candidate {
     pub due_at: At,
     /// When the wait of the attempt record ends. Zero when there is none.
     pub wait_until: At,
+    /// The same instant as the record has it, in Unix seconds.
+    pub permitted_unix: Option<u64>,
     /// Place in the requests file.
     pub position: usize,
     /// The hand-over that brought the name into the requests list. Zero for a
