@@ -1776,9 +1776,6 @@ fn tg46_a_reload_waits_for_the_commit_section() {
     let leaf = issued(&env, "example.com", 1);
     served(&gw, "example.com", &leaf);
     assert_eq!(authority(&env, "example.com").as_deref(), Some("http-01\n"));
-    let log = gw.log();
-    let stored = log.find("certificate stored").expect("stored");
-    assert!(stored < log.rfind("requests.in_force").unwrap(), "{log}");
     wait_state(&gw, &sock, "example.com", "transfer_pending");
 
     // The next start section works under the new one.

@@ -1091,26 +1091,35 @@ clock_test!(
 clock_test!(
     tg56_a_record_that_cannot_be_written_is_tried_again_after_ten_minutes,
     {
+        if rig_is_root() {
+            eprintln!("SKIPPED as root, a directory mode denies nothing: tg56; run as a user");
+            return;
+        }
         let name = "n1.shop.example";
         let rig = Rig::new(cfg(&[], &many("n", 1)));
         rig.own(name, "request");
-        // The writer makes its file under a name of its own first.
         let dir = store::name_dir(&rig.acme(), name);
-        let locked = std::fs::Permissions::from_mode(0o500);
-        if rig_is_root() {
-            // Root writes into any directory, so there is nothing to refuse it.
-            std::fs::remove_dir_all(&dir).unwrap();
-            std::fs::write(&dir, "in the way").unwrap();
-        } else {
-            std::fs::set_permissions(&dir, locked).unwrap();
-        }
+        let mode = |bits| std::fs::Permissions::from_mode(bits);
+        std::fs::set_permissions(&dir, mode(0o500)).unwrap();
+        let heal = event(9 * MIN + SEC, move |_| {
+            std::fs::set_permissions(&dir, mode(0o700)).unwrap();
+        });
+        ten_minutes_after(rig, name, FailKind::Store, heal, Duration::ZERO).await;
+    }
+);
+
+clock_test!(
+    tg56_a_certificate_that_cannot_be_read_defers_its_replacement,
+    {
+        // A link to itself can be opened by no user, root included.
+        let name = "b.op.example";
+        let rig = Rig::new(cfg(&names(&[name]), &[]));
+        rig.own(name, "http-01");
+        let path = store::bundle_path(&rig.acme(), name);
+        std::os::unix::fs::symlink(&path, &path).unwrap();
         let heal = event(9 * MIN + SEC, move |rig: &Rig| {
-            if dir.is_file() {
-                std::fs::remove_file(&dir).unwrap();
-                rig.own("n1.shop.example", "request");
-            } else {
-                std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
-            }
+            assert!(rig.trace.times(|w| matches!(w, What::Order(_))).is_empty());
+            std::fs::remove_file(&path).unwrap();
         });
         ten_minutes_after(rig, name, FailKind::Store, heal, Duration::ZERO).await;
     }

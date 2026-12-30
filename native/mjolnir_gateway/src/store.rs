@@ -716,6 +716,20 @@ mod tests {
         assert_eq!(fs::read(bundle_path(root, name)).unwrap(), good);
     }
 
+    /// Nothing shows that the new certificate is the better one, so it is not
+    /// put in its place.
+    #[test]
+    fn tg03_an_incumbent_that_cannot_be_read_is_not_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let path = bundle_path(root, "a.example.com");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        // A link to itself can be opened by no user, root included.
+        std::os::unix::fs::symlink(&path, &path).unwrap();
+        assert!(store(root, "a.example.com", &pem()).is_err());
+        assert!(fs::symlink_metadata(&path).unwrap().is_symlink());
+    }
+
     #[test]
     fn corrupt_bundle_is_missing_and_legacy_files_stay() {
         let dir = tempfile::tempdir().unwrap();
