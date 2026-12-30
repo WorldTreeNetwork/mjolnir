@@ -312,7 +312,6 @@ defmodule Mjolnir.Gateway.Routes do
     else
       routes = build_routes(registry_entries, extra_domains, running_vm_ids, apexes, ip_resolver)
       toml = render_toml(routes)
-      warn_on_removed_routes(path, routes)
 
       case write_atomic(path, toml) do
         :ok ->
@@ -324,57 +323,6 @@ defmodule Mjolnir.Gateway.Routes do
           Logger.error("Gateway.Routes: failed to write #{path}: #{inspect(reason)}")
           err
       end
-    end
-  end
-
-  # A render that DROPS a route is the failure mode behind both of 2026-08-07's
-  # outages, and in each case the only trace was a single line buried among
-  # normal startup chatter. Name it explicitly, with the fqdns lost, so it is
-  # greppable and alertable.
-  defp warn_on_removed_routes(path, new_routes) do
-    previous = existing_route_keys(path)
-    current = MapSet.new(new_routes, &route_key/1)
-    removed = MapSet.difference(previous, current)
-
-    unless Enum.empty?(removed) do
-      Logger.warning(
-        "Gateway.Routes: this render REMOVES #{MapSet.size(removed)} existing route(s): " <>
-          "#{Enum.join(Enum.sort(removed), ", ")} — customer traffic to those hosts will 400 " <>
-          "until they come back"
-      )
-    end
-  end
-
-  defp route_key(%Route{apex: apex, subdomain: sub}) do
-    if sub in [nil, ""], do: apex, else: "#{sub}.#{apex}"
-  end
-
-  # Recover the fqdns from the file we last wrote. Cheap line scan rather than a
-  # TOML parse: this file's shape is ours and stable, and a parse failure here
-  # must never block a render.
-  defp existing_route_keys(path) do
-    case File.read(path) do
-      {:ok, body} ->
-        body
-        |> String.split("[[route]]")
-        |> Enum.drop(1)
-        |> Enum.map(fn block ->
-          apex = capture_toml_value(block, "apex")
-          sub = capture_toml_value(block, "subdomain")
-          if sub in [nil, ""], do: apex, else: "#{sub}.#{apex}"
-        end)
-        |> Enum.reject(&is_nil/1)
-        |> MapSet.new()
-
-      {:error, _} ->
-        MapSet.new()
-    end
-  end
-
-  defp capture_toml_value(block, key) do
-    case Regex.run(~r/^\s*#{key}\s*=\s*"([^"]*)"/m, block) do
-      [_, value] -> value
-      _ -> nil
     end
   end
 

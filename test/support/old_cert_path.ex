@@ -76,11 +76,13 @@ defmodule Mjolnir.Test.OldCertPath do
       end,
       "issue alias, routed elsewhere" => fn dir ->
         File.write!(toml(dir), ~s([[domain]]\nsuffix = "example.com"\n))
+        classified({:ok, :iroh})
         issue.(@alias_name).(dir)
       end,
       "issue alias, configuration unreadable" => fn dir ->
         File.rm!(toml(dir))
         File.mkdir!(toml(dir))
+        classified({:error, :gateway_config_unreadable})
         issue.(@alias_name).(dir)
       end,
       "issue app of somebody else" => fn dir ->
@@ -241,6 +243,10 @@ defmodule Mjolnir.Test.OldCertPath do
 
   defp toml(dir), do: Path.join(dir, "gateway.toml")
 
+  # What the gateway says of the configuration a case stands on: that release read
+  # the file itself, and no gateway runs here.
+  defp classified(answer), do: Process.put(:mjolnir_gateway_classify, fn _ -> answer end)
+
   def alias_path(fqdn), do: Path.join([Mjolnir.SecretStore.root(), "_index", "aliases", fqdn])
 
   @doc "A `[[cert]]` block for `host` whose certificate ends on 5 March 2027."
@@ -272,6 +278,7 @@ defmodule Mjolnir.Test.OldCertPath do
     File.mkdir_p!(Path.dirname(alias_path(@alias_name)))
     File.write!(alias_path(@alias_name), ~s({"fp":"abc","site":"blog"}))
     Process.put(:mjolnir_gateway_toml_path, toml(dir))
+    classified({:ok, :parked})
     ops(dir, %{})
 
     try do
@@ -287,7 +294,9 @@ defmodule Mjolnir.Test.OldCertPath do
       Registry.delete(@app)
       File.rm(alias_path(@alias_name))
       File.rm_rf!(dir)
-      for key <- ~w(mjolnir_gateway_toml_path mjolnir_cert_ops)a, do: Process.delete(key)
+
+      for key <- ~w(mjolnir_gateway_toml_path mjolnir_gateway_classify mjolnir_cert_ops)a,
+          do: Process.delete(key)
     end
   end
 

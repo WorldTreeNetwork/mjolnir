@@ -1949,8 +1949,6 @@ defmodule Mjolnir.Gateway.CutoverTest do
                 ~r/apex\s*= "([^"]+)"\nsubdomain\s*= "([^"]+)"\nbackend\s*= "([^"]+)"/,
                 text
               ),
-            # The gateway skips a backend it cannot parse.
-            Mjolnir.Gateway.Config.parse_backend(backend) != :error,
             do: %{
               "fqdn" => sub <> "." <> apex,
               "backend" => backend,
@@ -2421,10 +2419,6 @@ defmodule Mjolnir.Gateway.CutoverTest do
     assert {:ok, %{route: "pending", route_detail: detail}} = start_linux(ops)
     assert detail =~ "gateway.d/00-early.toml"
     assert stops(ops) == []
-  end
-
-  test "a scoped IPv6 backend is not an address we compare" do
-    assert Mjolnir.Gateway.Config.parse_backend("[fe80::1%2]:3000") == :error
   end
 
   defp start_linux(ops) do

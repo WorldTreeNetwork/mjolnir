@@ -396,29 +396,5 @@ defmodule Mjolnir.Gateway.RoutesTest do
       assert {:ok, []} = render(ctx.path, ctx.entries, [])
       refute File.read!(ctx.path) =~ "startupcentral.build"
     end
-
-    test "a render that removes a live route logs it loudly", ctx do
-      assert {:ok, [_]} = render(ctx.path, ctx.entries, ["vm-1"])
-
-      log =
-        ExUnit.CaptureLog.capture_log(fn ->
-          # The VM is mid-resume, so it is absent from the running set.
-          assert {:ok, []} = render(ctx.path, ctx.entries, [])
-        end)
-
-      assert log =~ "REMOVES"
-      assert log =~ "startupcentral.build"
-    end
-
-    test "an unchanged render logs no removal", ctx do
-      assert {:ok, [_]} = render(ctx.path, ctx.entries, ["vm-1"])
-
-      log =
-        ExUnit.CaptureLog.capture_log(fn ->
-          assert {:ok, [_]} = render(ctx.path, ctx.entries, ["vm-1"])
-        end)
-
-      refute log =~ "REMOVES"
-    end
   end
 end

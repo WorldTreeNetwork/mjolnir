@@ -563,7 +563,7 @@ defmodule Mjolnir.API.RouterTest do
       fqdn = "blog-#{System.unique_integer([:positive])}.example.com"
       parent = self()
 
-      with_site_alias(fqdn, "")
+      with_site_alias(fqdn, {:ok, :reject})
       with_cert_ops(parent)
 
       conn = request(:post, "/api/certs/issue", %{fqdn: fqdn})
@@ -611,12 +611,7 @@ defmodule Mjolnir.API.RouterTest do
       fqdn = "blog-#{n}.example.com"
       parent = self()
 
-      toml = """
-      [[domain]]
-      suffix = "example.com"
-      """
-
-      with_site_alias(fqdn, toml)
+      with_site_alias(fqdn, {:ok, :iroh})
       with_cert_ops(parent)
 
       conn = request(:post, "/api/certs/issue", %{fqdn: fqdn})
@@ -630,13 +625,7 @@ defmodule Mjolnir.API.RouterTest do
       fqdn = "blog-#{n}.example.com"
       parent = self()
 
-      toml = """
-      [[domain]]
-      suffix = "example.com"
-      fallthrough = "parked"
-      """
-
-      with_site_alias(fqdn, toml)
+      with_site_alias(fqdn, {:ok, :parked})
       with_cert_ops(parent)
 
       conn = request(:post, "/api/certs/issue", %{fqdn: fqdn})
@@ -650,18 +639,7 @@ defmodule Mjolnir.API.RouterTest do
       fqdn = "blog-#{n}.example.com"
       parent = self()
 
-      toml = """
-      [[domain]]
-      suffix = "example.com"
-      fallthrough = "none"
-
-      [[route]]
-      apex = "example.com"
-      subdomain = "blog-#{n}"
-      backend = "10.0.0.1:3000"
-      """
-
-      with_site_alias(fqdn, toml)
+      with_site_alias(fqdn, {:ok, :local})
       with_cert_ops(parent)
 
       conn = request(:post, "/api/certs/issue", %{fqdn: fqdn})
@@ -677,7 +655,7 @@ defmodule Mjolnir.API.RouterTest do
       File.mkdir_p!(path)
       on_exit(fn -> File.rm_rf(path) end)
 
-      with_gateway_toml("")
+      gateway_says({:ok, :reject})
       with_cert_ops(parent)
 
       conn = request(:post, "/api/certs/issue", %{fqdn: fqdn})
@@ -689,18 +667,7 @@ defmodule Mjolnir.API.RouterTest do
     test "an unreadable gateway config is 503" do
       fqdn = "blog-#{System.unique_integer([:positive])}.example.com"
       parent = self()
-      write_alias!(fqdn, ~s({"fp":"abc","site":"blog"}))
-
-      dir = Path.join(System.tmp_dir!(), "mj-gw-#{System.unique_integer([:positive])}")
-      File.mkdir_p!(dir)
-      Process.put(:mjolnir_gateway_toml_path, dir)
-
-      on_exit(fn ->
-        Process.delete(:mjolnir_gateway_toml_path)
-        File.rm_rf(dir)
-        File.rm(alias_path(fqdn))
-      end)
-
+      with_site_alias(fqdn, {:error, :gateway_config_unreadable})
       with_cert_ops(parent)
 
       conn = request(:post, "/api/certs/issue", %{fqdn: fqdn})
@@ -734,26 +701,15 @@ defmodule Mjolnir.API.RouterTest do
     end)
   end
 
-  defp with_site_alias(fqdn, toml) do
+  defp with_site_alias(fqdn, answer) do
     write_alias!(fqdn, ~s({"fp":"abc","site":"blog"}))
-    with_gateway_toml(toml)
-
+    gateway_says(answer)
     on_exit(fn -> File.rm(alias_path(fqdn)) end)
   end
 
-  defp with_gateway_toml(toml) do
-    dir = Path.join(System.tmp_dir!(), "mj-gw-#{System.unique_integer([:positive])}")
-    File.mkdir_p!(dir)
-    path = Path.join(dir, "gateway.toml")
-    File.write!(path, toml)
-    Process.put(:mjolnir_gateway_toml_path, path)
-    Process.put(:mjolnir_gateway_config_d, Path.join(dir, "missing-dropins"))
-
-    on_exit(fn ->
-      Process.delete(:mjolnir_gateway_toml_path)
-      Process.delete(:mjolnir_gateway_config_d)
-      File.rm_rf(dir)
-    end)
+  # What `config classify` answers for any host.
+  defp gateway_says(answer) do
+    Process.put(:mjolnir_gateway_classify, fn _ -> answer end)
   end
 
   defp alias_path(fqdn) do

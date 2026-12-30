@@ -14,18 +14,53 @@ defmodule Mjolnir.Gateway.ConfigBinaryTest do
     {:ok, dir: dir}
   end
 
-  test "classify/3 gives the gateway's answer for its documents, not for the files on disk", %{
-    dir: dir
-  } do
-    alias Mjolnir.Gateway.Classify
+  # The words are the gateway's own, so nothing here says what a class should be
+  # but the table beside each name.
+  test "for_host gives the word that config classify prints [TC6]", %{dir: dir} do
+    base = Path.join(dir, "gateway.toml")
+    node = String.duplicate("y", 52)
+
+    File.write!(base, """
+    listen = "127.0.0.1:8080"
+
+    [[domain]]
+    suffix = "example.com"
+
+    [[domain]]
+    suffix = "team.example.com"
+    fallthrough = "parked"
+
+    [[domain]]
+    suffix = "none.dev"
+    fallthrough = "none"
+
+    [[alias]]
+    apex = "none.dev"
+    subdomain = "node"
+    node = "#{node}"
+
+    [[route]]
+    apex = "none.dev"
+    subdomain = "app"
+    backend = "10.0.0.2:3000"
+
+    [[route]]
+    apex = "none.dev"
+    subdomain = "page"
+    backend = "unix:/run/page.sock"
+    require_tls = true
+    """)
+
+    File.write!(Path.join(dir, "gateway.d/apps.toml"), """
+    [[route]]
+    apex = "example.com"
+    subdomain = "shop.team"
+    backend = "10.0.0.3:3000"
+    """)
 
     saved =
       for key <- [:gateway_routes_enabled, :gateway_bin],
           do: {key, Application.fetch_env(:mjolnir, key)}
-
-    Application.put_env(:mjolnir, :gateway_routes_enabled, true)
-    Application.put_env(:mjolnir, :gateway_bin, bin())
-    Process.put(:mjolnir_gateway_toml_path, Path.join(dir, "gateway.toml"))
 
     on_exit(fn ->
       for {key, was} <- saved do
@@ -36,53 +71,46 @@ defmodule Mjolnir.Gateway.ConfigBinaryTest do
       end
     end)
 
-    domain = fn suffix -> "[[domain]]\nsuffix = \"#{suffix}\"\nfallthrough = \"parked\"\n" end
+    Application.put_env(:mjolnir, :gateway_routes_enabled, true)
+    Application.put_env(:mjolnir, :gateway_bin, bin())
+    Process.put(:mjolnir_gateway_toml_path, base)
 
-    route = fn sub ->
-      "[[route]]\napex = \"example.com\"\nsubdomain = \"#{sub}\"\nbackend = \"10.0.0.2:3000\"\n"
+    word = fn host ->
+      {out, 0} =
+        System.cmd(bin(), ["config", "classify", host, "--config", base],
+          env: [
+            {"GATEWAY_CONFIG", base},
+            {"GATEWAY_CONFIG_D", Path.join(dir, "gateway.d")},
+            {"RUST_LOG", "off"}
+          ]
+        )
+
+      String.trim(out)
     end
 
-    base =
-      "listen = \"127.0.0.1:8080\"\n" <> domain.("example.com") <> domain.("team.example.com")
+    for {host, class} <- [
+          {"app.none.dev", :local},
+          {"node.none.dev", :iroh},
+          {"anything.example.com", :iroh},
+          {"other.team.example.com", :parked},
+          {"other.none.dev", :reject},
+          {"elsewhere.org", :reject},
+          # Declared under the outer apex, while the nested one has the name.
+          {"shop.team.example.com", :local},
+          {"page.none.dev", :local}
+        ] do
+      assert {host, Mjolnir.Gateway.Classify.for_host(host)} == {host, {:ok, class}}
+      assert word.(host) == Atom.to_string(class)
+    end
 
-    File.write!(Path.join(dir, "gateway.toml"), base)
+    # A file that is not there is an answer; one that cannot be read is none.
+    File.rm!(base)
+    assert Mjolnir.Gateway.Classify.for_host("app.none.dev") == {:ok, :reject}
+    assert word.("app.none.dev") == "reject"
+    File.write!(base, "[[route")
 
-    before =
-      File.ls!(System.tmp_dir!()) |> Enum.filter(&String.starts_with?(&1, "mjolnir-classify-"))
-
-    # On disk the name is parked. The documents route it.
-    assert {:ok, :parked} = Classify.for_host("app.example.com")
-    assert {:ok, :local} = Classify.classify("app.example.com", base, [route.("app")])
-    assert {:ok, :local} = Classify.classify("app.example.com", base <> route.("app"))
-    assert {:ok, :parked} = Classify.classify("other.example.com", base, [route.("app")])
-
-    # A route for the whole host wins over a nested apex, as in the gateway.
-    assert {:ok, :local} = Classify.classify("shop.team.example.com", base, [route.("shop.team")])
-    assert {:error, :gateway_config_unreadable} = Classify.classify("x.example.com", "not toml")
-
-    assert before ==
-             File.ls!(System.tmp_dir!())
-             |> Enum.filter(&String.starts_with?(&1, "mjolnir-classify-"))
-
-    # Under the service unit the usual temporary directory is read-only.
-    locked = Path.join(dir, "locked")
-    child = Path.join(dir, "child")
-    File.mkdir_p!(locked)
-    File.mkdir_p!(child)
-    File.chmod!(locked, 0o555)
-    on_exit(fn -> Process.delete(:mjolnir_gateway_scratch_dirs) end)
-
-    Process.put(:mjolnir_gateway_scratch_dirs, [locked, Path.join(dir, "absent"), child])
-    assert {:ok, :local} = Classify.classify("app.example.com", base, [route.("app")])
-    assert File.ls!(child) == []
-
-    Process.put(:mjolnir_gateway_scratch_dirs, [locked])
-
-    assert {:error, :gateway_config_unreadable} =
-             Classify.classify("app.example.com", base, [route.("app")])
-
-    Process.put(:mjolnir_gateway_scratch_dirs, [])
-    assert {:error, :gateway_config_unreadable} = Classify.classify("app.example.com", base)
+    assert Mjolnir.Gateway.Classify.for_host("app.none.dev") ==
+             {:error, :gateway_config_unreadable}
   end
 
   test "the real binary reports apexes, a unix collision, a missing file, and classify", %{

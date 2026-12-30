@@ -227,40 +227,6 @@ defmodule Mjolnir.Gateway.Config do
     end
   end
 
-  @doc """
-  A TCP backend is `{dotted_or_canonical_address, port}`.
-
-  IPv4-mapped IPv6, in any spelling `:inet` accepts, becomes dotted IPv4.
-  `unix:` is `{:unix, path}` and is not a VM address. `:error` is an
-  unparseable TCP backend.
-  """
-  @spec parse_backend(term()) ::
-          {:ok, {String.t(), 1..65535}} | {:ok, {:unix, String.t()}} | :error
-  def parse_backend(backend) when is_binary(backend) do
-    trimmed = String.trim(backend)
-
-    cond do
-      String.starts_with?(trimmed, "unix:") ->
-        {:ok, {:unix, String.replace_prefix(trimmed, "unix:", "")}}
-
-      true ->
-        parse_tcp(trimmed)
-    end
-  end
-
-  def parse_backend(_), do: :error
-
-  @doc "Canonical address text. IPv4-mapped forms become dotted IPv4."
-  @spec normalize_addr(String.t()) :: String.t() | nil
-  def normalize_addr(addr) when is_binary(addr) do
-    case :inet.parse_address(String.to_charlist(String.trim(addr))) do
-      {:ok, tuple} -> format_addr(tuple)
-      _ -> nil
-    end
-  end
-
-  def normalize_addr(_), do: nil
-
   @doc "One checked document: reserved route names and declared apexes."
   @spec admission_snapshot(keyword()) ::
           {:ok, %{reserved: MapSet.t(), apexes: [String.t()]}}
@@ -278,50 +244,6 @@ defmodule Mjolnir.Gateway.Config do
 
       _ ->
         {:error, :gateway_config_unreadable}
-    end
-  end
-
-  defp parse_tcp(backend) do
-    # `:inet` drops an IPv6 scope, which would make two interfaces compare equal.
-    with {:ok, {host, port}} <- split_host_port(backend),
-         false <- String.contains?(host, "%"),
-         {:ok, tuple} <- :inet.parse_address(String.to_charlist(host)) do
-      {:ok, {format_addr(tuple), port}}
-    else
-      _ -> :error
-    end
-  end
-
-  defp split_host_port(backend) do
-    case Regex.run(~r/\A\[([^\]]+)\]:(\d+)\z/, backend) ||
-           Regex.run(~r/\A([^:]+):(\d+)\z/, backend) do
-      [_, host, port] ->
-        case Integer.parse(port) do
-          {n, ""} when n > 0 and n < 65_536 -> {:ok, {host, n}}
-          _ -> :error
-        end
-
-      _ ->
-        :error
-    end
-  end
-
-  defp format_addr({a, b, c, d}), do: "#{a}.#{b}.#{c}.#{d}"
-
-  # IPv4-mapped IPv6: ::ffff:0:0/96. The last 32 bits are the IPv4 address.
-  defp format_addr({0, 0, 0, 0, 0, 0xFFFF, hi, lo}) do
-    "#{div(hi, 256)}.#{rem(hi, 256)}.#{div(lo, 256)}.#{rem(lo, 256)}"
-  end
-
-  defp format_addr(tuple) when is_tuple(tuple) do
-    tuple |> :inet.ntoa() |> List.to_string()
-  end
-
-  @spec backend_ip(term()) :: String.t() | nil
-  def backend_ip(backend) do
-    case parse_backend(backend) do
-      {:ok, {ip, _port}} when is_binary(ip) -> ip
-      _ -> nil
     end
   end
 

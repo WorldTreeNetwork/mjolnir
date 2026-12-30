@@ -3,42 +3,51 @@ defmodule Mjolnir.Gateway.ClassifyTest do
 
   alias Mjolnir.Gateway.Classify
 
-  setup do
-    on_exit(fn -> Process.delete(:mjolnir_gateway_classify) end)
-    :ok
+  @host "blog.example.com"
+
+  test "for_host asks the injected classifier and hands on its answer" do
+    Process.put(:mjolnir_gateway_classify, fn host -> {:asked, host} end)
+    assert Classify.for_host(@host) == {:asked, @host}
   end
 
-  test "for_host delegates to the injected classifier" do
-    Process.put(:mjolnir_gateway_classify, fn host ->
-      send(self(), {:classified, host})
-      {:ok, :local}
+  # What a binary that ran would leave behind is a file.
+  defp stand!(routes_enabled) do
+    dir = Path.join(System.tmp_dir!(), "mj-classify-#{Mjolnir.VmId.generate()}")
+    File.mkdir_p!(dir)
+    bin = Path.join(dir, "gateway")
+    File.write!(bin, ~s(#!/bin/sh\ntouch "#{dir}/ran"\necho local\n))
+    File.chmod!(bin, 0o755)
+
+    before =
+      for {key, value} <- [gateway_routes_enabled: routes_enabled, gateway_bin: bin] do
+        was = Application.fetch_env(:mjolnir, key)
+        Application.put_env(:mjolnir, key, value)
+        {key, was}
+      end
+
+    on_exit(fn ->
+      for {key, was} <- before do
+        case was do
+          {:ok, value} -> Application.put_env(:mjolnir, key, value)
+          :error -> Application.delete_env(:mjolnir, key)
+        end
+      end
+
+      File.rm_rf!(dir)
     end)
 
-    assert {:ok, :local} = Classify.for_host("blog.example.com")
-    assert_received {:classified, "blog.example.com"}
+    Path.join(dir, "ran")
   end
 
-  test "classify/3 delegates and does not parse the documents" do
-    Process.put(:mjolnir_gateway_classify, fn "git.apps.example.com" -> {:ok, :parked} end)
-
-    assert {:ok, :parked} =
-             Classify.classify("git.apps.example.com", "this is not toml", ["also not"])
+  test "without a gateway there is no class, and no process is started [TC6]" do
+    ran = stand!(false)
+    assert Classify.for_host(@host) == {:error, :gateway_config_unreadable}
+    refute File.exists?(ran)
   end
 
-  test "a missing base file is the classifier's reject, not an elixir parse" do
-    Process.put(:mjolnir_gateway_classify, fn _host -> {:ok, :reject} end)
-    assert {:ok, :reject} = Classify.for_host("blog.example.com")
-  end
-
-  test "an unreadable config stays the same error atom" do
-    Process.put(:mjolnir_gateway_classify, fn _ -> {:error, :gateway_config_unreadable} end)
-    assert {:error, :gateway_config_unreadable} = Classify.for_host("blog.example.com")
-    assert {:error, :gateway_config_unreadable} = Classify.classify("blog.example.com", "", [])
-  end
-
-  test "with routes disabled, a missing base file is reject and no binary runs" do
-    Process.put(:mjolnir_gateway_toml_path, "/tmp/mjolnir-no-such-gateway.toml")
-    on_exit(fn -> Process.delete(:mjolnir_gateway_toml_path) end)
-    assert {:ok, :reject} = Classify.for_host("blog.example.com")
+  test "with a gateway the binary is asked [TC6]" do
+    ran = stand!(true)
+    assert Classify.for_host(@host) == {:ok, :local}
+    assert File.exists?(ran)
   end
 end
