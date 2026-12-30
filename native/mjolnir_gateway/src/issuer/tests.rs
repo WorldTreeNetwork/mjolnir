@@ -1125,6 +1125,31 @@ clock_test!(
     }
 );
 
+clock_test!(
+    tg56_a_record_in_place_that_was_not_synced_keeps_its_own_wait,
+    {
+        if rig_is_root() {
+            eprintln!("SKIPPED as root, a directory mode denies nothing: tg56; run as a user");
+            return;
+        }
+        let name = "n1.shop.example";
+        let rig = Rig::new(cfg(&[], &many("n", 1)));
+        rig.own(name, "request");
+        // Files can be made in the directory. It cannot be opened for a sync.
+        let dir = store::name_dir(&rig.acme(), name);
+        let mode = |bits| std::fs::Permissions::from_mode(bits);
+        std::fs::set_permissions(&dir, mode(0o300)).unwrap();
+        rig.run(30 * MIN, vec![]).await;
+        std::fs::set_permissions(&dir, mode(0o700)).unwrap();
+        let state = rig.name_state(name);
+        assert_eq!(state.state, "waiting");
+        assert_eq!(state.next_permitted_unix, Some(rig.unix(HOUR)));
+        assert_eq!(state.last_attempt.unwrap().kind, Some(FailKind::Store));
+        assert_eq!(rig.trace.turns_of(name), [(Duration::ZERO, 1)]);
+        assert!(rig.trace.times(|w| matches!(w, What::Order(_))).is_empty());
+    }
+);
+
 clock_test!(tg56_a_lock_that_is_held_is_tried_again_after_ten_minutes, {
     let name = "n1.shop.example";
     let rig = Rig::new(cfg(&[], &many("n", 1)));
