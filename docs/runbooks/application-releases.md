@@ -589,7 +589,7 @@ an automatic owner ("Remove an automatic owner"). Nothing enforces this.
 **A4, renewal.** About sixty days later the gateway renews by itself. Expect a
 new fingerprint with a later expiry, and changes only under
 `acme/names/<proof-name>/` and in `acme/account.json`. Record it. Do not raise
-`renew_before` to bring it forward: it would make the six pinned names due too.
+`renew_before_secs` to bring it forward: it would make the six pinned names due too.
 
 **A5, withdrawal.** At least one name, as a test of the way out: next section.
 Expect `:complete`, no `config check` row, the certificate still served, and no
