@@ -589,7 +589,7 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
 
       writer = Process.whereis(CertRequests)
       Process.exit(writer, :kill)
-      assert Task.await(caller) == {:error, :uncertain}
+      assert Task.await(caller) == {:error, :unknown}
 
       # Nobody calls it.
       wait_until(fn -> Sim.get(sim, :names) == [@a] end)
@@ -773,7 +773,7 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
       CertRequests.observe()
       advance.(60_000)
       Sim.set(sim, reloads: :dropped)
-      assert CertRequests.withdraw(@a, 1) == :pending
+      assert CertRequests.withdraw(@a, 100) == :pending
       Sim.set(sim, answer: :foreign)
       advance.(60_000)
       CertRequests.observe()
@@ -874,7 +874,7 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
       assert Path.wildcard(sim.path <> ".*") == []
 
       # A withdrawal that was not written is none.
-      capture_log(fn -> assert CertRequests.withdraw(@a, 1) == {:error, :unwritable} end)
+      capture_log(fn -> assert CertRequests.withdraw(@a, 100) == {:error, :unwritable} end)
       assert bytes(sim) == before
       assert %{withdrawing: [], claimed: [{@a, :requested}]} = CertRequests.status()
     end
@@ -900,6 +900,112 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
       assert request(@a) == {:ok, :present}
       assert CertRequests.status().durability == :ok
       assert bytes(sim) == written
+    end
+
+    test "a withdrawal whose sync fails is uncertain and not pending [TC36, TC48]", %{sim: sim} do
+      broken = broken()
+      settled!(sim, [@a], breaking(broken, sim) ++ reload_now())
+      {:ok, :added} = request(@a)
+      CertRequests.observe()
+      Sim.set(sim, running: [@a])
+      break(broken, :sync_dir)
+
+      # Told at once, and the same call again is told the same.
+      for _ <- 1..3 do
+        capture_log(fn ->
+          {micros, answer} = :timer.tc(fn -> CertRequests.withdraw(@a, 5_000) end)
+          assert answer == {:error, :uncertain}
+          assert micros < 2_000_000
+        end)
+      end
+
+      assert doc(sim)["withdrawing"] == [@a]
+      assert %{durability: :owed, claimed: [{@a, :withdrawing}]} = CertRequests.status()
+
+      # Nor is it pending for a caller that the process does not get to.
+      :sys.suspend(CertRequests)
+      assert CertRequests.withdraw(@a, 20) == {:error, :unknown}
+      :sys.resume(CertRequests)
+      # The call it did not get to, and its observation, are behind us.
+      assert CertRequests.status().durability == :owed
+      assert CertRequests.status().durability == :owed
+
+      # Synced, it is durable: pending, also when the process is lost or busy.
+      break(broken, [])
+      assert CertRequests.withdraw(@a, 100) == :pending
+      assert CertRequests.status().durability == :ok
+      :sys.suspend(CertRequests)
+      assert CertRequests.withdraw(@a, 20) == :pending
+      :sys.resume(CertRequests)
+
+      # A restart does not know whether the file it finds was synced.
+      break(broken, :sync_dir)
+
+      capture_log(fn ->
+        Sim.restart_requests!(sim, [@a], breaking(broken, sim) ++ reload_now())
+        assert CertRequests.withdraw(@a, 5_000) == {:error, :uncertain}
+      end)
+
+      break(broken, [])
+      assert CertRequests.withdraw(@a, 100) == :pending
+      Sim.set(sim, running: [])
+      CertRequests.observe()
+      assert CertRequests.claim(@a) == nil
+    end
+
+    test "a sync that another write owes does not undo a withdrawal", %{sim: sim} do
+      broken = broken()
+      settled!(sim, [@a, @b], breaking(broken, sim) ++ reload_now())
+      {:ok, :added} = request(@a)
+      CertRequests.observe()
+      Sim.set(sim, running: [@a])
+      assert CertRequests.withdraw(@a, 100) == :pending
+      break(broken, :sync_dir)
+
+      capture_log(fn ->
+        assert request(@b) == {:error, :uncertain}
+        assert CertRequests.withdraw(@a, 100) == :pending
+      end)
+    end
+
+    test "a row that is in no file is not called written", %{sim: sim} do
+      broken = broken()
+      settled!(sim, [@a], breaking(broken, sim))
+      {:ok, :added} = request(@a)
+      CertRequests.status()
+      File.rm!(sim.path)
+      break(broken, :sync_file)
+      capture_log(fn -> assert request(@a) == {:error, :unwritable} end)
+      refute File.exists?(sim.path)
+    end
+
+    test "a process lost before or after the rename leaves it unknown", %{sim: sim} do
+      for {step, on_disk?} <- [chown: false, sync_dir: true] do
+        File.rm(sim.path)
+        Sim.load(sim)
+        test = self()
+
+        gate = fn ->
+          send(test, {:at, step})
+          Process.sleep(:infinity)
+        end
+
+        fs =
+          case step do
+            :chown -> [chown: fn _, _, _ -> gate.() end]
+            :sync_dir -> [sync_dir: fn _ -> gate.() end]
+          end
+
+        # Not restarted, so that the file is as the lost process left it.
+        CertRequests.forget()
+        options = Sim.options(sim, [@a], fs: fs)
+        {:ok, pid} = GenServer.start(CertRequests, options, name: CertRequests)
+        caller = Task.async(fn -> request(@a) end)
+        assert_receive {:at, ^step}, 1_000
+        Process.exit(pid, :kill)
+        assert Task.await(caller) == {:error, :unknown}
+        assert File.exists?(sim.path) == on_disk?
+      end
     end
 
     test "after the rename is repaired by the next observation too [TC36]", %{sim: sim} do
@@ -1209,7 +1315,7 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
       {:ok, :added} = request(@a)
       CertRequests.observe()
       Sim.set(sim, running: [@a])
-      assert withdraw_and_observe(@a, 1) == :pending
+      assert withdraw_and_observe(@a, 100) == :pending
       before = bytes(sim)
       assert request(@a) == {:error, :withdrawal_in_progress}
       assert bytes(sim) == before
@@ -1231,7 +1337,7 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
       advance.(60_000)
       Sim.set(sim, reloads: :dropped)
       Sim.clear(sim)
-      assert CertRequests.withdraw(@a, 1) == :pending
+      assert CertRequests.withdraw(@a, 100) == :pending
       assert Sim.count(sim, :reload) == 1
       assert [{@a, :agreement}] = CertRequests.status().withdrawing
       Sim.set(sim, reloads: :auto)
@@ -1251,7 +1357,7 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
       CertRequests.observe()
 
       Sim.hold(sim, without)
-      assert CertRequests.withdraw(@a, 1) == :pending
+      assert CertRequests.withdraw(@a, 100) == :pending
       written = bytes(sim)
       assert Enum.map(doc(sim)["names"], & &1["name"]) == [@b]
       refute Sim.digest(written) == Sim.digest(without)
@@ -1306,7 +1412,7 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
       {:ok, :added} = request(@b)
       CertRequests.observe()
       Sim.set(sim, running: [@a])
-      assert CertRequests.withdraw(@a, 1) == :pending
+      assert CertRequests.withdraw(@a, 100) == :pending
       assert CertRequests.observe().withdrawing == [{@a, :turn_running}]
 
       # Each has the digest of the file, and A's order is still open.
@@ -1385,14 +1491,16 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
       wait_until(fn -> CertRequests.claim(@a) == nil end)
     end
 
-    test "that the process does not get to is uncertain, and is still made", %{sim: sim} do
+    test "that the process does not get to is unknown, and is still made", %{sim: sim} do
       settled!(sim, [@a], reload_now())
       {:ok, :added} = request(@a)
       CertRequests.observe()
       :sys.suspend(CertRequests)
-      {micros, answer} = :timer.tc(fn -> CertRequests.withdraw(@a, 20) end)
-      assert answer == {:error, :uncertain}
-      assert micros < 1_000_000
+      times = for _ <- 1..5, do: :timer.tc(fn -> CertRequests.withdraw(@a, 20) end)
+      assert Enum.all?(times, &(elem(&1, 1) == {:error, :unknown}))
+      # No time is added to the wait. The quickest one has the least noise.
+      {quickest, _} = Enum.min(times)
+      assert quickest in 20_000..60_000
       :sys.resume(CertRequests)
       for _ <- 1..3, do: CertRequests.observe()
       assert CertRequests.claim(@a) == nil
@@ -1415,7 +1523,7 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
       )
 
       # The one who waited lost the process, and the withdrawal goes on.
-      assert Task.await(waiting) in [:pending, {:error, :uncertain}]
+      assert Task.await(waiting) in [:pending, {:error, :unknown}]
       Process.sleep(100)
       assert CertRequests.claim(@a) == :withdrawing
       # The delayed evidence, and no call.
@@ -1481,7 +1589,7 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
       second = bytes(sim)
       CertRequests.observe()
       Sim.set(sim, running: [@a])
-      withdraw_and_observe(@a, 1)
+      withdraw_and_observe(@a, 100)
       third = bytes(sim)
       Sim.set(sim, running: [])
       CertRequests.observe()
@@ -1526,7 +1634,7 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
         Sim.set(sim, base: base, states: %{@a => "running"})
         assert CertRequests.observe().outranked == [@a]
         Sim.set(sim, base: during, running: running)
-        assert withdraw_and_observe(@a, 1) == :pending
+        assert withdraw_and_observe(@a, 100) == :pending
 
         assert [%{"declared_by" => "domain", "state" => "running"}] =
                  Sim.reply(sim, @a)["wanted"]

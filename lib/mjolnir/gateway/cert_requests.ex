@@ -40,8 +40,6 @@ defmodule Mjolnir.Gateway.CertRequests do
   # The group of the gateway's service user, as in `Mjolnir.Gateway.Certs`.
   @owner {0, 988}
   @withdraw_wait 30_000
-  # The process answers at the deadline. A caller waits this much longer for it.
-  @reply_grace 100
 
   @intervals %{
     # After an agreement is first seen, and from then on.
@@ -59,6 +57,7 @@ defmodule Mjolnir.Gateway.CertRequests do
           | :unreadable
           | :unwritable
           | :uncertain
+          | :unknown
           | :full
           | :withdrawal_in_progress
           | :store_unobserved
@@ -111,7 +110,9 @@ defmodule Mjolnir.Gateway.CertRequests do
 
   `{:ok, :added | :updated | :present}` when the name is durably in the file.
   After `{:error, :uncertain}` it is in the file and a crash of the host may
-  still lose it. After any other error nothing was written.
+  still lose it. After `{:error, :unknown}` the process was lost during the call,
+  and the name may be in the file or not. After any other error nothing was
+  written. The same call again tells in both cases.
   """
   @spec request(String.t(), map()) ::
           {:ok, :added | :updated | :present} | {:error, refusal()}
@@ -121,29 +122,33 @@ defmodule Mjolnir.Gateway.CertRequests do
   End the request for `fqdn`. Returns `:complete` when the gateway has shown that
   it holds the list without the name and that no order for it is open, and
   `:pending` when that took longer than `wait` milliseconds. A pending withdrawal
-  goes on by itself, across restarts of the controller.
+  is durable and goes on by itself, across restarts of the controller and of the
+  host.
 
-  `{:error, :uncertain}` also when the process did not get to the call in that
-  time. It may still do so; `status/0` and the same call again tell.
+  `{:error, :uncertain}` when the withdrawal is in the file and its directory
+  could not be synced: it goes on, and a crash of the host may undo it.
+  `{:error, :unknown}` when the process was lost, or did not get to the call in
+  that time, and may still do so. `status/0` and the same call again tell.
   """
   @spec withdraw(String.t(), pos_integer()) ::
           :complete | :pending | {:error, :not_requested | refusal()}
   def withdraw(fqdn, wait \\ @withdraw_wait) do
     name = normalize(fqdn)
 
-    # The process can be busy with the gateway for longer than the wait.
-    case call({:withdraw, name, now() + wait}, wait + @reply_grace) do
-      {:error, :uncertain} = error -> if claim(name) == :withdrawing, do: :pending, else: error
+    # The process can be busy with the gateway for longer than the wait. What it
+    # published says whether the withdrawal lasts without an answer from it.
+    case call({:withdraw, name, now() + wait}, wait) do
+      {:error, :unknown} = error -> if name in published().lasting, do: :pending, else: error
       answer -> answer
     end
   end
 
-  # A call that died may have written.
+  # A call without an answer may have written, or may still write.
   defp call(message, timeout \\ :infinity) do
     GenServer.call(__MODULE__, message, timeout)
   catch
     :exit, {:noproc, _} -> {:error, :unreadable}
-    :exit, _ -> {:error, :uncertain}
+    :exit, _ -> {:error, :unknown}
   end
 
   defp now, do: System.monotonic_time(:millisecond)
@@ -222,6 +227,8 @@ defmodule Mjolnir.Gateway.CertRequests do
       # The file has to be written again before anything is judged on it.
       rewrite: false,
       durability: :ok,
+      # The names of `withdrawing` that a crash of the host does not undo.
+      settled: [],
       # Out of the file, and the write that took them out is not durable yet.
       releasing: [],
       outranked: [],
@@ -273,8 +280,7 @@ defmodule Mjolnir.Gateway.CertRequests do
 
   def handle_info({:waited, from}, state) do
     {over, waiters} = Enum.split_with(state.waiters, &(elem(&1, 0) == from))
-    for {from, _, _} <- over, do: GenServer.reply(from, :pending)
-    {:noreply, %{state | waiters: waiters}}
+    {:noreply, %{turn_away(%{state | waiters: over}, :pending) | waiters: waiters}}
   end
 
   def handle_info(_, state), do: {:noreply, state}
@@ -305,7 +311,8 @@ defmodule Mjolnir.Gateway.CertRequests do
         {:reply, {:error, :unreadable}, state}
 
       name in state.doc.withdrawing or name in state.releasing ->
-        {:noreply, wait_for(state, name, from, deadline), {:continue, :observe}}
+        {:noreply, state |> wait_for(name, from, deadline) |> repair() |> turn_away(),
+         {:continue, :observe}}
 
       row(state, name) == nil ->
         {:reply, {:error, :not_requested}, state}
@@ -335,6 +342,23 @@ defmodule Mjolnir.Gateway.CertRequests do
     Process.send_after(self(), {:waited, from}, max(deadline - now(), 0))
     %{state | waiters: [{from, name, deadline} | state.waiters]}
   end
+
+  # Nobody waits for a withdrawal that is not durable: the caller is told so. To
+  # those whose withdrawal is, `lasting` is the answer, if there is one now.
+  defp turn_away(state, lasting \\ nil) do
+    {keep, away} = Enum.split_with(state.waiters, &lasting?(state, elem(&1, 1)))
+    for {from, _, _} <- away, do: GenServer.reply(from, {:error, undurable(state)})
+    if lasting, do: for({from, _, _} <- keep, do: GenServer.reply(from, lasting))
+    %{state | waiters: if(lasting, do: [], else: keep)}
+  end
+
+  defp lasting?(state, name), do: name in lasting(state)
+  defp lasting(state), do: state.settled ++ state.releasing
+
+  # What is known of a row or a withdrawal that this process holds.
+  defp undurable(%{rewrite: true}), do: :unwritable
+  defp undurable(%{durability: :owed}), do: :uncertain
+  defp undurable(_), do: :unknown
 
   # ── Admission ──────────────────────────────────────────────────────────────
 
@@ -368,7 +392,7 @@ defmodule Mjolnir.Gateway.CertRequests do
   defp admit_again(state, row, bound) do
     if Map.merge(row, bound) == row do
       state = repair(state)
-      {if(durable?(state), do: {:ok, :present}, else: {:error, :uncertain}), state}
+      {if(durable?(state), do: {:ok, :present}, else: {:error, undurable(state)}), state}
     else
       names =
         Enum.map(
@@ -483,14 +507,16 @@ defmodule Mjolnir.Gateway.CertRequests do
 
       :missing ->
         Logger.error("Gateway.CertRequests: #{state.path} is gone; it is written again")
-        write_again(%{state | mode: :active, fault: nil}, state.doc)
+        write_again(%{state | mode: :active, fault: nil, settled: []}, state.doc)
 
       {:ok, bytes, doc} ->
         Logger.warning(
           "Gateway.CertRequests: #{state.path} was replaced by something else; its rows are taken over"
         )
 
-        %{state | mode: :active, fault: nil} |> hold(bytes, doc) |> write_again(doc)
+        %{state | mode: :active, fault: nil, settled: []}
+        |> hold(bytes, doc)
+        |> write_again(doc)
 
       {:fault, reason} ->
         if state.fault == reason, do: state, else: publish(fault(state, reason))
@@ -511,7 +537,7 @@ defmodule Mjolnir.Gateway.CertRequests do
         "nothing is written until it is repaired or moved"
     )
 
-    %{state | mode: :fault, fault: reason, acknowledged: {:unknown, "fault"}}
+    %{state | mode: :fault, fault: reason, settled: [], acknowledged: {:unknown, "fault"}}
   end
 
   defp repair(%{durability: :ok} = state), do: state
@@ -521,7 +547,7 @@ defmodule Mjolnir.Gateway.CertRequests do
   defp repair(state) do
     with :ok <- state.fs.sync_file.(state.path),
          :ok <- state.fs.sync_dir.(Path.dirname(state.path)) do
-      release(%{state | durability: :ok})
+      release(publish(%{state | durability: :ok, settled: state.doc.withdrawing}))
     else
       _ -> state
     end
@@ -746,7 +772,8 @@ defmodule Mjolnir.Gateway.CertRequests do
   end
 
   defp put(state, claims) do
-    :persistent_term.put(@published, %{allow: state.allow, claims: claims})
+    value = %{allow: state.allow, claims: claims, lasting: lasting(state)}
+    :persistent_term.put(@published, value)
     state
   end
 
@@ -879,6 +906,7 @@ defmodule Mjolnir.Gateway.CertRequests do
       publish(%{
         hold(state, bytes, doc)
         | durability: if(synced == :ok, do: :ok, else: :owed),
+          settled: if(synced == :ok, do: doc.withdrawing, else: state.settled),
           rewrite: false,
           acknowledged: {:unknown, "not asked since the last write"},
           agreed: nil,

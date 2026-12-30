@@ -302,7 +302,7 @@ defmodule Mjolnir.API.CertStoreTest do
         assert Sim.count(sim, :ask) == 1
 
         Sim.set(sim, running: [@shop])
-        assert CertRequests.withdraw(@shop, 1) == :pending
+        assert CertRequests.withdraw(@shop, 100) == :pending
         assert {409, %{"state" => "withdrawing"}} = issue(@shop)
       end)
     end
@@ -408,7 +408,7 @@ defmodule Mjolnir.API.CertStoreTest do
           Sim.set(sim, base: %{@shop => {"http-01", "domain"}}, states: %{@shop => "running"})
           CertRequests.observe()
           Sim.set(sim, base: %{}, running: [{@shop, "domain"}])
-          assert CertRequests.withdraw(@shop, 1) == :pending
+          assert CertRequests.withdraw(@shop, 100) == :pending
 
           Sim.restart_requests!(sim, "")
 
@@ -431,7 +431,7 @@ defmodule Mjolnir.API.CertStoreTest do
       stand(sim, [@shop], fn _ ->
         {:ok, :added} = CertRequests.request(@shop, info())
         Sim.set(sim, running: [@shop])
-        assert CertRequests.withdraw(@shop, 1) == :pending
+        assert CertRequests.withdraw(@shop, 100) == :pending
         assert issue(@shop) == {409, %{"error" => "certificate_withdrawal_in_progress"}}
         assert Sim.on_disk(sim) == []
       end)
@@ -921,6 +921,7 @@ defmodule Mjolnir.API.CertStoreTest do
               {:unreadable, 503, "certificate_requests_unreadable"},
               {:unwritable, 503, "certificate_requests_unwritable"},
               {:uncertain, 503, "certificate_requests_uncertain"},
+              {:unknown, 503, "certificate_requests_uncertain"},
               {:not_listed, 503, "certificate_requests_unsupported"},
               {:store_unobserved, 503, "certificate_store_unobserved"},
               {:withdrawal_in_progress, 409, "certificate_withdrawal_in_progress"},
@@ -930,8 +931,47 @@ defmodule Mjolnir.API.CertStoreTest do
           stand_in(sim, %{request: fn _, _ -> {:error, reason} end})
           assert {^status, %{"error" => ^error} = body} = issue(@shop)
           if match?({_, _}, reason), do: assert(body["detail"] =~ "/x/shop")
+
+          # Only what is known of the file is said.
+          case reason do
+            :unwritable -> assert body["detail"] =~ "is not written"
+            :uncertain -> assert body["detail"] =~ "the request is written"
+            :unknown -> assert body["detail"] =~ "not known whether"
+            _ -> refute (body["detail"] || "") =~ "written"
+          end
         end
       end)
+    end
+
+    test "a writer lost before or after the rename is not said to have written", %{sim: sim} do
+      for {step, on_disk?} <- [chown: false, sync_dir: true] do
+        test = self()
+
+        lost = fn ->
+          send(test, {:lost_at, step})
+          exit(:lost)
+        end
+
+        fs =
+          case step do
+            :chown -> [chown: fn _, _, _ -> lost.() end]
+            :sync_dir -> [sync_dir: fn _ -> lost.() end]
+          end
+
+        File.rm(sim.path)
+        Sim.load(sim)
+
+        stand(sim, [@shop], [fs: fs], fn _ ->
+          capture_log(fn ->
+            assert {503, %{"error" => "certificate_requests_uncertain", "detail" => detail}} =
+                     issue(@shop)
+
+            assert detail =~ "not known whether"
+            assert_received {:lost_at, ^step}
+            assert File.exists?(sim.path) == on_disk?
+          end)
+        end)
+      end
     end
 
     test "the refusals of the old path hold and write nothing [TC24]", %{sim: sim} do

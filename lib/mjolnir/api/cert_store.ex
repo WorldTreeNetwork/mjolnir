@@ -136,11 +136,20 @@ defmodule Mjolnir.API.CertStore do
 
   defp admission_error(:full), do: refuse(503, "certificate_requests_full")
   defp admission_error(:unreadable), do: refuse(503, "certificate_requests_unreadable")
-  defp admission_error(:unwritable), do: refuse(503, "certificate_requests_unwritable")
+
+  defp admission_error(:unwritable) do
+    refuse(503, "certificate_requests_unwritable", %{detail: "the request is not written"})
+  end
 
   defp admission_error(:uncertain) do
     refuse(503, "certificate_requests_uncertain", %{
       detail: "the request is written and may not survive a crash of the host; send it again"
+    })
+  end
+
+  defp admission_error(:unknown) do
+    refuse(503, "certificate_requests_uncertain", %{
+      detail: "it is not known whether the request is written; send it again"
     })
   end
 
