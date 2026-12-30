@@ -51,7 +51,8 @@ defmodule Mjolnir.Test.CertSim do
           # The issuer's word and the last attempt of a name.
           states: %{},
           attempts: %{},
-          # Turns that go on for a name nothing declares any more.
+          # Turns that go on for a name nothing declares any more: the name, or
+          # `{name, declared_by}` for one that a request did not declare last.
           running: [],
           # Names with a stored bundle, and names with an empty directory.
           stored: %{},
@@ -313,9 +314,10 @@ defmodule Mjolnir.Test.CertSim do
       for name <- s.names, not is_map_key(s.base, name), do: entry(s, name, "http-01", "request")
 
     left =
-      for name <- s.running,
-          name not in s.names,
-          do: %{entry(s, name, "http-01", "request") | "state" => "running"}
+      for turn <- s.running,
+          {name, by} = if(is_binary(turn), do: {turn, "request"}, else: turn),
+          name not in s.names and not is_map_key(s.base, name),
+          do: %{entry(s, name, "http-01", by) | "state" => "running"}
 
     declared ++ requested ++ left
   end

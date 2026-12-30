@@ -1431,6 +1431,47 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
       assert request(@a) == {:error, :stored_directory}
     end
 
+    test "waits for a turn that the base configuration took over [TC48, TC57]", %{sim: sim} do
+      base = %{@a => {"http-01", "domain"}}
+      Sim.start_requests!(sim, [@a], reload_now())
+
+      # The turn, what declares the name while it runs, and what is left then.
+      for {running, during, left} <- [
+            {[{@a, "domain"}], %{}, %{}},
+            {[{@a, "domain"}], %{}, base},
+            {[], base, base},
+            {[], base, %{}}
+          ] do
+        Sim.set(sim, base: %{}, running: [], states: %{})
+        Sim.restart_requests!(sim, [@a], reload_now())
+        CertRequests.observe()
+        {:ok, :added} = request(@a)
+
+        # The base configuration outranks the request, and the order starts.
+        Sim.set(sim, base: base, states: %{@a => "running"})
+        assert CertRequests.observe().outranked == [@a]
+        Sim.set(sim, base: during, running: running)
+        assert withdraw_and_observe(@a, 1) == :pending
+
+        assert [%{"declared_by" => "domain", "state" => "running"}] =
+                 Sim.reply(sim, @a)["wanted"]
+
+        for _ <- 1..3 do
+          status = CertRequests.observe()
+          assert {:yes, _} = status.acknowledged
+          assert status.withdrawing == [{@a, :turn_running}]
+        end
+
+        assert CertRequests.claim(@a) == :withdrawing
+        assert doc(sim)["withdrawing"] == [@a]
+
+        Sim.set(sim, base: left, running: [], states: %{})
+        assert CertRequests.observe().withdrawing == []
+        assert CertRequests.claim(@a) == nil
+        assert doc(sim)["withdrawing"] == []
+      end
+    end
+
     test "a rotation of the list keeps sixteen claims until one ends [TC56]", %{sim: sim} do
       settled!(sim, names(16), reload_now())
       for name <- names(16), do: {:ok, :added} = request(name)

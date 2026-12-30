@@ -597,7 +597,7 @@ defmodule Mjolnir.Gateway.CertRequests do
         {name,
          cond do
            not agree? -> :agreement
-           answers.names[name].requested != nil -> :turn_running
+           held?(answers.names[name]) -> :turn_running
            true -> :durability
          end}
       end)
@@ -636,6 +636,11 @@ defmodule Mjolnir.Gateway.CertRequests do
       )
     end
   end
+
+  # An open order holds the name whatever declares it by now: the base
+  # configuration can take over a turn that a request began, and leave again. An
+  # idle entry of the base configuration does not.
+  defp held?(%{requested: requested, running: running}), do: running or requested != nil
 
   defp agree?(%{rewrite: true}, _), do: false
 

@@ -398,6 +398,35 @@ defmodule Mjolnir.API.CertStoreTest do
       end)
     end
 
+    test "is refused by the old path until an order of the base configuration ends [TC48, TC57]",
+         %{sim: sim} do
+      for left <- [%{}, %{@shop => {"http-01", "domain"}}] do
+        Sim.set(sim, base: %{}, running: [], states: %{})
+
+        stand(sim, [@shop], fn _ ->
+          {:ok, :added} = CertRequests.request(@shop, info())
+          Sim.set(sim, base: %{@shop => {"http-01", "domain"}}, states: %{@shop => "running"})
+          CertRequests.observe()
+          Sim.set(sim, base: %{}, running: [{@shop, "domain"}])
+          assert CertRequests.withdraw(@shop, 1) == :pending
+
+          Sim.restart_requests!(sim, "")
+
+          for _ <- 1..2 do
+            CertRequests.observe()
+            assert {409, %{"state" => "withdrawing"}} = issue_off_list(@shop)
+          end
+
+          assert calls() == []
+          Sim.set(sim, base: left, running: [], states: %{})
+          CertRequests.observe()
+          assert CertRequests.claim(@shop) == nil
+          assert {200, %{"status" => "installed"}} = issue(@shop)
+          assert ["issue_cmd", @shop] in calls()
+        end)
+      end
+    end
+
     test "during a withdrawal is refused on the list too [TC46]", %{sim: sim} do
       stand(sim, [@shop], fn _ ->
         {:ok, :added} = CertRequests.request(@shop, info())

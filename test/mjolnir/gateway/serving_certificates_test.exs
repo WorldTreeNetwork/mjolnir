@@ -316,6 +316,7 @@ defmodule Mjolnir.Gateway.ServingCertificatesTest do
     assert %{
              stored: %{names: [@a], not_after: 1_805_776_000, issuer_dn: "C=US, " <> _},
              requested: "ok",
+             running: false,
              cert_state: "served"
            } = answers.names[@a]
 
@@ -323,8 +324,14 @@ defmodule Mjolnir.Gateway.ServingCertificatesTest do
              stored: nil,
              declared: nil,
              requested: nil,
+             running: false,
              cert_state: "absent"
            }
+
+    Sim.set(sim, running: [{@b, "domain"}])
+    assert {:ok, %{answers: %{names: running}}} = ask(sim, names: [@b])
+    assert %{requested: nil, running: true} = running[@b]
+    Sim.set(sim, running: [])
 
     assert answers.outranked == []
     Sim.set(sim, base: %{@a => {"manual", "cert"}})

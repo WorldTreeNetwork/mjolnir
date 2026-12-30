@@ -12,7 +12,8 @@ defmodule Mjolnir.Gateway.Serving.Certificates do
       and the number of attempts
     * `host: name` — the one host that the request named
     * `names: names` — for each, its stored certificate, its declaration, the
-      state of an entry that a request declares, and whether it is served
+      state of an entry that a request declares, whether a turn is running for
+      it under any declaration, and whether it is served
     * `outranked: names` — those that something else than a request declares
     * `missing: names` — those the issuer has no word on
 
@@ -487,6 +488,7 @@ defmodule Mjolnir.Gateway.Serving.Certificates do
          stored: stored,
          declared: entry && entry.declared,
          requested: if(by_request?(entry), do: entry.state),
+         running: match?(%{state: "running"}, entry),
          cert_state: cert_state(view.tls, name, by_host)
        })}
     end)
