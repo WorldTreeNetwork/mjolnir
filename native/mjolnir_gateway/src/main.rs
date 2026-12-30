@@ -1965,7 +1965,7 @@ async fn reload_from_disk(live: &mut PublishState) {
         match reload {
             Ok(loaded) => {
                 let next = store_catalog_from(Some(previous.as_ref()), &loaded, &state_dir);
-                let requests = mjolnir_gateway::requests::read(
+                let requests = mjolnir_gateway::requests::read_live(
                     &mjolnir_gateway::requests::path_beside(&config_path),
                 );
                 Ok((loaded, next, requests))
@@ -2637,12 +2637,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let route_table = Arc::new(ArcSwap::from(Arc::clone(&initial_table)));
     // A requests file that is refused never stops a start: the list is empty.
     let requests_read =
-        mjolnir_gateway::requests::read(&mjolnir_gateway::requests::path_beside(&config_path));
+        mjolnir_gateway::requests::read_live(&mjolnir_gateway::requests::path_beside(&config_path));
     let requests = Arc::new(mjolnir_gateway::requests::InForce::None.after(&requests_read));
     log_requests_read(&requests_read, &mjolnir_gateway::requests::InForce::None);
     let (issuer, parked_issuer) = mjolnir_gateway::issuer::prepare(
         issuance_snapshot(&loaded, &state_dir, &requests),
         (&requests_read).into(),
+        Arc::clone(&catalog),
     );
     let serving = match mjolnir_gateway::serving::start(&loaded, Arc::clone(&initial_table)) {
         Some((writer, reader)) => {

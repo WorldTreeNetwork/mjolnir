@@ -72,9 +72,47 @@ pub fn is_canonical_host(name: &str) -> bool {
     crate::config::is_ascii_fqdn(name) && !name.bytes().any(|b| b.is_ascii_uppercase())
 }
 
+/// A file an operator named, wherever it is and whoever owns it.
 pub fn read(path: &Path) -> Read {
+    from_bytes(crate::files::read_regular(path, MAX_BYTES))
+}
+
+/// The file the daemon acts on. A name in it is ordered on the operator's
+/// account, so it has to be the controller's file: not a link, of root or of
+/// the gateway's own user, and writable by nobody else.
+pub fn read_live(path: &Path) -> Read {
+    let read = crate::files::read_record(path, MAX_BYTES, |meta| {
+        use std::os::unix::fs::MetadataExt;
+        // SAFETY: no arguments, no failure.
+        let own = unsafe { libc::geteuid() };
+        check_owner(meta.uid(), own, meta.mode())
+    });
+    if let Err(err) = &read {
+        if err.kind() != std::io::ErrorKind::NotFound {
+            tracing::warn!(path = %path.display(), error = %err, "certificate requests were not read");
+        }
+    }
+    from_bytes(read)
+}
+
+fn check_owner(owner: u32, own: u32, mode: u32) -> std::io::Result<()> {
+    if owner != 0 && owner != own {
+        return Err(std::io::Error::other(format!(
+            "it belongs to user {owner}, not to root or the gateway's user"
+        )));
+    }
+    if mode & 0o022 != 0 {
+        return Err(std::io::Error::other(format!(
+            "its mode {:o} lets others write it",
+            mode & 0o7777
+        )));
+    }
+    Ok(())
+}
+
+fn from_bytes(read: std::io::Result<Vec<u8>>) -> Read {
     let refused = |kind| Read::Refused { kind, sha256: None };
-    let bytes = match crate::files::read_regular(path, MAX_BYTES) {
+    let bytes = match read {
         Ok(bytes) => bytes,
         Err(err) => {
             return match err.kind() {
@@ -263,7 +301,32 @@ mod tests {
         assert_eq!(refusal(read(&path)), (Refusal::TooLarge, false));
     }
 
-    /// The inputs the controller's reader is tested with as well.
+    /// Every text of the corpus has the outcome written beside it. The file is
+    /// data, so the controller's reader can be run over the same texts. That
+    /// one is stricter: it takes no file with a row this reader would skip.
+    #[test]
+    fn tg60_the_corpus_of_malformed_files() {
+        let corpus = include_str!("../tests/cert-requests-corpus.json");
+        let corpus: Vec<serde_json::Value> = serde_json::from_str(corpus).unwrap();
+        assert!(corpus.len() > 20);
+        for row in &corpus {
+            let text = row["text"].as_str().unwrap();
+            let got = match parse(text.as_bytes()) {
+                Read::Missing => unreachable!(),
+                Read::Refused { kind, sha256 } => {
+                    assert!(sha256.is_some(), "{row}");
+                    serde_json::json!({"refused": kind.as_str()})
+                }
+                Read::Accepted(file) => {
+                    serde_json::json!({"names": file.names, "skipped": file.skipped})
+                }
+            };
+            for (key, value) in got.as_object().unwrap() {
+                assert_eq!(&row[key], value, "{row}");
+            }
+        }
+    }
+
     #[test]
     fn what_is_refused_and_what_is_only_skipped() {
         let refused = |bytes: &[u8]| refusal(parse(bytes));
@@ -333,6 +396,44 @@ mod tests {
         // A symlink to itself cannot be opened by any user, root included.
         std::os::unix::fs::symlink(&path, &path).unwrap();
         assert_eq!(refusal(read(&path)), (Refusal::Io, false));
+        // The daemon does not follow a link, wherever it leads.
+        assert_eq!(refusal(read_live(&path)), (Refusal::NotRegular, false));
+    }
+
+    #[test]
+    fn tg60_the_daemon_reads_only_the_controllers_own_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        let put = |mode| {
+            std::fs::write(&path, listing(&["a.example.com".into()])).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        assert_eq!(read_live(&path), Read::Missing);
+        for mode in [0o600, 0o640, 0o644] {
+            put(mode);
+            assert!(matches!(read_live(&path), Read::Accepted(_)), "{mode:o}");
+        }
+        for mode in [0o660, 0o666, 0o646] {
+            put(mode);
+            assert_eq!(refusal(read_live(&path)), (Refusal::Io, false), "{mode:o}");
+            assert!(
+                matches!(read(&path), Read::Accepted(_)),
+                "an operator's own"
+            );
+        }
+        put(0o640);
+        let kept = dir.path().join("kept");
+        std::fs::rename(&path, &kept).unwrap();
+        for target in [kept, dir.path().join("nowhere")] {
+            std::os::unix::fs::symlink(&target, &path).unwrap();
+            let read = refusal(read_live(&path));
+            assert_eq!(read, (Refusal::NotRegular, false), "{target:?}");
+            std::fs::remove_file(&path).unwrap();
+        }
+        assert!(check_owner(0, 700, 0o100640).is_ok());
+        assert!(check_owner(700, 700, 0o100640).is_ok());
+        assert!(check_owner(701, 700, 0o100640).is_err());
     }
 
     #[test]

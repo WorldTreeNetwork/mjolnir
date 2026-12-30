@@ -20,14 +20,16 @@ use futures_util::FutureExt;
 use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
 
-use crate::acme::{FailKind, OrderFail};
-use crate::catalog::{self, Material};
+use crate::acme::{FailKind, Heard, OrderFail};
+use crate::catalog::{self, Catalog, Material};
 use crate::cloudflare::CloudflareError;
 use crate::declare::{Declaration, Declared, Issuer};
 use crate::order::{Dns, Live, Network};
 use crate::requests::{self, InForce, Refusal};
 use crate::schedule::{At, Block, Candidate, Class, Cursor, Scheduler, WINDOW};
-use crate::store::{self, AttemptRead, AttemptRecord, Authority, AuthorityRead, StoreLock, TxtId};
+use crate::store::{
+    self, AttemptRead, AttemptRecord, Authority, AuthorityRead, Incumbent, StoreLock, TxtId,
+};
 
 pub use crate::order::challenge_fqdn;
 
@@ -150,7 +152,9 @@ pub struct NameState {
     pub last_attempt: Option<LastAttempt>,
 }
 
-/// The name whose turn it is, with the declaration the turn started under.
+/// The name whose turn it is, with the declaration the turn works under. Once
+/// an attempt exists it is the one the order was started for, and it stays
+/// until the turn ends, whatever is handed over meanwhile.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Running {
     pub name: String,
@@ -194,6 +198,8 @@ struct Shared {
     /// Readers take no lock. All but `last_read` is written only by a holder
     /// of `current`.
     state: Arc<ArcSwap<State>>,
+    /// What handshakes are answered from. The issuer only reads it.
+    served: Arc<ArcSwap<Catalog>>,
 }
 
 /// What the issuer works from between two looks at `current`.
@@ -335,8 +341,13 @@ pub struct Parked {
     wake: watch::Receiver<()>,
 }
 
-/// The issuer's state and handle for the configuration of the start.
-pub fn prepare(initial: Snapshot, last_read: LastRead) -> (Handle, Parked) {
+/// The issuer's state and handle for the configuration of the start. `served`
+/// is the catalog of the listeners.
+pub fn prepare(
+    initial: Snapshot,
+    last_read: LastRead,
+    served: Arc<ArcSwap<Catalog>>,
+) -> (Handle, Parked) {
     log_in_force(&initial.requests);
     let names = initial
         .declared
@@ -370,6 +381,7 @@ pub fn prepare(initial: Snapshot, last_read: LastRead) -> (Handle, Parked) {
         }),
         editing: Mutex::new(()),
         state: Arc::new(ArcSwap::from_pointee(state)),
+        served,
     });
     let (wake, woken) = watch::channel(());
     (
@@ -483,6 +495,14 @@ enum Stored {
 }
 
 impl Stored {
+    fn of(material: &Material, name: &str) -> Self {
+        Self::Cert {
+            own: catalog::sole_san(material, name),
+            not_before: material.not_before,
+            not_after: material.not_after,
+        }
+    }
+
     /// `(not_before, not_after)` when this counts as the name's certificate.
     fn window(self, now: SystemTime) -> Option<(SystemTime, SystemTime)> {
         match self {
@@ -518,6 +538,15 @@ struct Memory<S> {
     /// The hand-over after which every record was read.
     authorities_seen: u64,
     bundles: HashMap<String, (Stamp, Stored)>,
+    /// What the CA asked for during the account request or the order that is
+    /// going on, or was the last one.
+    heard: Heard,
+    /// Waits that are longer than the disk says, because the disk did not
+    /// take them. They count like records and are written again.
+    floors: HashMap<String, AttemptRecord>,
+    /// The clean-up found no readable token: the hand-over it looked under,
+    /// and when it looks again.
+    cleanup_token: Option<(u64, At)>,
     /// The last name whose TXT journal a pass replayed. The next pass starts
     /// after it.
     replayed: Option<String>,
@@ -541,6 +570,9 @@ impl<S> Memory<S> {
             authorities: HashMap::new(),
             authorities_seen: 0,
             bundles: HashMap::new(),
+            heard: Heard::default(),
+            floors: HashMap::new(),
+            cleanup_token: None,
             replayed: None,
             states: HashMap::new(),
             #[cfg(test)]
@@ -560,7 +592,63 @@ impl<S> Memory<S> {
         }
     }
 
-    fn stored(&mut self, directory: &Path, name: &str) -> Stored {
+    /// The attempt record, or the longer wait that is still to be written.
+    fn attempt_of(&self, directory: &Path, name: &str) -> AttemptRead {
+        let read = store::read_attempt(directory, name);
+        match (self.floors.get(name), read) {
+            (None, read) | (_, read @ AttemptRead::Unreadable(_)) => read,
+            (Some(floor), AttemptRead::Present(record))
+                if record.next_permitted_unix >= floor.next_permitted_unix =>
+            {
+                AttemptRead::Present(record)
+            }
+            (Some(floor), _) => AttemptRead::Present(floor.clone()),
+        }
+    }
+
+    /// Write down a wait that has to last longer than the record says.
+    fn lengthen(&mut self, directory: &Path, name: &str, longer: AttemptRecord) {
+        match store::write_attempt(directory, name, &longer) {
+            Ok(()) => {
+                self.floors.remove(name);
+            }
+            Err(err) => {
+                tracing::error!(
+                    name,
+                    error = %err,
+                    next_permitted_unix = longer.next_permitted_unix,
+                    "retry time was not stored; it is kept in memory and written again"
+                );
+                self.floors.insert(name.to_owned(), longer);
+            }
+        }
+    }
+
+    /// Try again to write what the disk did not take. A name that is not
+    /// declared any more is left alone: its directory may be gone for good.
+    /// Returns whether something is left to write.
+    fn write_floors(&mut self, snapshot: &Snapshot) -> bool {
+        let now = store::unix_secs(self.clock.wall());
+        self.floors
+            .retain(|_, floor| floor.next_permitted_unix > now);
+        let declared = |name: &str| {
+            let row = snapshot.declared.get(name);
+            row.is_some_and(|declaration| declaration.word().is_some())
+        };
+        self.floors.retain(|name, floor| {
+            if !declared(name) {
+                return true;
+            }
+            let written = store::write_attempt(&snapshot.directory, name, floor).is_ok();
+            if written {
+                tracing::info!(name, "retry time is stored now");
+            }
+            !written
+        });
+        self.floors.keys().any(|name| declared(name))
+    }
+
+    fn stored(&mut self, directory: &Path, name: &str, served: &Catalog) -> Stored {
         use std::os::unix::fs::MetadataExt;
         let meta = match std::fs::symlink_metadata(store::bundle_path(directory, name)) {
             Ok(meta) => meta,
@@ -589,14 +677,18 @@ impl<S> Memory<S> {
                 self.bundles.remove(name);
                 return Stored::Unreadable;
             }
-            Ok(None) => Stored::None,
-            Ok(Some(bytes)) => match catalog::material_from_pem(&bytes, None) {
+            // A reload keeps the certificate that was loaded before, so that
+            // is the one to renew. Not kept either: it can change without
+            // the file.
+            Ok(Incumbent::NotABundle) => {
+                self.bundles.remove(name);
+                let live = served.stored.get(name);
+                return live.map_or(Stored::None, |material| Stored::of(material, name));
+            }
+            Ok(Incumbent::None) => Stored::None,
+            Ok(Incumbent::Pem(bytes)) => match catalog::material_from_pem(&bytes, None) {
                 None => Stored::None,
-                Some(material) => Stored::Cert {
-                    own: catalog::sole_san(&material, name),
-                    not_before: material.not_before,
-                    not_after: material.not_after,
-                },
+                Some(material) => Stored::of(&material, name),
             },
         };
         self.bundles.insert(name.to_owned(), (stamp, stored));
@@ -715,7 +807,11 @@ struct Attempt {
 impl<N: Network> Worker<'_, N> {
     /// Give turns until no name is runnable. Returns how long to sleep.
     async fn pass(&mut self) -> Duration {
-        self.tidy().await;
+        let view = self.shared.view();
+        self.memory.sched.see_handover(view.seq);
+        if view.snapshot.enabled {
+            self.tidy(&view).await;
+        }
         loop {
             let view = self.shared.view();
             let snapshot = Arc::clone(&view.snapshot);
@@ -731,6 +827,20 @@ impl<N: Network> Worker<'_, N> {
                 self.memory.hold = None;
                 self.memory.sched.release_account();
             }
+            // With ACME off the store is not looked at.
+            if !snapshot.enabled {
+                if !self.report_off(&view) {
+                    continue;
+                }
+                self.memory
+                    .note("-", "disabled", "ACME is off; not ordering");
+                return snapshot.pass_interval;
+            }
+            let longest = if self.memory.write_floors(&snapshot) {
+                snapshot.pass_interval.min(snapshot.local_retry)
+            } else {
+                snapshot.pass_interval
+            };
             // A store that cannot be listed is not an empty store. Nothing is
             // ordered against it.
             let journals = match store::list_name_dirs(&snapshot.directory) {
@@ -747,11 +857,6 @@ impl<N: Network> Worker<'_, N> {
             let candidates = self.survey(&view);
             if !self.report(&view, &candidates) {
                 continue;
-            }
-            if !snapshot.enabled {
-                self.memory
-                    .note("-", "disabled", "ACME is off; not ordering");
-                return snapshot.pass_interval;
             }
             let now = self.memory.clock.at();
             let requested = snapshot.requests.names().len();
@@ -776,8 +881,8 @@ impl<N: Network> Worker<'_, N> {
                 }
                 let wake = self.memory.sched.wake_at(now, &candidates);
                 return wake
-                    .map_or(snapshot.pass_interval, |at| at.saturating_sub(now))
-                    .min(snapshot.pass_interval);
+                    .map_or(longest, |at| at.saturating_sub(now))
+                    .min(longest);
             };
             let name = candidates[chosen].name.clone();
             if !self.begin_turn(&view, &name) {
@@ -799,6 +904,8 @@ impl<N: Network> Worker<'_, N> {
         for name in directories {
             if !self.memory.authorities.contains_key(name) {
                 let read = store::read_authority(directory, name);
+                #[cfg(test)]
+                self.memory.trace.listed(self.memory.clock.at(), name);
                 self.memory.authorities.insert(name.clone(), read);
             }
         }
@@ -809,12 +916,13 @@ impl<N: Network> Worker<'_, N> {
         let snapshot = &view.snapshot;
         let now = self.memory.clock.at();
         let wall = self.memory.clock.wall();
+        let served = self.shared.served.load_full();
         let mut candidates = Vec::new();
         for row in snapshot.declared.rows() {
             if row.declaration.word().is_none() {
                 continue;
             }
-            let stored = self.memory.stored(&snapshot.directory, &row.name);
+            let stored = self.memory.stored(&snapshot.directory, &row.name, &served);
             let window = stored.window(wall);
             let due_at = match window {
                 Some((not_before, not_after)) if !is_due(window, snapshot.renew_before, wall) => {
@@ -828,7 +936,7 @@ impl<N: Network> Worker<'_, N> {
             // that looks fresh now does not show that the last order ended
             // well. Only a stored certificate removes it.
             let mut permitted_unix = None;
-            let wait_until = match store::read_attempt(&snapshot.directory, &row.name) {
+            let wait_until = match self.memory.attempt_of(&snapshot.directory, &row.name) {
                 AttemptRead::Present(record) if due_at.is_zero() => {
                     permitted_unix = Some(record.next_permitted_unix);
                     store::from_unix(record.next_permitted_unix)
@@ -900,17 +1008,8 @@ impl<N: Network> Worker<'_, N> {
         self.memory
             .bundles
             .retain(|name, _| names.contains_key(name));
-        let clock = &self.memory.clock;
-        let account = match (&self.memory.hold, self.memory.sched.account_held(now)) {
-            (Some(hold), Some(_)) => Some((clock.unix(hold.until), hold.kind)),
-            _ => None,
-        };
-        let places = self
-            .memory
-            .sched
-            .places(now)
-            .map(|started| clock.unix(started + WINDOW))
-            .collect();
+        let account = self.known_hold(now);
+        let places = self.known_places(now);
         let authorities = self.known_words();
         let current = self.shared.lock();
         if current.seq != view.seq {
@@ -925,6 +1024,41 @@ impl<N: Network> Worker<'_, N> {
             state.authorities = authorities;
         });
         true
+    }
+
+    /// The same while ACME is off. What is known of each name stays as it was
+    /// last seen; no turn is going on.
+    fn report_off(&self, view: &View) -> bool {
+        let now = self.memory.clock.at();
+        let current = self.shared.lock();
+        if current.seq != view.seq {
+            return false;
+        }
+        self.shared.edit(&current, |state| {
+            state.attempt_seq = self.memory.attempt_seq;
+            state.account = self.known_hold(now);
+            state.places = self.known_places(now);
+            state.running = None;
+            let declared = Arc::clone(&state.declared);
+            state.names.retain(|name, _| declared.get(name).is_some());
+            for (name, known) in &mut state.names {
+                known.last_attempt = self.memory.last.get(name).copied();
+            }
+        });
+        true
+    }
+
+    fn known_hold(&self, now: At) -> Option<(u64, FailKind)> {
+        self.memory.sched.account_held(now)?;
+        let hold = self.memory.hold.as_ref()?;
+        Some((self.memory.clock.unix(hold.until), hold.kind))
+    }
+
+    fn known_places(&self, now: At) -> Vec<u64> {
+        let starts = self.memory.sched.places(now);
+        starts
+            .map(|started| self.memory.clock.unix(started + WINDOW))
+            .collect()
     }
 
     fn known_words(&self) -> HashMap<String, Authority> {
@@ -1137,17 +1271,18 @@ impl<N: Network> Worker<'_, N> {
         };
         // What the disk already rules out costs no request.
         self.authority(view, name, declaration)?;
-        if let AttemptRead::Unreadable(err) = store::read_attempt(&snapshot.directory, name) {
+        if let AttemptRead::Unreadable(err) = self.memory.attempt_of(&snapshot.directory, name) {
             let detail = format!("attempt record is unreadable: {err}");
             return Err(self.retry(view, name, began, FailKind::Store, detail));
         }
-        if self.memory.stored(&snapshot.directory, name) == Stored::Unreadable {
+        let served = self.shared.served.load_full();
+        if self.memory.stored(&snapshot.directory, name, &served) == Stored::Unreadable {
             let detail = "the stored certificate cannot be read; its replacement is deferred";
             return Err(self.retry(view, name, began, FailKind::Store, detail));
         }
 
         let dns = if declaration.issuer == Some(Issuer::Dns01) {
-            let token = match read_token(snapshot) {
+            let token = match self.token(snapshot, "turn") {
                 Ok(token) => token,
                 Err(err) => {
                     let until = self.memory.clock.at() + snapshot.pass_interval;
@@ -1188,7 +1323,10 @@ impl<N: Network> Worker<'_, N> {
         let key = AccountKey::of(snapshot);
         if !matches!(&self.memory.account, Some((opened, _)) if *opened == key) {
             self.memory.account = None;
-            let opened = tokio::time::timeout_at(deadline, self.net.open_account(snapshot)).await;
+            let heard = self.memory.heard.clone();
+            heard.clear();
+            let opening = self.net.open_account(snapshot, &heard);
+            let opened = tokio::time::timeout_at(deadline, opening).await;
             let (message, kind, hold) = match opened {
                 Ok(Ok(session)) => {
                     self.memory.account = Some((key.clone(), session));
@@ -1199,15 +1337,16 @@ impl<N: Network> Worker<'_, N> {
                     fail.kind,
                     Some(account_hold(
                         fail.reached_ca,
-                        fail.retry_after,
+                        fail.retry_after.max(heard.left()),
                         snapshot.account_retry,
                     )),
                 ),
-                // Cut off mid-request: the registration may have arrived.
+                // Cut off mid-request: the registration may have arrived, and
+                // so may the first part of the answer.
                 Err(_) => (
                     "account setup exceeded the attempt budget".to_owned(),
                     FailKind::Timeout,
-                    Some(account_hold(true, None, snapshot.account_retry)),
+                    Some(account_hold(true, heard.left(), snapshot.account_retry)),
                 ),
             };
             if let Some(hold) = hold {
@@ -1239,24 +1378,39 @@ impl<N: Network> Worker<'_, N> {
         })
     }
 
-    /// Take the store lock, trying again until `until`. Nothing else is held
-    /// while waiting, so whoever holds the file lock delays no hand-over.
-    async fn store_lock(&self, directory: &Path, until: Instant) -> Result<StoreLock, String> {
-        loop {
-            match StoreLock::try_take(directory) {
-                Ok(Some(lock)) => return Ok(lock),
-                Ok(None) if Instant::now() >= until => return Err("the store lock is held".into()),
-                Ok(None) => {
-                    tokio::time::sleep_until(until.min(Instant::now() + LOCK_POLL)).await;
-                }
-                Err(err) => return Err(format!("the store lock cannot be taken: {err}")),
-            }
+    /// Read the token, once. `why` tells the reads apart in a test.
+    fn token(&self, snapshot: &Snapshot, why: &'static str) -> Result<String, String> {
+        #[cfg(test)]
+        self.memory.trace.token(self.memory.clock.at(), why);
+        let _ = why;
+        read_token(snapshot)
+    }
+
+    /// Whether the account and the zone that were prepared are still the ones
+    /// the configuration asks for.
+    fn still_fits(&self, prepared: &Prepared, view: &View, declaration: &Declaration) -> bool {
+        if prepared.seq == view.seq {
+            return true;
         }
+        let snapshot = &view.snapshot;
+        let dns_fits = match (&prepared.dns, declaration.issuer) {
+            (Some(dns), Some(Issuer::Dns01)) => {
+                prepared.cloudflare_base == snapshot.cloudflare_base
+                    && self
+                        .token(snapshot, "recheck")
+                        .is_ok_and(|token| token == dns.token)
+            }
+            (None, Some(Issuer::Http01)) => true,
+            _ => false,
+        };
+        dns_fits && prepared.account == AccountKey::of(snapshot)
     }
 
     /// Decide again with the newest configuration and the record, and write
     /// down that the attempt exists. It ends with the attempt on disk or with
     /// nothing done.
+    // In a test the disk can be slow, and time has to pass inside the section.
+    #[cfg_attr(test, allow(clippy::await_holding_lock))]
     async fn start_section(
         &mut self,
         prepared: &Prepared,
@@ -1266,7 +1420,7 @@ impl<N: Network> Worker<'_, N> {
     ) -> Start {
         let directory = self.shared.view().snapshot.directory.clone();
         let patience = deadline.min(Instant::now() + LOCK_PATIENCE);
-        let lock = match self.store_lock(&directory, patience).await {
+        let lock = match store_lock(&directory, patience).await {
             Ok(lock) => lock,
             Err(err) => {
                 let view = self.shared.view();
@@ -1285,7 +1439,7 @@ impl<N: Network> Worker<'_, N> {
         let Some((declaration, word)) = declared.and_then(|d| Some((d, d.word()?))) else {
             return Start::Ended(Ended::quiet("not declared"));
         };
-        if !still_fits(prepared, &view, declaration) {
+        if !self.still_fits(prepared, &view, declaration) {
             return Start::Stale(view);
         }
         let read = match self.authority(&view, name, declaration) {
@@ -1293,7 +1447,8 @@ impl<N: Network> Worker<'_, N> {
             Err(ended) => return Start::Ended(ended),
         };
         let wall = self.memory.clock.wall();
-        let stored = self.memory.stored(&directory, name);
+        let served = shared.served.load_full();
+        let stored = self.memory.stored(&directory, name, &served);
         if stored == Stored::Unreadable {
             let detail = "the stored certificate cannot be read";
             return Start::Ended(self.retry(&view, name, began, FailKind::Store, detail));
@@ -1301,7 +1456,7 @@ impl<N: Network> Worker<'_, N> {
         if !is_due(stored.window(wall), snapshot.renew_before, wall) {
             return Start::Ended(Ended::quiet("not due"));
         }
-        let previous = match store::read_attempt(&directory, name) {
+        let previous = match self.memory.attempt_of(&directory, name) {
             AttemptRead::Absent => None,
             AttemptRead::Unreadable(err) => {
                 let detail = format!("attempt record is unreadable: {err}");
@@ -1318,6 +1473,8 @@ impl<N: Network> Worker<'_, N> {
             return Start::Ended(Ended::quiet("deferred"));
         }
         crate::hooks::issue_gate("start:decided");
+        #[cfg(test)]
+        self.memory.trace.disk("claim").await;
         if read != AuthorityRead::Word(word) {
             if let Err(err) = store::write_authority(&lock, &directory, name, word) {
                 let detail = format!("authority record was not written: {err}");
@@ -1327,7 +1484,11 @@ impl<N: Network> Worker<'_, N> {
         self.memory
             .authorities
             .insert(name.to_owned(), store::read_authority(&directory, name));
-        let record = attempt_record(wall, next_backoff(previous.as_ref(), None));
+        let backoff = next_backoff(previous.as_ref(), None);
+        let writing = self.memory.clock.at();
+        let mut record = attempt_record(self.memory.clock.wall(), backoff);
+        #[cfg(test)]
+        self.memory.trace.disk("attempt").await;
         if let Err(err) = store::write_attempt(&directory, name, &record) {
             // The record may be in place although its directory was not
             // synced. Its wait then counts, and not the ten minutes.
@@ -1345,15 +1506,23 @@ impl<N: Network> Worker<'_, N> {
             }
             return Start::Ended(self.retry(&view, name, began, FailKind::Store, detail));
         }
+        // The attempt starts here, with everything on disk that has to be. Its
+        // place and its wait count from now, however long the disk took.
+        self.memory.floors.remove(name);
+        let started = self.memory.clock.at();
+        if started - writing >= Duration::from_secs(1) {
+            record = attempt_record(self.memory.clock.wall(), backoff);
+            self.memory.floors.insert(name.to_owned(), record.clone());
+        }
         if first {
-            self.memory.sched.take_place(now);
+            self.memory.sched.take_place(started);
             let position = snapshot.declared.position(name).unwrap_or_default();
             current.cursor = Some(Cursor::at(name, position));
         }
         self.memory.attempt_seq += 1;
         let seq = self.memory.attempt_seq;
         #[cfg(test)]
-        self.memory.trace.attempted(now, name);
+        self.memory.trace.attempted(started, name);
         let last = LastAttempt {
             seq: Some(seq),
             state: "running",
@@ -1362,13 +1531,13 @@ impl<N: Network> Worker<'_, N> {
         };
         self.memory.last.insert(name.to_owned(), last);
         let authorities = self.known_words();
-        let places = self
-            .memory
-            .sched
-            .places(now)
-            .map(|started| self.memory.clock.unix(started + WINDOW))
-            .collect();
+        let places = self.known_places(started);
         shared.edit(&current, |state| {
+            // The turn may have been prepared under another declaration.
+            state.running = Some(Running {
+                name: name.to_owned(),
+                declaration: declaration.clone(),
+            });
             state.attempt_seq = seq;
             state.authorities = authorities;
             state.places = places;
@@ -1396,6 +1565,7 @@ impl<N: Network> Worker<'_, N> {
         let net = self.net;
         let snapshot = Arc::clone(&attempt.snapshot);
         let mut created: Option<TxtId> = None;
+        self.memory.heard.clear();
         let result = match self.memory.account.as_ref() {
             None => Err(OrderFail {
                 message: "account is not open".into(),
@@ -1427,14 +1597,10 @@ impl<N: Network> Worker<'_, N> {
         let (state, kind) = match result {
             Ok(pem) => self.commit_section(&attempt, name, &pem, deadline).await,
             Err(fail) => {
-                let wall = self.memory.clock.wall();
-                extend_attempt(
-                    &snapshot.directory,
-                    name,
-                    &attempt.record,
-                    fail.retry_after,
-                    wall,
-                );
+                // An order that was cut off or panicked may still have heard
+                // when it may come back.
+                let asked = fail.retry_after.max(self.memory.heard.left());
+                self.extend(&attempt, name, asked);
                 self.memory.note(name, "failed", &fail.message);
                 ("failed", Some(fail.kind))
             }
@@ -1460,6 +1626,16 @@ impl<N: Network> Worker<'_, N> {
         }
     }
 
+    /// Move the end of the recorded wait to a `Retry-After` that asks for more.
+    fn extend(&mut self, attempt: &Attempt, name: &str, asked: Option<Duration>) {
+        let wall = self.memory.clock.wall();
+        let longer = asked.and_then(|asked| extended(&attempt.record, asked, wall));
+        if let Some(longer) = longer {
+            self.memory
+                .lengthen(&attempt.snapshot.directory, name, longer);
+        }
+    }
+
     /// Store the certificate if the name still has the issuer that ordered it.
     /// Returns the attempt's state and its kind.
     async fn commit_section(
@@ -1469,8 +1645,11 @@ impl<N: Network> Worker<'_, N> {
         pem: &[u8],
         deadline: Instant,
     ) -> (&'static str, Option<FailKind>) {
+        // Every way out of here but one keeps the wait. The one that ends it
+        // removes the record.
+        self.extend(attempt, name, self.memory.heard.left());
         let directory = attempt.snapshot.directory.as_path();
-        let lock = match self.store_lock(directory, deadline).await {
+        let lock = match store_lock(directory, deadline).await {
             Ok(lock) => lock,
             Err(err) => {
                 let detail = format!("certificate dropped: {err}");
@@ -1494,7 +1673,9 @@ impl<N: Network> Worker<'_, N> {
             return ("superseded", None);
         }
         let wall = self.memory.clock.wall();
-        let stored = store::store_bundle(&lock, directory, name, pem, attempt.word, wall);
+        let served = self.shared.served.load_full();
+        let served = served.stored.get(name);
+        let stored = store::store_bundle(&lock, directory, name, pem, served, attempt.word, wall);
         let (material, durable) = match stored {
             Ok(stored) => stored,
             Err(err) => {
@@ -1507,6 +1688,7 @@ impl<N: Network> Worker<'_, N> {
         let window = Some((material.not_before, material.not_after));
         let waits = !durable || is_due(window, attempt.snapshot.renew_before, wall);
         if !waits {
+            self.memory.floors.remove(name);
             if let Err(err) = store::clear_attempt(directory, name) {
                 tracing::error!(name, error = %err, "attempt file was not removed");
             }
@@ -1537,9 +1719,15 @@ impl<N: Network> Worker<'_, N> {
     ///
     /// A pass starts after the name the last one ended on, so records that
     /// cannot be deleted do not keep the journals behind them waiting.
-    async fn tidy(&mut self) {
-        let snapshot = self.shared.view().snapshot;
-        if !snapshot.enabled {
+    async fn tidy(&mut self, view: &View) {
+        let snapshot = &view.snapshot;
+        // Without a token nothing can be deleted. It is looked for again after
+        // a reload, or when a turn would look again.
+        let now = self.memory.clock.at();
+        let missing = self.memory.cleanup_token;
+        if missing.is_some_and(|(seen, until)| seen == view.seq && now < until)
+            || self.memory.sched.token_is_unreadable(now)
+        {
             return;
         }
         let Ok(names) = store::list_name_dirs(&snapshot.directory) else {
@@ -1560,7 +1748,8 @@ impl<N: Network> Worker<'_, N> {
         if left.is_empty() {
             return;
         }
-        let Ok(token) = read_token(&snapshot) else {
+        let Ok(token) = self.token(snapshot, "cleanup") else {
+            self.memory.cleanup_token = Some((view.seq, now + snapshot.pass_interval));
             return;
         };
         let deadline = Instant::now() + CLEANUP_RESERVE.min(snapshot.attempt_budget / 5);
@@ -1570,7 +1759,7 @@ impl<N: Network> Worker<'_, N> {
             }
             self.memory.replayed = Some(name.clone());
             self.net
-                .delete_txt(&snapshot, &token, name, &txt, deadline)
+                .delete_txt(snapshot, &token, name, &txt, deadline)
                 .await;
         }
     }
@@ -1586,33 +1775,28 @@ fn is_held(declaration: &Declaration, read: &AuthorityRead) -> bool {
         )
 }
 
-/// Whether the account and the zone that were prepared are still the ones the
-/// configuration asks for.
-fn still_fits(prepared: &Prepared, view: &View, declaration: &Declaration) -> bool {
-    if prepared.seq == view.seq {
-        return true;
-    }
-    let snapshot = &view.snapshot;
-    let dns_fits = match (&prepared.dns, declaration.issuer) {
-        (Some(dns), Some(Issuer::Dns01)) => {
-            prepared.cloudflare_base == snapshot.cloudflare_base
-                && read_token(snapshot).is_ok_and(|token| token == dns.token)
+/// Take the store lock, trying again until `until`. Nothing else is held while
+/// waiting, so whoever holds the file lock delays no hand-over. A lock that
+/// comes free after `until` is let go again: its section would start late.
+async fn store_lock(directory: &Path, until: Instant) -> Result<StoreLock, String> {
+    loop {
+        let taken = StoreLock::try_take(directory);
+        if Instant::now() >= until {
+            return Err("the store lock was not free in time".into());
         }
-        (None, Some(Issuer::Http01)) => true,
-        _ => false,
-    };
-    dns_fits && prepared.account == AccountKey::of(snapshot)
+        match taken {
+            Ok(Some(lock)) => return Ok(lock),
+            Ok(None) => tokio::time::sleep_until(until.min(Instant::now() + LOCK_POLL)).await,
+            Err(err) => return Err(format!("the store lock cannot be taken: {err}")),
+        }
+    }
 }
 
-/// Whether `word` still is the issuer of the name. A configuration that turned
-/// ACME off names no issuer in place of the old one, so an order for a name of
-/// the base configuration that was open at that moment is kept. A request that
-/// left the file is withdrawn either way.
+/// Whether `word` still is the issuer of the name, also with ACME off. A name
+/// that is still declared then gets its certificate stored, not served.
 fn still_declared(snapshot: &Snapshot, name: &str, word: Authority) -> bool {
-    match snapshot.declared.get(name) {
-        Some(declaration) => declaration.word() == Some(word),
-        None => !snapshot.enabled && word != Authority::Request,
-    }
+    let declaration = snapshot.declared.get(name);
+    declaration.and_then(Declaration::word) == Some(word)
 }
 
 /// The kinds an account's wait can have.
@@ -1645,15 +1829,8 @@ fn attempt_record(now: SystemTime, backoff: Duration) -> AttemptRecord {
     }
 }
 
-/// Move the end of the recorded wait to a `Retry-After` that asks for more.
-fn extend_attempt(
-    directory: &Path,
-    name: &str,
-    record: &AttemptRecord,
-    retry_after: Option<Duration>,
-    now: SystemTime,
-) {
-    let Some(hint) = retry_after else { return };
+/// The record of a `Retry-After` that asks for more than `record` has.
+fn extended(record: &AttemptRecord, hint: Duration, now: SystemTime) -> Option<AttemptRecord> {
     // Round a fraction of a second up.
     let hint = Duration::from_secs(
         hint.as_secs()
@@ -1661,12 +1838,10 @@ fn extend_attempt(
     );
     let mut longer = attempt_record(now, hint);
     if longer.next_permitted_unix <= record.next_permitted_unix {
-        return;
+        return None;
     }
     longer.backoff_secs = longer.backoff_secs.max(record.backoff_secs);
-    if let Err(err) = store::write_attempt(directory, name, &longer) {
-        tracing::error!(name, error = %err, "retry time was not stored");
-    }
+    Some(longer)
 }
 
 fn read_token(snapshot: &Snapshot) -> Result<String, String> {

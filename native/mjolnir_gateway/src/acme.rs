@@ -510,7 +510,8 @@ pub async fn issue_http01(
 
     // The same client the daemon uses, so one run cannot wait on the CA forever.
     let http = Box::new(
-        RetryClient::new(Duration::from_secs(30)).map_err(|e| AcmeError::Acme(e.to_string()))?,
+        RetryClient::new(Duration::from_secs(30), Heard::default())
+            .map_err(|e| AcmeError::Acme(e.to_string()))?,
     );
     let account = if let Some(data) = read_saved_account(&account_path)? {
         let creds: AccountCredentials = serde_json::from_slice(&data)
@@ -715,7 +716,7 @@ pub struct AccountFail {
 /// One account and the orders it opens. Calls are async on the issuer thread.
 pub struct CaSession {
     account: instant_acme::Account,
-    retries: std::sync::Arc<std::sync::Mutex<Option<RetryHint>>>,
+    heard: Heard,
     pending_creds: Option<(std::path::PathBuf, Vec<u8>)>,
 }
 
@@ -750,7 +751,7 @@ pub struct NameOrder {
     order: instant_acme::Order,
     challenge_url: Option<String>,
     proof: Proof,
-    retries: std::sync::Arc<std::sync::Mutex<Option<RetryHint>>>,
+    heard: Heard,
 }
 
 impl NameOrder {
@@ -869,7 +870,7 @@ impl NameOrder {
         OrderFail {
             message,
             kind,
-            retry_after: take_retry(&self.retries),
+            retry_after: self.heard.left(),
         }
     }
 }
@@ -935,9 +936,8 @@ impl CaSession {
         let fail = |e: instant_acme::Error| OrderFail {
             message: e.to_string(),
             kind: FailKind::of_error(&e),
-            retry_after: take_retry(&self.retries),
+            retry_after: self.heard.left(),
         };
-        let _ = take_retry(&self.retries);
         let mut order = self
             .account
             .new_order(&NewOrder {
@@ -949,7 +949,7 @@ impl CaSession {
         let challenge = proof_for(name, method, &authorizations).map_err(|message| OrderFail {
             message,
             kind: FailKind::CaError,
-            retry_after: take_retry(&self.retries),
+            retry_after: self.heard.left(),
         })?;
         let (challenge_url, proof) = match challenge {
             None => (None, Proof::None),
@@ -971,18 +971,21 @@ impl CaSession {
             order,
             challenge_url,
             proof,
-            retries: std::sync::Arc::clone(&self.retries),
+            heard: self.heard.clone(),
         })
     }
 }
 
+/// `heard` takes every `Retry-After` of the account's answers, of this call
+/// and of the orders that follow.
 pub async fn open_account(
     directory: &str,
     email: &str,
     account_dir: &std::path::Path,
     timeout: std::time::Duration,
+    heard: &Heard,
 ) -> Result<CaSession, AccountFail> {
-    let http = match RetryClient::new(timeout) {
+    let http = match RetryClient::new(timeout, heard.clone()) {
         Ok(http) => http,
         Err(err) => {
             return Err(AccountFail {
@@ -993,12 +996,11 @@ pub async fn open_account(
             });
         }
     };
-    let retries = std::sync::Arc::clone(&http.last_retry);
     let posted = std::sync::Arc::clone(&http.posted);
     match load_or_create_account(directory, email, account_dir, Box::new(http)).await {
         Ok((account, pending_creds)) => Ok(CaSession {
             account,
-            retries,
+            heard: heard.clone(),
             pending_creds,
         }),
         Err(err) => Err(AccountFail {
@@ -1007,26 +1009,61 @@ pub async fn open_account(
                 AcmeError::Ca(kind, _) => *kind,
                 _ => FailKind::Internal,
             },
-            retry_after: take_retry(&retries),
+            retry_after: heard.left(),
             reached_ca: posted.load(std::sync::atomic::Ordering::Relaxed),
         }),
     }
 }
 
-/// The HTTP client every ACME call goes through. It has a timeout, keeps the
-/// last `Retry-After`, and notes whether a POST was sent. Before the account
+/// The furthest instant the CA asked to be left alone until, over every answer
+/// since the last [`Self::clear`]. The issuer keeps it, so it outlives a
+/// request that is cut off after its headers.
+#[derive(Clone, Default)]
+pub struct Heard(
+    std::sync::Arc<std::sync::Mutex<Option<(std::time::Duration, tokio::time::Instant)>>>,
+);
+
+impl Heard {
+    fn lock(
+        &self,
+    ) -> std::sync::MutexGuard<'_, Option<(std::time::Duration, tokio::time::Instant)>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// An answer that just arrived asks for `wait`. A shorter one does not
+    /// take back what an earlier one said.
+    pub fn note(&self, wait: std::time::Duration) {
+        let mut slot = self.lock();
+        if slot.is_none_or(|(asked, at)| asked.saturating_sub(at.elapsed()) < wait) {
+            *slot = Some((wait, tokio::time::Instant::now()));
+        }
+    }
+
+    /// What is left of it, counted from its answer. `None` when it is over.
+    pub fn left(&self) -> Option<std::time::Duration> {
+        let (asked, at) = (*self.lock())?;
+        Some(asked.saturating_sub(at.elapsed())).filter(|left| !left.is_zero())
+    }
+
+    pub fn clear(&self) {
+        *self.lock() = None;
+    }
+}
+
+/// The HTTP client every ACME call goes through. It has a timeout, notes each
+/// `Retry-After` as soon as the headers are in, and notes whether a POST was sent. Before the account
 /// exists the only POST is the registration.
 struct RetryClient {
     inner: reqwest::Client,
-    last_retry: std::sync::Arc<std::sync::Mutex<Option<RetryHint>>>,
+    heard: Heard,
     posted: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl RetryClient {
-    fn new(timeout: std::time::Duration) -> Result<Self, reqwest::Error> {
+    fn new(timeout: std::time::Duration, heard: Heard) -> Result<Self, reqwest::Error> {
         Ok(Self {
             inner: reqwest::ClientBuilder::new().timeout(timeout).build()?,
-            last_retry: Default::default(),
+            heard,
             posted: Default::default(),
         })
     }
@@ -1044,7 +1081,7 @@ impl instant_acme::HttpClient for RetryClient {
         >,
     > {
         let client = self.inner.clone();
-        let last = std::sync::Arc::clone(&self.last_retry);
+        let heard = self.heard.clone();
         let posted = std::sync::Arc::clone(&self.posted);
         Box::pin(async move {
             use http_body_util::BodyExt;
@@ -1067,11 +1104,10 @@ impl instant_acme::HttpClient for RetryClient {
                 .send()
                 .await
                 .map_err(|e| instant_acme::Error::Other(e.into()))?;
-            if let Some(value) = resp.headers().get(http::header::RETRY_AFTER) {
-                if let Ok(text) = value.to_str() {
-                    *last.lock().unwrap_or_else(|e| e.into_inner()) =
-                        parse_retry_after(text).map(|wait| (wait, std::time::Instant::now()));
-                }
+            let value = resp.headers().get(http::header::RETRY_AFTER);
+            let text = value.and_then(|value| value.to_str().ok());
+            if let Some(wait) = text.and_then(parse_retry_after) {
+                heard.note(wait);
             }
             let status = resp.status();
             let headers = resp.headers().clone();
@@ -1120,15 +1156,6 @@ fn parse_retry_after(text: &str) -> Option<std::time::Duration> {
     let wait = date.duration_since(std::time::SystemTime::now()).ok()?;
     let secs = wait.as_secs() + u64::from(wait.subsec_nanos() > 0);
     Some(std::time::Duration::from_secs(secs))
-}
-
-/// A `Retry-After`, and when it was received.
-type RetryHint = (std::time::Duration, std::time::Instant);
-
-/// What is left of the last `Retry-After`, counted from its answer.
-fn take_retry(slot: &std::sync::Mutex<Option<RetryHint>>) -> Option<std::time::Duration> {
-    let (wait, heard) = slot.lock().unwrap_or_else(|e| e.into_inner()).take()?;
-    Some(wait.saturating_sub(heard.elapsed()))
 }
 
 async fn load_or_create_account(

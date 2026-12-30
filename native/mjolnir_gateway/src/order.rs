@@ -5,7 +5,7 @@ use std::path::Path;
 
 use tokio::time::Instant;
 
-use crate::acme::{self, AccountFail, CaSession, FailKind, Method, OrderFail};
+use crate::acme::{self, AccountFail, CaSession, FailKind, Heard, Method, OrderFail};
 use crate::cloudflare::{CloudflareClient, CloudflareError, RecordId, ZoneId};
 use crate::issuer::Snapshot;
 use crate::store::{self, TxtId};
@@ -29,7 +29,13 @@ pub trait Network {
         name: &str,
     ) -> Result<ZoneId, CloudflareError>;
 
-    async fn open_account(&self, snapshot: &Snapshot) -> Result<Self::Session, AccountFail>;
+    /// `heard` belongs to the caller. The session goes on noting in it what
+    /// the CA asks for, so nothing is lost when a call is cut off.
+    async fn open_account(
+        &self,
+        snapshot: &Snapshot,
+        heard: &Heard,
+    ) -> Result<Self::Session, AccountFail>;
 
     /// Write an account file that could not be written before.
     fn flush(&self, session: &mut Self::Session);
@@ -97,12 +103,17 @@ impl Network for Live {
             .map(|(id, _)| id)
     }
 
-    async fn open_account(&self, snapshot: &Snapshot) -> Result<CaSession, AccountFail> {
+    async fn open_account(
+        &self,
+        snapshot: &Snapshot,
+        heard: &Heard,
+    ) -> Result<CaSession, AccountFail> {
         acme::open_account(
             &snapshot.directory_url,
             &snapshot.email,
             &snapshot.directory,
             snapshot.http_timeout,
+            heard,
         )
         .await
     }
@@ -168,9 +179,13 @@ impl Network for Live {
             *created = Some(txt);
             tokio::time::sleep_until(deadline.min(Instant::now() + snapshot.propagation)).await;
         }
-        tokio::time::timeout_at(deadline, order.finish(snapshot.poll_every))
+        let finished = tokio::time::timeout_at(deadline, order.finish(snapshot.poll_every))
             .await
-            .map_err(|_| late("order"))?
+            .map_err(|_| late("order"))?;
+        if crate::hooks::var("MJOLNIR_TEST_PANIC_ORDER").as_deref() == Some(name) {
+            panic!("a test asked for it");
+        }
+        finished
     }
 
     async fn delete_txt(

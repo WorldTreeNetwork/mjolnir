@@ -16,7 +16,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::files::{self, read_regular};
+use crate::catalog::{self, Material};
+use crate::files::{self, read_record, read_regular};
 
 #[derive(Debug)]
 pub enum StoreError {
@@ -163,7 +164,7 @@ pub fn bundle_path(root: &Path, name: &str) -> PathBuf {
 }
 
 pub fn read_attempt(root: &Path, name: &str) -> AttemptRead {
-    match read_regular(&attempt_path(root, name), 64 * 1024) {
+    match look(&attempt_path(root, name), 64 * 1024) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => AttemptRead::Absent,
         Err(e) => AttemptRead::Unreadable(e.to_string()),
         Ok(bytes) => match serde_json::from_slice::<AttemptRecord>(&bytes) {
@@ -174,6 +175,12 @@ pub fn read_attempt(root: &Path, name: &str) -> AttemptRead {
             Err(e) => AttemptRead::Unreadable(e.to_string()),
         },
     }
+}
+
+/// Every read of a file in the store.
+fn look(path: &Path, max: u64) -> std::io::Result<Vec<u8>> {
+    fault::check("read", path)?;
+    read_regular(path, max)
 }
 
 /// Durably record the next permitted time. Failure means the caller must not order.
@@ -187,6 +194,7 @@ pub fn write_attempt(root: &Path, name: &str, record: &AttemptRecord) -> Result<
     let bytes = serde_json::to_vec(record).map_err(|_| StoreError::Invalid("attempt json"))?;
     make_name_dir(root, &dir)?;
     replace_file(&dir.join("attempt.json"), &bytes, 0o600)?;
+    crate::hooks::issue_gate("attempt:renamed");
     sync_dir(&dir)
 }
 
@@ -215,6 +223,9 @@ pub fn read_authority(root: &Path, name: &str) -> AuthorityRead {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(true),
         Err(e) => Err(AuthorityRead::Blocked(e.to_string())),
     };
+    if let Err(err) = fault::check("read", &path) {
+        return AuthorityRead::Blocked(err.to_string());
+    }
     match absent(&path) {
         Err(blocked) => return blocked,
         Ok(true) => {
@@ -226,7 +237,9 @@ pub fn read_authority(root: &Path, name: &str) -> AuthorityRead {
         }
         Ok(false) => {}
     }
-    let bytes = match read_regular(&path, AUTHORITY_MAX) {
+    // A link decides nothing: what it leads to is outside the store, and no
+    // writer of the record would have made one.
+    let bytes = match read_record(&path, AUTHORITY_MAX, |_| Ok(())) {
         Ok(bytes) => bytes,
         Err(e) => return AuthorityRead::Blocked(e.to_string()),
     };
@@ -255,6 +268,7 @@ pub fn write_authority(
         format!("{}\n", authority.as_str()).as_bytes(),
         0o600,
     )?;
+    crate::hooks::issue_gate("authority:renamed");
     sync_dir(&dir)
 }
 
@@ -304,30 +318,43 @@ impl StoreLock {
     pub fn take(root: &Path, limit: Duration) -> std::io::Result<Option<Self>> {
         let deadline = std::time::Instant::now() + limit;
         loop {
-            if let Some(lock) = Self::try_take(root)? {
-                return Ok(Some(lock));
-            }
+            let lock = Self::try_take(root)?;
+            // A lock that came free too late is let go again.
             if std::time::Instant::now() >= deadline {
                 return Ok(None);
+            }
+            if lock.is_some() {
+                return Ok(lock);
             }
             std::thread::sleep(Duration::from_millis(50));
         }
     }
 }
 
-fn read_leaves(root: &Path, name: &str) -> Vec<Leaf> {
-    read_regular(&provenance_path(root, name), PROVENANCE_MAX)
+/// The entries of the record. No file and a file that is not such a record
+/// have none. An error is a record that is there and was not read.
+fn read_leaves(root: &Path, name: &str) -> std::io::Result<Vec<Leaf>> {
+    use std::io::ErrorKind::{InvalidData, InvalidInput, NotFound};
+    let path = provenance_path(root, name);
+    let bytes = match look(&path, PROVENANCE_MAX) {
+        Ok(bytes) => bytes,
+        Err(e) if matches!(e.kind(), NotFound | InvalidInput | InvalidData) => {
+            return Ok(Vec::new())
+        }
+        Err(e) => return Err(e),
+    };
+    Ok(serde_json::from_slice::<ProvenanceFile>(&bytes)
         .ok()
-        .and_then(|bytes| serde_json::from_slice::<ProvenanceFile>(&bytes).ok())
         .filter(|file| file.v == 1)
         .map(|file| file.leaves)
-        .unwrap_or_default()
+        .unwrap_or_default())
 }
 
 /// What produced the certificate with this fingerprint. An entry for another
 /// leaf says nothing about it.
 pub fn produced_by(root: &Path, name: &str, leaf_sha256: &str) -> ProducedBy {
     let word = read_leaves(root, name)
+        .unwrap_or_default()
         .into_iter()
         .rev()
         .find(|leaf| leaf.sha256 == leaf_sha256)
@@ -340,14 +367,19 @@ pub fn produced_by(root: &Path, name: &str, leaf_sha256: &str) -> ProducedBy {
 }
 
 /// Add the entry of a leaf about to be stored. Of the entries there, only the
-/// one of the bundle in place is kept.
+/// one of the bundle in place is kept. Entries that cannot be read are not
+/// written over: the one of the bundle in place may be among them.
+///
+/// An error means the entry is not in place. One that is there and was not
+/// synced is no error: the sync after the bundle's rename is of the same
+/// directory, and says whether both are durable.
 fn record_leaf(
     root: &Path,
     name: &str,
     in_place: Option<&str>,
     leaf: Leaf,
 ) -> Result<(), StoreError> {
-    let mut leaves = read_leaves(root, name);
+    let mut leaves = read_leaves(root, name)?;
     leaves.retain(|entry| Some(entry.sha256.as_str()) == in_place && entry.sha256 != leaf.sha256);
     leaves.truncate(PROVENANCE_ENTRIES - 1);
     leaves.push(leaf);
@@ -356,12 +388,15 @@ fn record_leaf(
     let dir = name_dir(root, name);
     fs::create_dir_all(&dir)?;
     replace_file(&provenance_path(root, name), &bytes, 0o600)?;
-    sync_dir(&dir)
+    if let Err(err) = sync_dir(&dir) {
+        tracing::warn!(name, error = %err, "the record of a new certificate was not synced yet");
+    }
+    Ok(())
 }
 
 pub fn read_txt_ids(root: &Path, name: &str) -> Result<Vec<TxtId>, StoreError> {
     let path = name_dir(root, name).join("txt.json");
-    match read_regular(&path, 64 * 1024) {
+    match look(&path, 64 * 1024) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(e) => Err(e.into()),
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| StoreError::Invalid("txt json")),
@@ -385,7 +420,7 @@ pub fn write_txt_ids(root: &Path, name: &str, ids: &[TxtId]) -> Result<(), Store
 
 pub fn list_name_dirs(root: &Path) -> Result<Vec<String>, StoreError> {
     let dir = root.join("names");
-    let entries = match fs::read_dir(&dir) {
+    let entries = match fault::check("read", &dir).and_then(|()| fs::read_dir(&dir)) {
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(e.into()),
@@ -415,8 +450,14 @@ pub fn clear_attempt(root: &Path, name: &str) -> Result<(), StoreError> {
 /// scheduler treats as missing. One that is there and cannot be read does:
 /// nothing shows that the new certificate is the better one.
 ///
-/// `by` is recorded for the new leaf before the bundle is replaced. The caller
-/// holds the lock from its last look at the authority to the end of this.
+/// `served` is the certificate handshakes for the name get now. The file may
+/// have become unusable since it was loaded, and the certificate is still the
+/// better one: the new one has to outlast it too.
+///
+/// `by` is recorded for the new leaf before the bundle is replaced, and
+/// without that record the bundle stays. What is said to have produced a
+/// certificate is then what a restart will read. The caller holds the lock
+/// from its last look at the authority to the end of this.
 ///
 /// Returns the parsed certificate and whether the write is durable. `false`
 /// means the new bundle is in place and its directory could not be synced, so
@@ -426,46 +467,50 @@ pub fn store_bundle(
     root: &Path,
     name: &str,
     pem: &[u8],
+    served: Option<&Material>,
     by: Authority,
     now: SystemTime,
-) -> Result<(crate::catalog::Material, bool), StoreError> {
+) -> Result<(Material, bool), StoreError> {
     if pem.len() as u64 > files::MAX_PEM {
         return Err(StoreError::Invalid("certificate exceeds the read limit"));
     }
     let incumbent = read_incumbent(root, name).map_err(|_| {
         StoreError::Invalid("the stored certificate cannot be read; its replacement is deferred")
     })?;
-    let not_after = incumbent
-        .as_deref()
-        .and_then(|bytes| crate::catalog::schedule_window(bytes, name, now))
-        .map(|(_, not_after)| not_after);
-    let Some(mut material) = crate::catalog::acceptable_replacement(pem, name, not_after, now)
-    else {
+    let incumbent = incumbent
+        .bytes()
+        .and_then(|bytes| catalog::material_from_pem(&bytes, None));
+    let not_after = [incumbent.as_ref(), served]
+        .into_iter()
+        .flatten()
+        .filter(|material| catalog::sole_san(material, name) && now >= material.not_before)
+        .map(|material| material.not_after)
+        .max();
+    let Some(mut material) = catalog::acceptable_replacement(pem, name, not_after, now) else {
         return Err(StoreError::Invalid(
             "certificate is not a newer valid certificate for this name",
         ));
     };
-    let in_place = incumbent
-        .and_then(|bytes| crate::catalog::material_from_pem(&bytes, None))
-        .map(|material| material.sha256);
-    // Nothing is decided on this record, so a certificate is not given up for
-    // it. Without the entry its origin is reported as unknown.
-    if let Err(err) = record_leaf(
+    let in_place = incumbent.as_ref().or(served);
+    record_leaf(
         root,
         name,
-        in_place.as_deref(),
+        in_place.map(|material| material.sha256.as_str()),
         Leaf {
             sha256: material.sha256.clone(),
             by: by.as_str().to_owned(),
             stored_unix: unix_secs(now),
         },
-    ) {
-        tracing::error!(name, error = %err, "what produced the certificate was not recorded durably");
-    }
+    )
+    .map_err(|err| {
+        tracing::error!(name, error = %err, "what produced the certificate was not recorded");
+        StoreError::Invalid("the record of what produced the certificate was not written")
+    })?;
     material.produced_by = ProducedBy::By(by);
     crate::hooks::issue_gate("commit:recorded");
     let path = bundle_path(root, name);
     replace_file(&path, pem, 0o600)?;
+    crate::hooks::issue_gate("commit:renamed");
     let synced = sync_dir(&name_dir(root, name));
     if let Err(err) = &synced {
         tracing::error!(name, error = %err, "stored certificate is in place but its directory was not synced");
@@ -476,21 +521,42 @@ pub fn store_bundle(
 /// The bundle file for `name`. `Ok(None)` is no file, or one that is not a
 /// certificate and key. An error is a file that is there and was not read.
 pub fn try_read_bundle(root: &Path, name: &str) -> std::io::Result<Option<Vec<u8>>> {
-    match read_regular(&bundle_path(root, name), files::MAX_PEM) {
+    match look(&bundle_path(root, name), files::MAX_PEM) {
         Ok(bytes) => Ok(crate::catalog::material_from_pem(&bytes, None).map(|_| bytes)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e),
     }
 }
 
-/// The certificate a new one is compared with. Something that is not a file,
-/// or is larger than a bundle can be, is no certificate. Any other error says
-/// that there may be one.
-pub fn read_incumbent(root: &Path, name: &str) -> std::io::Result<Option<Vec<u8>>> {
+/// The file a new certificate is compared with.
+#[derive(Debug)]
+pub enum Incumbent {
+    /// No file, or one that is not a certificate and key. A reload serves
+    /// nothing from it.
+    None,
+    /// Not a file, or larger than a bundle can be. It holds no certificate,
+    /// and a reload keeps the one that was loaded before.
+    NotABundle,
+    Pem(Vec<u8>),
+}
+
+impl Incumbent {
+    fn bytes(self) -> Option<Vec<u8>> {
+        match self {
+            Self::Pem(bytes) => Some(bytes),
+            Self::None | Self::NotABundle => None,
+        }
+    }
+}
+
+/// An error says that there may be a certificate and it was not read.
+pub fn read_incumbent(root: &Path, name: &str) -> std::io::Result<Incumbent> {
     use std::io::ErrorKind::{InvalidData, InvalidInput};
     match try_read_bundle(root, name) {
-        Err(e) if matches!(e.kind(), InvalidInput | InvalidData) => Ok(None),
-        read => read,
+        Ok(Some(bytes)) => Ok(Incumbent::Pem(bytes)),
+        Ok(None) => Ok(Incumbent::None),
+        Err(e) if matches!(e.kind(), InvalidInput | InvalidData) => Ok(Incumbent::NotABundle),
+        Err(e) => Err(e),
     }
 }
 
@@ -518,6 +584,7 @@ pub fn load_bundles(root: &Path) -> Result<(Vec<Bundle>, Vec<String>), StoreErro
 }
 
 fn sync_dir(path: &Path) -> Result<(), StoreError> {
+    fault::check("sync", path)?;
     let dir = File::open(path)?;
     dir.sync_all()?;
     Ok(())
@@ -554,11 +621,65 @@ fn replace_file(path: &Path, data: &[u8], mode: u32) -> Result<(), StoreError> {
         let _ = fs::remove_file(&tmp);
         return Err(err);
     }
-    if let Err(err) = fs::rename(&tmp, path) {
+    let renamed = fault::check("rename", path).and_then(|()| fs::rename(&tmp, path));
+    if let Err(err) = renamed {
         let _ = fs::remove_file(&tmp);
         return Err(err.into());
     }
     Ok(())
+}
+
+/// Faults a unit test plants. A directory mode denies root nothing, and no
+/// file system fails a sync on request.
+#[cfg(test)]
+pub(crate) mod fault {
+    use std::cell::{Cell, RefCell};
+    use std::path::Path;
+
+    thread_local! {
+        static PLANTED: RefCell<Vec<(&'static str, String)>> = const { RefCell::new(Vec::new()) };
+    }
+
+    /// Until [`clear`], `step` fails for every path that ends in `end`.
+    pub fn plant(step: &'static str, end: &str) {
+        PLANTED.with_borrow_mut(|planted| planted.push((step, end.to_owned())));
+    }
+
+    pub fn clear() {
+        PLANTED.with_borrow_mut(Vec::clear);
+    }
+
+    thread_local! {
+        static LOOKS: Cell<u64> = const { Cell::new(0) };
+    }
+
+    /// How often this thread has read something of a store.
+    pub fn looks() -> u64 {
+        LOOKS.get()
+    }
+
+    pub fn check(step: &str, path: &Path) -> std::io::Result<()> {
+        if step == "read" {
+            LOOKS.set(LOOKS.get() + 1);
+        }
+        let hit = PLANTED.with_borrow(|planted| {
+            planted
+                .iter()
+                .any(|(at, end)| *at == step && path.ends_with(end))
+        });
+        if hit {
+            return Err(std::io::Error::other(format!("planted: {step}")));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(not(test))]
+mod fault {
+    #[inline(always)]
+    pub fn check(_step: &str, _path: &std::path::Path) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 pub fn from_unix(secs: u64) -> Option<SystemTime> {
@@ -584,7 +705,15 @@ mod tests {
         let lock = StoreLock::try_take(root)
             .unwrap()
             .expect("the lock is free");
-        store_bundle(&lock, root, name, pem, Authority::Dns01, SystemTime::now())
+        store_bundle(
+            &lock,
+            root,
+            name,
+            pem,
+            None,
+            Authority::Dns01,
+            SystemTime::now(),
+        )
     }
 
     fn pem() -> Vec<u8> {
@@ -645,7 +774,7 @@ mod tests {
             (2033, Authority::Request),
         ] {
             let pem = pem_dated(year);
-            let (material, _) = store_bundle(&lock, root, name, &pem, by, now).unwrap();
+            let (material, _) = store_bundle(&lock, root, name, &pem, None, by, now).unwrap();
             assert_eq!(material.produced_by, ProducedBy::By(by));
             assert_eq!(
                 produced_by(root, name, &material.sha256),
@@ -654,6 +783,7 @@ mod tests {
             leaves.push(material.sha256);
         }
         let kept: Vec<String> = read_leaves(root, name)
+            .unwrap()
             .into_iter()
             .map(|leaf| leaf.sha256)
             .collect();
@@ -714,6 +844,118 @@ mod tests {
         }
         store(root, name, &good).unwrap();
         assert_eq!(fs::read(bundle_path(root, name)).unwrap(), good);
+    }
+
+    /// The file holds nothing, was made too large or is gone, and handshakes
+    /// still get the certificate that was in it.
+    #[test]
+    fn tg03_a_certificate_that_is_served_is_not_replaced_by_an_earlier_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let name = "a.example.com";
+        let lock = StoreLock::try_take(root).unwrap().unwrap();
+        let path = bundle_path(root, name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let material = |year| catalog::material_from_pem(&pem_dated(year), None).unwrap();
+        let live = material(2034);
+        let now = SystemTime::now();
+        let put = |year, served: Option<&Material>| {
+            let pem = pem_dated(year);
+            store_bundle(&lock, root, name, &pem, served, Authority::Http01, now)
+        };
+        let large = vec![b'\n'; files::MAX_PEM as usize + 1];
+        for before in [Some(large), Some(b"junk".to_vec()), None] {
+            match &before {
+                Some(bytes) => fs::write(&path, bytes).unwrap(),
+                None => fs::remove_file(&path).unwrap(),
+            }
+            assert!(put(2033, Some(&live)).is_err());
+            assert_eq!(fs::read(&path).ok(), before);
+        }
+        put(2035, Some(&live)).unwrap();
+        // The file may be the better one of the two as well.
+        let worse = material(2030);
+        assert!(put(2034, Some(&worse)).is_err());
+        // One that is served and is for other names stands in nobody's way.
+        let mut other = material(2039);
+        other.sans = vec!["b.example.com".into()];
+        put(2036, Some(&other)).unwrap();
+    }
+
+    /// Without the record of what produced it a certificate is not stored,
+    /// and what is said about the one in place is what a restart reads.
+    #[test]
+    fn tg19_a_certificate_waits_for_its_record() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let name = "a.example.com";
+        let lock = StoreLock::try_take(root).unwrap().unwrap();
+        let now = SystemTime::now();
+        let put = |pem: &[u8], by| store_bundle(&lock, root, name, pem, None, by, now);
+        let old = pem_dated(2030);
+        let (material, _) = put(&old, Authority::Dns01).unwrap();
+        let said = || produced_by(root, name, &material.sha256);
+        for step in ["read", "rename"] {
+            fault::plant(step, "provenance.json");
+            let new = put(&pem_dated(2033), Authority::Request);
+            fault::clear();
+            assert!(new.is_err(), "{step}");
+            assert_eq!(fs::read(bundle_path(root, name)).unwrap(), old, "{step}");
+            assert_eq!(said(), ProducedBy::By(Authority::Dns01), "{step}");
+        }
+        // With no sync at all both files are in place and neither is durable.
+        fault::plant("sync", name);
+        let (new, durable) = put(&pem_dated(2033), Authority::Request).unwrap();
+        fault::clear();
+        assert!(!durable);
+        assert_eq!(new.produced_by, ProducedBy::By(Authority::Request));
+        assert_eq!(new.produced_by, produced_by(root, name, &new.sha256));
+        // Text that is no record says nothing, and is no reason to stop.
+        fs::write(provenance_path(root, name), "{").unwrap();
+        let (newer, _) = put(&pem_dated(2034), Authority::Request).unwrap();
+        assert_eq!(newer.produced_by, produced_by(root, name, &newer.sha256));
+        // A directory in its place takes no record.
+        fs::remove_file(provenance_path(root, name)).unwrap();
+        fs::create_dir(provenance_path(root, name)).unwrap();
+        assert!(put(&pem_dated(2035), Authority::Request).is_err());
+    }
+
+    #[test]
+    fn tg17_only_a_regular_file_with_a_word_is_a_record() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let name = "a.example.com";
+        let path = authority_path(root, name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "request\n").unwrap();
+        let word = AuthorityRead::Word(Authority::Request);
+        assert_eq!(read_authority(root, name), word);
+        let mode = |bits| fs::set_permissions(&path, fs::Permissions::from_mode(bits)).unwrap();
+        mode(0o000);
+        let read = read_authority(root, name);
+        if fs::read(&path).is_ok() {
+            eprintln!("SKIPPED as root, a file mode denies nothing: an unreadable record");
+        } else {
+            assert!(matches!(read, AuthorityRead::Blocked(_)));
+        }
+        mode(0o600);
+        let kept = root.join("kept");
+        fs::rename(&path, &kept).unwrap();
+        for target in [kept, root.join("nowhere"), path.clone()] {
+            symlink(&target, &path).unwrap();
+            let read = read_authority(root, name);
+            assert!(matches!(read, AuthorityRead::Blocked(_)), "{target:?}");
+            fs::remove_file(&path).unwrap();
+        }
+    }
+
+    #[test]
+    fn tg47_a_lock_is_not_taken_after_the_time_to_wait_for_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let take = |limit| StoreLock::take(dir.path(), limit).unwrap();
+        assert!(take(Duration::ZERO).is_none());
+        assert!(take(Duration::from_secs(5)).is_some());
     }
 
     /// Nothing shows that the new certificate is the better one, so it is not

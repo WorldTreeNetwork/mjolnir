@@ -29,10 +29,17 @@ pub(super) enum What {
     Order(String),
     /// The order's answer was in.
     Done(String),
+    /// The token file was read, and what for: `turn`, `recheck`, `cleanup`.
+    Token(&'static str),
+    /// The authority record was read for the report, outside every turn.
+    Listed(String),
 }
 
+/// How long the disk takes at a step of a start section, the first times.
+type Slow = Vec<(&'static str, Duration)>;
+
 #[derive(Clone, Default)]
-pub(super) struct Trace(Arc<Mutex<Vec<(At, What)>>>);
+pub(super) struct Trace(Arc<Mutex<Vec<(At, What)>>>, Arc<Mutex<Slow>>);
 
 impl Trace {
     fn push(&self, at: At, what: What) {
@@ -43,6 +50,27 @@ impl Trace {
     }
     pub(super) fn looked(&self, at: At, name: &str) {
         self.push(at, What::Looked(name.to_owned()));
+    }
+    pub(super) fn token(&self, at: At, why: &'static str) {
+        self.push(at, What::Token(why));
+    }
+    pub(super) fn listed(&self, at: At, name: &str) {
+        self.push(at, What::Listed(name.to_owned()));
+    }
+    /// The next time a section comes to `step` the disk needs this long. The
+    /// section holds the configuration meanwhile, so no event may reload.
+    fn slow(&self, step: &'static str, takes: Duration) {
+        self.1.lock().unwrap().push((step, takes));
+    }
+    pub(super) async fn disk(&self, step: &str) {
+        let takes = {
+            let mut slow = self.1.lock().unwrap();
+            let at = slow.iter().position(|(at, _)| *at == step);
+            at.map(|at| slow.remove(at).1)
+        };
+        if let Some(takes) = takes {
+            tokio::time::sleep(takes).await;
+        }
     }
     pub(super) fn attempted(&self, at: At, name: &str) {
         self.push(at, What::Attempt(name.to_owned()));
@@ -110,6 +138,8 @@ enum Out {
     /// Dates relative to the moment of issue.
     Life(Duration, Duration),
     Fail(FailKind, Option<Duration>),
+    /// Whatever this makes for the name.
+    Made(fn(&str, SystemTime) -> Vec<u8>),
     Panic,
 }
 
@@ -136,6 +166,9 @@ struct Net {
     order: Script<Step>,
     zone: Script<(Duration, Look)>,
     account: Script<Opening>,
+    /// The `Retry-After` of the first answers to an order of a name, or to
+    /// the registration (""). They arrive before anything takes time.
+    hints: Script<Vec<Duration>>,
 }
 
 impl Net {
@@ -160,7 +193,7 @@ fn made(name: &str, not_before: SystemTime, not_after: SystemTime) -> Vec<u8> {
 }
 
 impl Network for Net {
-    type Session = ();
+    type Session = Heard;
 
     async fn find_zone(
         &self,
@@ -184,13 +217,16 @@ impl Network for Net {
         }
     }
 
-    async fn open_account(&self, _: &Snapshot) -> Result<(), AccountFail> {
+    async fn open_account(&self, _: &Snapshot, heard: &Heard) -> Result<Heard, AccountFail> {
         self.trace.push(self.clock.at(), What::Account);
         let nth = self.nth(1, "");
         let (takes, fail) = (self.account.borrow())("", nth);
+        (self.hints.borrow())("", nth)
+            .into_iter()
+            .for_each(|hint| heard.note(hint));
         tokio::time::sleep(takes).await;
         match fail {
-            None => Ok(()),
+            None => Ok(heard.clone()),
             Some((kind, reached_ca, retry_after)) => Err(AccountFail {
                 message: "script".into(),
                 kind,
@@ -200,12 +236,12 @@ impl Network for Net {
         }
     }
 
-    fn flush(&self, _: &mut ()) {}
+    fn flush(&self, _: &mut Heard) {}
 
     async fn obtain(
         &self,
         _: &Snapshot,
-        _: &(),
+        heard: &Heard,
         name: &str,
         _: Option<&Dns>,
         deadline: Instant,
@@ -215,6 +251,9 @@ impl Network for Net {
             .push(self.clock.at(), What::Order(name.to_owned()));
         let nth = self.nth(2, name);
         let (takes, out) = (self.order.borrow())(name, nth);
+        (self.hints.borrow())(name, nth)
+            .into_iter()
+            .for_each(|hint| heard.note(hint));
         let fail = |kind, retry_after| {
             Err(OrderFail {
                 message: "script".into(),
@@ -235,6 +274,7 @@ impl Network for Net {
             Out::Good => Ok(made(name, now - HOUR, now + 90 * 24 * HOUR)),
             Out::Life(before, after) => Ok(made(name, now - before, now + after)),
             Out::Fail(kind, retry_after) => fail(kind, retry_after),
+            Out::Made(make) => Ok(make(name, now)),
             Out::Panic => panic!("the order"),
         }
     }
@@ -278,7 +318,7 @@ struct Rig {
     clock: Clock,
     budget: Duration,
     /// Kept from run to run: a process that goes on.
-    memory: RefCell<Option<Memory<()>>>,
+    memory: RefCell<Option<Memory<Heard>>>,
 }
 
 type Event = (Duration, Box<dyn FnOnce(&Rig)>);
@@ -344,7 +384,11 @@ impl Rig {
     fn over(dir: tempfile::TempDir, cfg: Cfg, wall: SystemTime) -> Self {
         let trace = Trace::default();
         let budget = FULL + 10 * SEC;
-        let (handle, parked) = prepare(snapshot_of(dir.path(), &cfg, budget), LastRead::Accepted);
+        let (handle, parked) = prepare(
+            snapshot_of(dir.path(), &cfg, budget),
+            LastRead::Accepted,
+            Default::default(),
+        );
         let clock = Clock {
             origin: Instant::now(),
             wall: Some(wall),
@@ -361,6 +405,7 @@ impl Rig {
                 order: RefCell::new(Box::new(|_, _| (Duration::ZERO, Out::Good))),
                 zone: RefCell::new(Box::new(|_, _| (Duration::ZERO, Look::Seen))),
                 account: RefCell::new(Box::new(|_, _| (Duration::ZERO, None))),
+                hints: RefCell::new(Box::new(|_, _| Vec::new())),
             },
             trace,
             wall,
@@ -395,6 +440,26 @@ impl Rig {
     fn accounts(self, script: impl Fn(usize) -> Opening + 'static) -> Self {
         *self.net.account.borrow_mut() = Box::new(move |_, nth| script(nth));
         self
+    }
+
+    fn hints(self, script: impl Fn(&str, usize) -> Vec<Duration> + 'static) -> Self {
+        *self.net.hints.borrow_mut() = Box::new(script);
+        self
+    }
+
+    /// The budget the daemon has, with the ten seconds inside it.
+    fn with_the_daemons_budget(mut self) -> Self {
+        self.budget = ATTEMPT_BUDGET;
+        self.reload(|_| {});
+        self
+    }
+
+    /// Put a certificate in the live catalog, as a load of its file did.
+    fn serve(&self, name: &str, pem: &[u8]) {
+        let mut catalog = Catalog::clone(&self.shared.served.load());
+        let material = catalog::material_from_pem(pem, None).unwrap();
+        catalog.stored.insert(name.to_owned(), material);
+        self.shared.served.store(Arc::new(catalog));
     }
 
     /// Hand over a changed configuration, as the last step of a reload.
@@ -462,7 +527,7 @@ impl Rig {
         self.memory.replace(Some(memory));
     }
 
-    async fn run_with(&self, memory: &mut Memory<()>, end: Duration, events: Vec<Event>) {
+    async fn run_with(&self, memory: &mut Memory<Heard>, end: Duration, events: Vec<Event>) {
         memory.clock = self.clock.clone();
         memory.trace = self.trace.clone();
         let (stored, _keep) = mpsc::unbounded_channel();
@@ -1406,6 +1471,127 @@ clock_test!(tg59_a_longer_retry_after_is_kept, {
     within_a_minute(rig.trace.attempts_of(&all[0])[0], 3 * HOUR);
 });
 
+clock_test!(
+    tg59_a_retry_after_outlives_the_request_that_was_cut_off_and_a_shorter_one,
+    {
+        let all = many("n", 1);
+        let name = all[0].as_str();
+        // The headers came, and the rest of the answer never did. What was
+        // asked for counts from the headers.
+        let rig = Rig::new(cfg(&[], &all))
+            .orders(|_, nth| (if nth == 0 { HOUR } else { Duration::ZERO }, Out::Good))
+            .hints(|name, nth| match (name, nth) {
+                ("", _) => vec![],
+                (_, 0) => vec![3 * HOUR, 5 * SEC],
+                _ => vec![],
+            });
+        rig.run(2 * HOUR, vec![]).await;
+        let last = rig.name_state(name).last_attempt.unwrap();
+        assert_eq!((last.state, last.kind), ("failed", Some(FailKind::Timeout)));
+        assert_eq!(rig.wait_of(name), Some(3 * HOUR));
+        rig.run(4 * HOUR, vec![]).await;
+        within_a_minute(rig.trace.attempts_of(name)[1], 3 * HOUR);
+        assert_eq!(rig.wait_of(name), None, "stored, and nothing is left of it");
+
+        for out in [Out::Panic, Out::Made(|_, _| b"junk".to_vec())] {
+            let rig = Rig::new(cfg(&[], &all))
+                .orders(move |_, _| (Duration::ZERO, out))
+                .hints(|name, _| vec![3 * HOUR; usize::from(!name.is_empty())]);
+            rig.run(MIN, vec![]).await;
+            assert_eq!(rig.wait_of(name), Some(3 * HOUR));
+        }
+
+        let rig = Rig::new(cfg(&[], &all))
+            .accounts(|nth| (if nth == 0 { HOUR } else { Duration::ZERO }, None))
+            .hints(|name, nth| match (name, nth) {
+                ("", 0) => vec![3 * HOUR, 5 * SEC],
+                _ => vec![],
+            });
+        rig.run(2 * HOUR, vec![]).await;
+        let held = Some((rig.unix(3 * HOUR), FailKind::Timeout));
+        assert_eq!(rig.state().account, held);
+        rig.run(4 * HOUR, vec![]).await;
+        assert_eq!(rig.trace.times(|w| *w == What::Account).len(), 2);
+        within_a_minute(rig.trace.attempts_of(name)[0], 3 * HOUR);
+        // The order that follows does not inherit the registration's wait.
+        assert_eq!(rig.wait_of(name), None);
+    }
+);
+
+clock_test!(
+    tg59_a_retry_after_that_cannot_be_written_holds_and_is_written_later,
+    {
+        let all = many("n", 1);
+        let name = all[0].as_str();
+        let rig = Rig::new(cfg(&[], &all)).orders(|_, nth| {
+            // The attempt record is there. From here on the disk takes no more.
+            store::fault::plant("rename", "attempt.json");
+            let out = if nth == 0 {
+                Out::Fail(FailKind::RateLimited, Some(3 * HOUR))
+            } else {
+                Out::Good
+            };
+            (Duration::ZERO, out)
+        });
+        rig.run(
+            2 * HOUR,
+            vec![
+                event(80 * MIN, |rig| {
+                    let name = "n1.shop.example";
+                    assert_eq!(rig.wait_of(name), Some(HOUR), "what the disk has");
+                    let state = rig.name_state(name);
+                    assert_eq!(state.state, "waiting");
+                    assert_eq!(state.next_permitted_unix, Some(rig.unix(3 * HOUR)));
+                    store::fault::clear();
+                }),
+                // No reload and no other name wakes the issuer.
+                event(91 * MIN, |rig| {
+                    assert_eq!(rig.wait_of("n1.shop.example"), Some(3 * HOUR));
+                }),
+            ],
+        )
+        .await;
+        store::fault::clear();
+        assert_eq!(rig.trace.attempts_of(name).len(), 1);
+        rig.run(4 * HOUR, vec![]).await;
+        store::fault::clear();
+        within_a_minute(rig.trace.attempts_of(name)[1], 3 * HOUR);
+    }
+);
+
+clock_test!(
+    tg59_a_wait_that_was_not_written_stops_a_turn_that_began_before_it,
+    {
+        // The start section reads the record itself. It has to see the longer
+        // wait too, not what the disk has.
+        let name = "n1.shop.example";
+        let rig = Rig::new(cfg(&[], &many("n", 1)));
+        let longer = AttemptRecord {
+            next_permitted_unix: rig.unix(3 * HOUR),
+            backoff_secs: 3 * 3600,
+        };
+        let mut memory = rig.memory.take().unwrap();
+        memory.clock = rig.clock.clone();
+        memory.floors.insert(name.into(), longer);
+        let (stored, _keep) = mpsc::unbounded_channel();
+        let mut worker = Worker {
+            shared: &rig.shared,
+            stored: &stored,
+            net: &rig.net,
+            memory: &mut memory,
+        };
+        let view = rig.shared.view();
+        let far = Instant::now() + FULL;
+        let prepared = worker.prepare(&view, name, Duration::ZERO, far).await;
+        let Ok(prepared) = prepared else {
+            panic!("not prepared")
+        };
+        let start = worker.start_section(&prepared, name, Duration::ZERO, far);
+        assert!(matches!(start.await, Start::Ended(ended) if ended.state == "waiting"));
+        assert_eq!(rig.wait_of(name), None);
+    }
+);
+
 // ── Preparation, the token, and long passes ──────────────────────────────────
 
 /// A DNS-01 name whose lookup never succeeds, one whose zone is visible, and a
@@ -1554,6 +1740,35 @@ clock_test!(tg65_preparation_is_part_of_the_five_minutes, {
     assert_eq!(state.state, "local_retry");
     assert_eq!(state.last_attempt.unwrap().kind, Some(FailKind::Timeout));
     assert_eq!(rig.trace.turns_of(&two[1])[0].0, FULL);
+});
+
+clock_test!(tg65_the_daemons_own_budget_ends_a_turn_at_five_minutes, {
+    // Of the minute that is left, the last ten seconds are for the record of
+    // the proof, as they are after a lookup that takes no time.
+    let all = names(&["d1.op.example", "d2.op.example"]);
+    let rig = Rig::new(Cfg {
+        dns: all.clone(),
+        ..Cfg::default()
+    })
+    .with_the_daemons_budget()
+    .zones(|name, _| {
+        let first = name.starts_with("d1.");
+        (if first { 4 * MIN } else { Duration::ZERO }, Look::Seen)
+    })
+    .orders(|name, nth| {
+        let first = name.starts_with("d1.") && nth == 0;
+        (if first { 100 * HOUR } else { Duration::ZERO }, Out::Good)
+    });
+    for (at, name) in all.iter().enumerate() {
+        rig.own(name, "dns-01");
+        rig.seed_dates(name, 80 * 24 * HOUR, HOUR * (100 + at as u32));
+    }
+    rig.run(9 * MIN, vec![]).await;
+    assert_eq!(rig.trace.attempts_of(&all[0]), [4 * MIN]);
+    let done = rig.trace.times(|what| *what == What::Done(all[0].clone()));
+    assert_eq!(done, [5 * MIN - 10 * SEC]);
+    let next = rig.trace.turns_of(&all[1])[0].0;
+    assert!(next <= 5 * MIN, "{next:?}");
 });
 
 clock_test!(tg66_what_ends_an_account_wait, {
@@ -1737,6 +1952,11 @@ clock_test!(
             if blocked == "token" {
                 std::fs::remove_file(rig.dir.path().join("token")).unwrap();
             }
+            let left = TxtId {
+                zone: "z".into(),
+                id: "rec1".into(),
+            };
+            store::write_txt_ids(&rig.acme(), x, &[left]).unwrap();
             rig.run(15 * HOUR, vec![]).await;
             let looks = match blocked {
                 "zone" => rig.trace.times(|what| matches!(what, What::Zone(_))),
@@ -1750,6 +1970,19 @@ clock_test!(
             // Every look was in a turn of the name.
             let turns: Vec<At> = rig.trace.turns_of(x).iter().map(|t| t.0).collect();
             assert_eq!(turns, looks, "{blocked}");
+            // The token is read in those turns and nowhere else, although
+            // `x` has a TXT record left that every pass would like to delete.
+            let reads = |why| rig.trace.times(|what| *what == What::Token(why));
+            assert!(reads("recheck").is_empty(), "{blocked}");
+            assert_eq!(
+                reads("turn"),
+                if blocked == "held" { vec![] } else { looks },
+                "{blocked}"
+            );
+            assert_eq!(reads("cleanup"), [Duration::ZERO], "{blocked}");
+            // For the report, each record was read once, before any turn.
+            let listed = rig.trace.times(|what| matches!(what, What::Listed(_)));
+            assert_eq!(listed, [Duration::ZERO; 6], "{blocked}");
             let longest = rig
                 .trace
                 .choices()
@@ -2193,8 +2426,353 @@ clock_test!(
         assert_eq!(of_x[0].1, 1, "x has its turn in the first round");
         assert!(of_x[0].0 > 10 * MIN, "N's retry had ended by then");
         assert_eq!(of_n.iter().filter(|(_, round)| *round == 1).count(), 1);
+        assert_eq!(of_n[1].1, 2, "and N its next one in the second");
         // Four names, so a round is at most four turns.
         assert!(of_n[1].0 <= 10 * MIN + 2 * 4 * FULL, "{of_n:?}");
         assert_eq!(rig.trace.attempts_of(n).len(), 1);
+    }
+);
+
+// ── The findings of the first code review ────────────────────────────────────
+
+clock_test!(
+    tg54_a_place_and_a_wait_count_from_the_start_and_not_from_the_decision,
+    {
+        for step in ["claim", "attempt"] {
+            let all = many("n", 12);
+            let rig = Rig::new(cfg(&[], &all));
+            // The first section takes twenty seconds at the disk.
+            rig.trace.slow(step, 20 * SEC);
+            rig.run(90 * MIN, vec![]).await;
+            let orders = rig.trace.times(|what| matches!(what, What::Order(_)));
+            assert_eq!(orders.len(), 12, "{step}");
+            assert_eq!(orders[0], 20 * SEC, "{step}");
+            for eleven in orders.windows(11) {
+                let took = eleven[10] - eleven[0];
+                assert!(took >= HOUR, "{step}: eleven orders in {took:?}");
+            }
+            within_a_minute(orders[10], HOUR + 20 * SEC);
+            assert_eq!(
+                rig.trace.attempts().iter().map(|a| a.0).collect::<Vec<_>>(),
+                orders
+            );
+        }
+    }
+);
+
+clock_test!(
+    tg54_a_slow_start_leaves_the_whole_wait_on_disk_and_in_the_report,
+    {
+        // The same for a name of the base configuration.
+        for (requested, name) in [(true, "n1.shop.example"), (false, "b.op.example")] {
+            for step in ["claim", "attempt"] {
+                let one = names(&[name]);
+                let config = if requested {
+                    cfg(&[], &one)
+                } else {
+                    cfg(&one, &[])
+                };
+                let rig =
+                    Rig::new(config).orders(|_, _| (SEC, Out::Fail(FailKind::Validation, None)));
+                rig.trace.slow(step, 20 * SEC);
+                rig.run(30 * MIN, vec![]).await;
+                let what = format!("{name}, {step}");
+                assert_eq!(rig.wait_of(name), Some(HOUR + 20 * SEC), "{what}");
+                let until = rig.name_state(name).next_permitted_unix;
+                assert_eq!(until, Some(rig.unix(HOUR + 20 * SEC)), "{what}");
+                rig.run(90 * MIN, vec![]).await;
+                within_a_minute(rig.trace.attempts_of(name)[1], HOUR + 20 * SEC);
+            }
+        }
+    }
+);
+
+clock_test!(
+    tg72_an_order_is_reported_under_the_declaration_it_was_started_for,
+    {
+        let name = "p.op.example";
+        let one = names(&[name]);
+        // Declared by the base configuration and requested: the base wins.
+        let rig = Rig::new(Cfg {
+            base: one.clone(),
+            requests: one.clone(),
+            ..Cfg::default()
+        })
+        .accounts(|_| (MIN, None))
+        .orders(|_, _| (2 * MIN, Out::Good));
+        rig.own(name, "request");
+        let by = |rig: &Rig| {
+            let state = rig.state();
+            let turn = state.running.as_ref().expect("a turn is going on");
+            assert_eq!(turn.name, "p.op.example");
+            serde_json::to_value(turn.declaration.declared_by).unwrap()
+        };
+        let orders = |rig: &Rig| rig.trace.times(|w| matches!(w, What::Order(_))).len();
+        rig.run(
+            10 * MIN,
+            vec![
+                event(30 * SEC, move |rig| {
+                    assert_eq!(by(rig), "domain");
+                    rig.reload(|cfg| cfg.base.clear());
+                }),
+                event(90 * SEC, move |rig| {
+                    // The order is open, for the request.
+                    assert_eq!(orders(rig), 1);
+                    assert_eq!(by(rig), "request");
+                    rig.reload(|cfg| cfg.requests.clear());
+                }),
+                event(2 * MIN, move |rig| {
+                    // Withdrawn, and the order still shows until it ends.
+                    assert!(rig.state().requests.names().is_empty());
+                    assert_eq!(by(rig), "request");
+                    let last = rig.state().names[name].last_attempt.unwrap();
+                    assert_eq!(last.state, "running");
+                }),
+                event(4 * MIN, move |rig| {
+                    assert_eq!(rig.state().running, None);
+                    assert!(!rig.state().names.contains_key(name));
+                }),
+            ],
+        )
+        .await;
+        assert_eq!(orders(&rig), 1);
+        assert!(
+            !store::bundle_path(&rig.acme(), name).exists(),
+            "superseded"
+        );
+    }
+);
+
+clock_test!(
+    tg46_an_order_is_superseded_when_acme_goes_off_and_the_name_goes_too,
+    {
+        let name = "b.op.example";
+        for removed in [false, true] {
+            let rig = Rig::new(cfg(&names(&[name]), &[])).orders(|_, _| (2 * MIN, Out::Good));
+            rig.own(name, "http-01");
+            rig.seed(name, Duration::ZERO);
+            let path = store::bundle_path(&rig.acme(), name);
+            let before = std::fs::read(&path).unwrap();
+            rig.run(
+                5 * MIN,
+                vec![event(MIN, move |rig| {
+                    rig.reload(|cfg| {
+                        cfg.off = true;
+                        if removed {
+                            cfg.base.clear();
+                        }
+                    })
+                })],
+            )
+            .await;
+            assert_eq!(rig.trace.attempts_of(name).len(), 1);
+            let kept = std::fs::read(&path).unwrap() == before;
+            assert_eq!(kept, removed, "removed: {removed}");
+        }
+    }
+);
+
+clock_test!(tg47_a_lock_that_comes_free_too_late_is_not_taken, {
+    let dir = tempfile::tempdir().unwrap();
+    // Free, and there is no time left.
+    assert!(store_lock(dir.path(), Instant::now()).await.is_err());
+    // It comes free while the waiter is asleep, and the waiter wakes after the
+    // end of its time.
+    let held = StoreLock::try_take(dir.path()).unwrap().unwrap();
+    let until = Instant::now() + 5 * SEC;
+    let (taken, ()) = tokio::join!(store_lock(dir.path(), until), async {
+        tokio::task::yield_now().await;
+        drop(held);
+        tokio::time::advance(6 * SEC).await;
+    });
+    assert!(taken.is_err());
+    // Nobody holds it now, and in time it is taken.
+    let until = Instant::now() + 5 * SEC;
+    assert!(store_lock(dir.path(), until).await.is_ok());
+});
+
+clock_test!(tg17_a_link_to_a_word_blocks_every_issuer, {
+    let name = "x.op.example";
+    for (requested, word) in [(true, "request"), (false, "http-01")] {
+        for dangling in [false, true] {
+            let one = names(&[name]);
+            let rig = Rig::new(if requested {
+                cfg(&[], &one)
+            } else {
+                cfg(&one, &[])
+            });
+            let outside = rig.dir.path().join("word");
+            if !dangling {
+                std::fs::write(&outside, format!("{word}\n")).unwrap();
+            }
+            let path = store::authority_path(&rig.acme(), name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::os::unix::fs::symlink(&outside, &path).unwrap();
+            rig.run(HOUR, vec![]).await;
+            assert_eq!(rig.name_state(name).state, "blocked", "{word} {dangling}");
+            assert!(rig.trace.attempts().is_empty());
+            assert!(path.is_symlink(), "and it is left as it was");
+        }
+    }
+});
+
+clock_test!(tg69_the_issuer_reads_nothing_while_acme_is_off, {
+    let base = names(&["b.op.example"]);
+    let requests = many("n", 2);
+    let rig = Rig::new(Cfg {
+        off: true,
+        ..cfg(&base, &requests)
+    });
+    rig.seed("b.op.example", Duration::ZERO);
+    let looks = store::fault::looks();
+    rig.run(
+        30 * HOUR,
+        vec![event(HOUR, |rig| {
+            rig.reload(|cfg| cfg.requests.truncate(1));
+        })],
+    )
+    .await;
+    assert_eq!(store::fault::looks(), looks, "the store was looked at");
+    assert_eq!(rig.state().names.len(), 2);
+    assert_eq!(rig.state().running, None);
+    // Turned on, it works again.
+    rig.run(
+        31 * HOUR,
+        vec![event(30 * HOUR + SEC, |rig| {
+            rig.reload(|cfg| cfg.off = false);
+        })],
+    )
+    .await;
+    assert!(store::fault::looks() > looks);
+    assert_eq!(rig.trace.attempts().len(), 2);
+});
+
+clock_test!(tg37_an_attempt_ends_in_the_second_it_ended, {
+    let all = many("n", 3);
+    let rig = Rig::new(cfg(&[], &all)).orders(|name, _| {
+        let takes = if name.starts_with("n1.") {
+            90 * SEC
+        } else {
+            Duration::ZERO
+        };
+        (takes, Out::Fail(FailKind::Validation, None))
+    });
+    rig.run(5 * MIN, vec![]).await;
+    for (name, seq) in all.iter().zip(1..) {
+        let last = rig.name_state(name).last_attempt.unwrap();
+        // The second and the third were refused in one second.
+        assert_eq!(last.ended_unix, Some(rig.unix(90 * SEC)), "{name}");
+        assert_eq!(last.seq, Some(seq));
+    }
+});
+
+fn made_for(names: &[&str], from: SystemTime, to: SystemTime, key: &rcgen::KeyPair) -> String {
+    let names: Vec<String> = names.iter().map(|name| (*name).to_owned()).collect();
+    let mut params = rcgen::CertificateParams::new(names).unwrap();
+    params.not_before = from.into();
+    params.not_after = to.into();
+    params.self_signed(key).unwrap().pem()
+}
+
+/// The same faulty answers for the two kinds of an HTTP-01 name. The word for
+/// what produced the certificate stays with it too.
+type Answer = (&'static str, fn(&str, SystemTime) -> Vec<u8>);
+const BAD_ANSWERS: [Answer; 9] = [
+    ("another key", |name, now| {
+        let (one, two) = (rcgen::KeyPair::generate(), rcgen::KeyPair::generate());
+        let cert = made_for(&[name], now - HOUR, now + 90 * DAY, &one.unwrap());
+        format!("{}{cert}", two.unwrap().serialize_pem()).into_bytes()
+    }),
+    ("another name", |_, now| {
+        made("other.example", now - HOUR, now + 90 * DAY)
+    }),
+    ("one name more", |name, now| {
+        let key = rcgen::KeyPair::generate().unwrap();
+        let cert = made_for(&[name, "other.example"], now - HOUR, now + 90 * DAY, &key);
+        format!("{}{cert}", key.serialize_pem()).into_bytes()
+    }),
+    ("no name", |_, now| {
+        let key = rcgen::KeyPair::generate().unwrap();
+        let cert = made_for(&[], now - HOUR, now + 90 * DAY, &key);
+        format!("{}{cert}", key.serialize_pem()).into_bytes()
+    }),
+    ("a start in the future", |name, now| {
+        made(name, now + HOUR, now + 90 * DAY)
+    }),
+    ("an earlier end", |name, now| {
+        made(name, now - HOUR, now + DAY)
+    }),
+    ("an end in the past", |name, now| {
+        made(name, now - 2 * HOUR, now - HOUR)
+    }),
+    ("cut off", |name, now| {
+        let whole = made(name, now - HOUR, now + 90 * DAY);
+        whole[..whole.len() - 200].to_vec()
+    }),
+    ("more than is read back", |name, now| {
+        let mut whole = made(name, now - HOUR, now + 90 * DAY);
+        whole.resize(crate::files::MAX_PEM as usize + 1, b'\n');
+        whole
+    }),
+];
+
+clock_test!(tg03_no_faulty_answer_replaces_an_http01_certificate, {
+    for (what, answer) in BAD_ANSWERS {
+        let all = names(&["b.op.example", "r.shop.example"]);
+        let rig = Rig::new(cfg(&all[..1], &all[1..])).orders(move |_, _| (SEC, Out::Made(answer)));
+        rig.own(&all[0], "http-01");
+        rig.own(&all[1], "request");
+        let mut before = Vec::new();
+        for name in &all {
+            rig.seed_dates(name, 80 * DAY, 10 * DAY);
+            before.push(std::fs::read(store::bundle_path(&rig.acme(), name)).unwrap());
+        }
+        rig.run(MIN, vec![]).await;
+        for (name, before) in all.iter().zip(before) {
+            let last = rig.name_state(name).last_attempt.unwrap();
+            assert_eq!((last.state, last.kind), ("failed", Some(FailKind::Store)));
+            let now = std::fs::read(store::bundle_path(&rig.acme(), name)).unwrap();
+            assert!(now == before, "{what}: {name} was replaced");
+            assert!(rig.wait_of(name) >= Some(HOUR), "{what}: {name}");
+        }
+    }
+});
+
+clock_test!(
+    tg03_the_certificate_that_is_served_counts_when_its_file_is_unusable,
+    {
+        let name = "b.op.example";
+        let build = |left: Duration, answer: fn(&str, SystemTime) -> Vec<u8>| {
+            let rig =
+                Rig::new(cfg(&names(&[name]), &[])).orders(move |_, _| (SEC, Out::Made(answer)));
+            rig.own(name, "http-01");
+            rig.serve(name, &made(name, rig.wall - 60 * DAY, rig.wall + left));
+            let path = store::bundle_path(&rig.acme(), name);
+            std::fs::write(path, vec![b'x'; crate::files::MAX_PEM as usize + 1]).unwrap();
+            rig
+        };
+        let size = |rig: &Rig| std::fs::metadata(store::bundle_path(&rig.acme(), name)).unwrap();
+        // It is good for another sixty days: nothing is due.
+        let rig = build(60 * DAY, |name, now| made(name, now - HOUR, now + 90 * DAY));
+        rig.run(DAY, vec![]).await;
+        assert_eq!(rig.name_state(name).state, "ok");
+        assert!(rig.trace.attempts().is_empty());
+        // It is due, and what the CA sends ends earlier.
+        let rig = build(20 * DAY, |name, now| made(name, now - HOUR, now + 10 * DAY));
+        rig.run(MIN, vec![]).await;
+        assert_eq!(rig.trace.attempts().len(), 1);
+        let last = rig.name_state(name).last_attempt.unwrap();
+        assert_eq!((last.state, last.kind), ("failed", Some(FailKind::Store)));
+        assert_eq!(size(&rig).len(), crate::files::MAX_PEM + 1);
+        // One that ends later takes its place.
+        let rig = build(20 * DAY, |name, now| made(name, now - HOUR, now + 90 * DAY));
+        rig.run(MIN, vec![]).await;
+        assert_eq!(rig.name_state(name).last_attempt.unwrap().state, "stored");
+        assert!(size(&rig).len() < 10_000);
+        // Without one that is served, such a file is no certificate at all.
+        let rig = build(60 * DAY, |name, now| made(name, now - HOUR, now + 90 * DAY));
+        rig.shared.served.store(Default::default());
+        rig.run(MIN, vec![]).await;
+        assert_eq!(rig.name_state(name).last_attempt.unwrap().state, "stored");
     }
 );

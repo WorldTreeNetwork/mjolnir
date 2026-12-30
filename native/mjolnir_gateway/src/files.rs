@@ -20,26 +20,7 @@ pub(crate) const O_NONBLOCK: i32 = 0o4000;
 pub fn read_regular(path: &Path, max: u64) -> io::Result<Vec<u8>> {
     #[cfg(unix)]
     {
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut options = OpenOptions::new();
-        options.read(true).custom_flags(O_NONBLOCK);
-        let file = options.open(path)?;
-        let meta = file.metadata()?;
-        if !meta.file_type().is_file() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("{} is not a regular file", path.display()),
-            ));
-        }
-        let mut buf = Vec::new();
-        file.take(max + 1).read_to_end(&mut buf)?;
-        if buf.len() as u64 > max {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("{} is larger than {max} bytes", path.display()),
-            ));
-        }
-        Ok(buf)
+        read_opened(path, max, 0, |_| Ok(()))
     }
     #[cfg(not(unix))]
     {
@@ -55,4 +36,58 @@ pub fn read_regular(path: &Path, max: u64) -> io::Result<Vec<u8>> {
         file.read_to_end(&mut buf)?;
         Ok(buf)
     }
+}
+
+/// The same for a record this crate or the controller writes: a symbolic link
+/// in its place is not a regular file, wherever it leads. `check` sees the
+/// metadata of the file that was opened.
+#[cfg(unix)]
+pub fn read_record(
+    path: &Path,
+    max: u64,
+    check: impl FnOnce(&std::fs::Metadata) -> io::Result<()>,
+) -> io::Result<Vec<u8>> {
+    read_opened(path, max, libc::O_NOFOLLOW, check).map_err(|err| {
+        let link = std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_symlink());
+        if link && err.raw_os_error() == Some(libc::ELOOP) {
+            not_regular(path)
+        } else {
+            err
+        }
+    })
+}
+
+#[cfg(unix)]
+fn not_regular(path: &Path) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidInput,
+        format!("{} is not a regular file", path.display()),
+    )
+}
+
+#[cfg(unix)]
+fn read_opened(
+    path: &Path,
+    max: u64,
+    flags: i32,
+    check: impl FnOnce(&std::fs::Metadata) -> io::Result<()>,
+) -> io::Result<Vec<u8>> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut options = OpenOptions::new();
+    options.read(true).custom_flags(O_NONBLOCK | flags);
+    let file = options.open(path)?;
+    let meta = file.metadata()?;
+    if !meta.file_type().is_file() {
+        return Err(not_regular(path));
+    }
+    check(&meta)?;
+    let mut buf = Vec::new();
+    file.take(max + 1).read_to_end(&mut buf)?;
+    if buf.len() as u64 > max {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{} is larger than {max} bytes", path.display()),
+        ));
+    }
+    Ok(buf)
 }
