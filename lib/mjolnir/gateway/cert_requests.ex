@@ -97,6 +97,10 @@ defmodule Mjolnir.Gateway.CertRequests do
       raise "the certificate requests are not read yet: the controller has not started"
   end
 
+  # What was published last, by this process or by the one before it.
+  defp last,
+    do: :persistent_term.get(@published, %{claims: %{}})
+
   @doc false
   def forget, do: :persistent_term.erase(@published)
 
@@ -224,6 +228,8 @@ defmodule Mjolnir.Gateway.CertRequests do
       timers: Keyword.get(opts, :timers, true),
       mode: :active,
       fault: nil,
+      # There was a file, for this process or for the one before it.
+      found: last().claims != %{},
       # What this process last wrote or read. Nil while there is no file.
       bytes: nil,
       sha256: nil,
@@ -267,13 +273,15 @@ defmodule Mjolnir.Gateway.CertRequests do
 
   # A file that is here may be one whose directory was not synced.
   defp load(state) do
-    case read(state.path, state.rows_max) do
-      :missing when state.allow == [] -> %{state | mode: :dormant}
-      :missing -> state
+    case read(state) do
+      :missing -> if unused?(state), do: %{state | mode: :dormant}, else: state
       {:ok, bytes, doc} -> %{hold(state, bytes, doc) | durability: :owed}
       {:fault, reason} -> fault(state, reason)
     end
   end
+
+  # Nothing is listed and there never was a file.
+  defp unused?(state), do: state.allow == [] and not state.found
 
   @impl true
   def handle_continue(:observe, state), do: {:noreply, run(state)}
@@ -488,6 +496,9 @@ defmodule Mjolnir.Gateway.CertRequests do
 
   defp turn(state) do
     case look_at_file(state) do
+      %{mode: :dormant} = state ->
+        state
+
       %{mode: :fault} = state ->
         schedule(%{state | acknowledged: {:unknown, "fault"}}, state.intervals.period)
 
@@ -502,12 +513,12 @@ defmodule Mjolnir.Gateway.CertRequests do
   defp look_at_file(%{mode: :dormant} = state), do: state
 
   defp look_at_file(state) do
-    case read(state.path, state.rows_max) do
+    case read(state) do
       {:ok, bytes, _doc} when bytes == state.bytes and state.mode == :active ->
         if state.rewrite, do: write_again(state, state.doc), else: state
 
       :missing when state.bytes == nil ->
-        publish(%{state | mode: :active, fault: nil})
+        absent(state)
 
       :missing ->
         Logger.error("Gateway.CertRequests: #{state.path} is gone; it is written again")
@@ -527,6 +538,17 @@ defmodule Mjolnir.Gateway.CertRequests do
     end
   end
 
+  # No file, and this process has held none.
+  defp absent(state) do
+    if unused?(state) do
+      Logger.info("Gateway.CertRequests: dormant, there is no #{state.path}")
+      with {timer, _} <- state.timer, do: Process.cancel_timer(timer)
+      publish(%{state | mode: :dormant, fault: nil, timer: nil, next: nil})
+    else
+      publish(%{state | mode: :active, fault: nil})
+    end
+  end
+
   # Until this write is done the held bytes may be ones an earlier load has read.
   defp write_again(state, doc) do
     case write(state, doc) do
@@ -541,7 +563,14 @@ defmodule Mjolnir.Gateway.CertRequests do
         "nothing is written until it is repaired or moved"
     )
 
-    %{state | mode: :fault, fault: reason, settled: [], acknowledged: {:unknown, "fault"}}
+    %{
+      state
+      | mode: :fault,
+        fault: reason,
+        found: state.found or reason != "io",
+        settled: [],
+        acknowledged: {:unknown, "fault"}
+    }
   end
 
   defp repair(%{durability: :ok} = state), do: state
@@ -760,10 +789,8 @@ defmodule Mjolnir.Gateway.CertRequests do
   # ── What is published and reported ─────────────────────────────────────────
 
   # In the fault state the last set still holds, and the operator's names join it.
-  defp publish(%{mode: :fault} = state) do
-    %{claims: last} = :persistent_term.get(@published, %{claims: %{}})
-    put(state, Map.merge(Map.new(state.allow, &{&1, :requested}), last))
-  end
+  defp publish(%{mode: :fault} = state),
+    do: put(state, Map.merge(Map.new(state.allow, &{&1, :requested}), last().claims))
 
   defp publish(state),
     do: put(state, claims(state.doc.names, state.doc.withdrawing ++ state.releasing))
@@ -811,8 +838,8 @@ defmodule Mjolnir.Gateway.CertRequests do
 
   defp sha256(bytes), do: :crypto.hash(:sha256, bytes) |> Base.encode16(case: :lower)
 
-  defp read(path, rows_max) do
-    case File.stat(path) do
+  defp read(%{path: path, rows_max: rows_max, fs: fs}) do
+    case fs.stat.(path) do
       {:error, :enoent} -> :missing
       {:error, _} -> {:fault, "io"}
       {:ok, %{type: :regular}} -> read_bounded(path, rows_max)
@@ -967,6 +994,7 @@ defmodule Mjolnir.Gateway.CertRequests do
 
   defp default_fs do
     %{
+      stat: &File.stat/1,
       sync_file: &sync(&1, [:raw, :read, :write]),
       sync_dir: &sync(&1, [:raw, :read, :directory]),
       rename: &File.rename/2,

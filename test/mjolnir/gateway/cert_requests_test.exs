@@ -203,6 +203,103 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
     end
   end
 
+  # A first look that fails tells nothing, and the controller has to start.
+  describe "a start whose look at the file fails" do
+    # The file system says each of `results` once, and then the last for good.
+    defp stat_says(results) do
+      {:ok, pid} = Agent.start_link(fn -> {results, 0} end)
+
+      stat = fn _ ->
+        Agent.get_and_update(pid, fn
+          {[last], n} -> {last, {[last], n + 1}}
+          {[next | rest], n} -> {next, {rest, n + 1}}
+        end)
+      end
+
+      {stat, fn -> Agent.get(pid, &elem(&1, 1)) end}
+    end
+
+    test "is dormant when there turns out to be no file" do
+      for errors <- [1, 2], answer <- [nil, :absent] do
+        sim = Sim.start!(answer: answer)
+        failed = List.duplicate({:error, :eio}, errors)
+        {stat, looks} = stat_says(failed ++ [{:error, :enoent}])
+
+        capture_log(fn ->
+          Sim.start_requests!(sim, "",
+            fs: [stat: stat],
+            timers: true,
+            intervals: [period: 20, again: 20, poll: 20, reload_gap: 0]
+          )
+
+          wait_until(fn -> CertRequests.status().state == :dormant end)
+        end)
+
+        assert %{timer: nil, next: nil} = :sys.get_state(CertRequests)
+        # Many periods later nothing was looked at, asked or reloaded.
+        Process.sleep(150)
+        assert looks.() == errors + 1
+        assert Sim.events(sim) == []
+        refute File.exists?(sim.path)
+        assert CertRequests.withdraw(@a) == {:error, :not_requested}
+        stop_supervised!(CertRequests)
+        CertRequests.forget()
+      end
+    end
+
+    test "leaves no timer when a call finds it out", %{sim: sim} do
+      {stat, looks} = stat_says([{:error, :eio}, {:error, :eio}, {:error, :enoent}])
+
+      capture_log(fn ->
+        Sim.start_requests!(sim, "", fs: [stat: stat], timers: true, intervals: [period: 100])
+        assert CertRequests.status().state == {:fault, "io"}
+        assert CertRequests.withdraw(@a) == {:error, :not_requested}
+      end)
+
+      assert %{mode: :dormant, timer: nil} = :sys.get_state(CertRequests)
+      Process.sleep(200)
+      assert looks.() == 3
+      assert Sim.events(sim) == []
+    end
+
+    test "is not dormant when there was a file", %{sim: sim} do
+      # One that was never understood: the gateway may hold what it was before.
+      File.write!(sim.path, "names: []")
+      capture_log(fn -> Sim.start_requests!(sim, "") end)
+      File.rm!(sim.path)
+      assert CertRequests.observe().state == :active
+      assert Sim.count(sim, :ask) > 0
+    end
+
+    test "is not dormant when the process before it had a file", %{sim: sim} do
+      put_file!(sim, file([@a]))
+      settled!(sim, "", reload_now())
+      stop_supervised!(CertRequests)
+      File.rm!(sim.path)
+      Sim.start_requests!(sim, "", reload_now())
+      # The gateway goes on ordering until it has read that the file is gone.
+      assert %{state: :active, claimed: []} = CertRequests.observe()
+      assert Sim.get(sim, :source) == "missing"
+    end
+
+    test "writes a held file again that is gone after the failure", %{sim: sim} do
+      put_file!(sim, file([@a]))
+      {:ok, pid} = Agent.start_link(fn -> nil end)
+      stat = fn path -> Agent.get(pid, & &1) || File.stat(path) end
+      settled!(sim, "", fs: [stat: stat])
+
+      capture_log(fn ->
+        Agent.update(pid, fn _ -> {:error, :eio} end)
+        assert CertRequests.observe().state == {:fault, "io"}
+        Agent.update(pid, fn _ -> nil end)
+        File.rm!(sim.path)
+        assert %{state: :active, requested: [@a]} = CertRequests.observe()
+      end)
+
+      assert Sim.on_disk(sim) == [@a]
+    end
+  end
+
   # The nightly renewal is a call into the node and may come at any time.
   describe "a renewal during the start [TC45]" do
     defp renewal do
@@ -1013,6 +1110,8 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
       settled!(sim, [@a], breaking(broken, sim))
       break(broken, :sync_dir)
       capture_log(fn -> request(@a) end)
+      # The observation that the request makes by itself is over.
+      CertRequests.status()
       break(broken, [])
       assert CertRequests.observe().durability == :ok
       assert {:sync_dir, false} in Agent.get(broken, & &1.calls)
