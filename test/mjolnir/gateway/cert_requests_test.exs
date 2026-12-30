@@ -2930,19 +2930,47 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
     test "is pending at the deadline, whatever the process does then, and goes on", %{sim: sim} do
       Sim.start_requests!(sim, [@a],
         timers: true,
-        intervals: [reload_gap: 0, poll: 10, again: 10, period: 10]
+        intervals: [reload_gap: 0, poll: 10, again: 10, period: 10],
+        # The question ends when the test says so.
+        serving: [deadline_ms: 60_000] ++ Sim.serving(sim)
       )
 
       {:ok, :added} = request(@a)
       wait_until(fn -> match?({:yes, _}, CertRequests.status().acknowledged) end)
-      Sim.set(sim, before_answer: fn _ -> Process.sleep(700) end)
-      {micros, answer} = :timer.tc(fn -> CertRequests.withdraw(@a, 100) end)
-      assert answer == :pending
-      assert micros < 690_000
+      wait = hanging()
+      # The first question after the write. One that is out before it goes on.
+      ask = fn host -> if CertRequests.claim(@a) == :withdrawing, do: wait.(host) end
+      Sim.set(sim, before_answer: ask)
+      first = Task.async(fn -> CertRequests.withdraw(@a, 60_000) end)
+      assert_receive {:stuck, asking}
 
-      # The evidence comes later, and nobody asks for it.
+      # The write is durable, and the process answers nobody.
+      assert CertRequests.withdraw(@a, 100) == :pending
+      assert Task.yield(first, 0) == nil
+
+      # The evidence comes later, by the observations of the process.
+      Sim.set(sim, before_answer: nil)
+      send(asking, {:returns, :ok})
       wait_until(fn -> CertRequests.claim(@a) == nil end)
       assert doc(sim)["withdrawing"] == []
+      assert Task.await(first) == :complete
+    end
+
+    test "that is not durable at the deadline is unknown, and is still made", %{sim: sim} do
+      gate = gated()
+      settled!(sim, [@a], reload_now() ++ [fs: [sync_dir: &gate(gate, &1)]])
+      {:ok, :added} = request(@a)
+      CertRequests.observe()
+      shut(gate)
+      # The process is in the write for as long as the caller waits.
+      assert CertRequests.withdraw(@a, 100) == {:error, :unknown}
+      assert_receive {:gate, held}
+      assert CertRequests.claim(@a) == :requested
+      open(gate)
+      send(held, {:go, :ok})
+      for _ <- 1..3, do: CertRequests.observe()
+      assert CertRequests.claim(@a) == nil
+      assert CertRequests.withdraw(@a, 15_000) == {:error, :not_requested}
     end
 
     test "does not say `complete` to one who waited until the deadline", %{sim: sim} do

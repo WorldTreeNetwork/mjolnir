@@ -727,8 +727,10 @@ defmodule Mjolnir.API.CertStoreTest do
 
           shut_sync.(true)
 
+          # The test holds the read for as long as its calls take, so the bound of a
+          # read is no part of it: this one is as long as a test may be.
           capture_log(fn ->
-            Sim.start_requests!(sim, "", fs: [stat: stat, sync_file: sync])
+            Sim.start_requests!(sim, "", fs: [stat: stat, sync_file: sync], read_wait: 60_000)
           end)
 
           assert_receive {:stat, held}
