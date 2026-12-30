@@ -44,7 +44,11 @@ activation. `scripts/build-release.sh` runs `mix hex.audit` and refuses the
 release when the SARIF report has any result. On 2026-12-29 that refused
 mint 1.12.1; 1.12.2 is the fix. An activation that fails on a `TimeoutError`
 in its pre-switch guest check changed nothing: rerun
-`scripts/cutover-release.sh` on the staged tree. Elixir and native builds each run with a two-CPU quota and4GiB memory limit;
+`scripts/cutover-release.sh` on the staged tree. That check allows 35 seconds for
+each VM, and a VM with a very large root filesystem takes longer (31 to 33
+seconds at 25 GB, `mjolnir-08hs.20`). Before a controller deploy, make sure none
+is running: `mj info <id> --json` has `rootfs_bytes`. Snapshot and kill your own
+test VM first. Elixir and native builds each run with a two-CPU quota and4GiB memory limit;
 native compilation also limits Cargo to one concurrent job. Build and activation
 run as separate transient systemd units and
 survive SSH disconnection. A disconnected build can finish, but deployment does
@@ -84,7 +88,8 @@ updated. `--app-only` provides the isolated controller maintenance path.
 ## Gateway certificates
 
 Decision record: `docs/decisions/0024-gateway-apex-certs.md`. State root is
-`$STATE_DIRECTORY`, in production `/var/lib/mjolnir-gateway`.
+`$STATE_DIRECTORY`, in production `/var/lib/mjolnir-gateway`. Certificates by
+request, withdrawal and the rollback of that change: "The certificate store".
 
 ### What the gateway issues
 
@@ -101,7 +106,8 @@ host is wanted too. `[acme].domains`, when present, replaces that list.
 
 The gateway starts on the certificates it has stored and issues in the
 background. A failed order does not stop serving. Due names run one at a
-time, soonest expiry first. One attempt is limited to 5 minutes, including
+time: names of the base file first, then requested names, soonest expiry
+first in each. One attempt is limited to 5 minutes, including
 TXT cleanup. Before an order the issuer writes that name's `attempt.json`
 with the next permitted time: 1 hour, doubling up to 24 hours, or the CA's
 `Retry-After` when that is longer. The file is removed only after the
@@ -110,7 +116,8 @@ restart of the process. When the account cannot be opened, no name is
 ordered until one shared time: an hour when the request may have reached
 registration, the CA's `Retry-After` if that is longer, and five minutes
 when the CA was not reached. That wait is in memory, so a process restart
-tries once more. A changed directory, email or token may be tried at once.
+tries once more. A changed directory or email may be tried at once. A changed
+Cloudflare token does not end the wait; restart the gateway.
 Before any order or account registration the store's parent directories are
 synced.
 
@@ -132,7 +139,8 @@ running gateway applied. The controller reads it only on the fallback path
 different digest cannot be removed or truncated.
 
 Run `mjolnir-gateway config check --json` as user `mjolnir`. It prints
-version, digest, apexes, names and hosts. `mjolnir-gateway config classify <host>`
+version, digest, apexes, names and hosts, and since 2026-12-30 `http01` and
+`certificates`, the declared issuer of every name. `mjolnir-gateway config classify <host>`
 prints one word: `local`, `iroh`, `parked` or `reject`. Neither command
 reads `GATEWAY_CONFIG`. The controller takes apexes from this check, not
 from `MJOLNIR_GATEWAY_APEXES`.
@@ -144,8 +152,8 @@ names the old one. How it is confirmed: "The serving socket".
 ### Production on 2026-12-29
 
 This describes the certificate rollout of that morning. The gateway and the
-controller were replaced the same evening; the current state and rollback set
-are under "The serving socket".
+controller were replaced the same evening ("The serving socket") and again on
+2026-12-30. The current state and rollback set are under "The certificate store".
 
 Gateway binary from commit `899b72c6`, sha256
 `53561a5e15c9083e1b1f995c78b3a3c2d461b9b5f0aa1d182c64f4f1fedc4c27`, live
@@ -360,6 +368,9 @@ Fastest first:
 
 ### Roll back the gateway
 
+This goes back beyond the socket. The gateway that runs since 2026-12-30 is
+rolled back one step by "Roll back the certificate store", and that comes first.
+
 The saved set is `/var/lib/mjolnir/rollback/gateway-serving-query-2026-12-29/`:
 the binary from `899b72c6` (sha256
 `53561a5e15c9083e1b1f995c78b3a3c2d461b9b5f0aa1d182c64f4f1fedc4c27`), its unit,
@@ -413,6 +424,599 @@ only while it knows the unit that declares it. With the old unit and
 the lock file, and `auto` still falls back. After a killed gateway it can also
 hold a dead socket. That is an entry at the path, so `auto` refuses to fall
 back and every publication stays unconfirmed until line 2 is done.
+
+## The certificate store
+
+The gateway can obtain a certificate by HTTP-01 for a name the controller asks
+for, and keep it in its own store. Decision record:
+`docs/decisions/0026-one-certificate-store.md`. Contract:
+`openspec/changes/add-one-certificate-store/`. It is a trial for at most 16
+*proof names* in all. It is live since 2026-12-30 with an **empty allow-list**,
+so today every certificate takes the old path: a one-shot, a `[[cert]]` block,
+the nightly timer.
+
+Two rules before anything else:
+
+- **Only the controller writes the requests file.** The one exception is
+  "Withdraw by hand", with the controller stopped.
+- **Zero claims before the saved gateway or the saved controller release is
+  installed.** See "Roll back the certificate store".
+
+| Path or setting | What it is |
+|---|---|
+| `MJOLNIR_CERT_STORE_NAMES` in `/etc/mjolnir/env` | The allow-list. Read when the controller starts |
+| `/etc/mjolnir/cert-requests.json` | Requested names and names being withdrawn. `root:mjolnir 0640`. Absent today |
+| `/var/lib/mjolnir-gateway/acme/names/<name>/` | One directory per name: `bundle.pem`, `authority`, `provenance.json`, and `attempt.json` while an attempt is incomplete |
+| `/etc/mjolnir/certs/<slug>/`, `/var/lib/mjolnir-gateway/issued/<slug>/` | The two directories of the old path |
+| `mjolnir-cert-renew.timer`, `.service` | The nightly renewal of `[[cert]]` blocks. It never renews a requested name |
+
+`<proof-name>` below stands for a name the owner has chosen. None is chosen yet.
+
+Commands marked † come from the code or are standard tools, and no record shows
+them run on a host in this form. For the others the call itself is in the rollout
+or the rehearsal record
+(`openspec/changes/add-one-certificate-store/rollout.md`, `rehearsal.md`); the
+`jq`, `grep` and copying around it is not.
+
+### Call the running controller
+
+A plain `bin/mjolnir rpc '…'` as root answers
+`RPC failed with reason :noconnection`. It needs three variables of the running
+unit. Define this once, in `bash`, as root on the host. Every `mjrpc` below uses
+it:
+
+```sh
+mjrpc() {
+  local P
+  P=$(systemctl show mjolnir -p MainPID --value)
+  env $(tr '\0' '\n' < /proc/$P/environ | grep -E '^RELEASE_(NODE|COOKIE|DISTRIBUTION)=') \
+    /opt/mjolnir/_build/prod/rel/mjolnir/bin/mjolnir rpc "$1"
+}
+```
+
+Do not print those variables: one of them is the node's cookie.
+
+### Read the state
+
+```sh
+mjrpc 'IO.inspect(Mjolnir.Gateway.CertRequests.status(), limit: :infinity)'
+```
+
+This is `CertRequests.status/0`:
+
+| Key | Meaning |
+|---|---|
+| `allow_list` | The list in force in this process. The environment file can differ until the next restart |
+| `state` | `:dormant` (empty list, no file), `:active`, or `{:fault, reason}` (the file cannot be used) |
+| `value` | What the old path decides on: `:dormant`, `:resolved` or `{:unresolved, reason}` |
+| `claimed` | Every claimed name, `:requested` or `:withdrawing`. The old path refuses these |
+| `requested`, `requested_count` | The names in force as requests |
+| `withdrawing` | `{name, what is missing}`: `:durability`, `:agreement`, `:turn_running` or `{:answer, reason}` |
+| `base_held` | `{name, issuer, declared_by}`: withdrawn, and still ordered by the base file |
+| `outranked` | Requested names that the base file declares or reserves |
+| `acknowledged` | `{:yes, time}`, `{:no, what the gateway reported}` or `{:unknown, reason}` |
+| `durability` | `:ok`, or `:owed` when a sync to disk failed |
+
+The healthy state today is `value: :dormant`, `durability: :ok` and empty lists.
+While `value` is unresolved, a name that is in none of the lists may still be
+claimed. Take no step that rests on an absent name.
+
+The process asks the gateway every 60 seconds while it is not dormant, and
+reloads it when the list in force is another one.
+
+What the gateway says about one name †:
+
+```sh
+mjrpc 'IO.inspect(Mjolnir.Gateway.Serving.ask([host: "<proof-name>"], op: :certificates, host: "<proof-name>"))'
+```
+
+`covered` and `exact` say whether it serves a certificate of that very name,
+`served` has the expiry and the fingerprint, `directory` says whether the store
+has a directory for it, and `last_attempt` has one word for a failure. The full
+message is in `journalctl -u mjolnir-gateway`. The command
+`mjolnir-gateway serving` shows routes and has no option for this operation.
+
+What the files on disk declare:
+
+```sh
+sudo -u mjolnir mjolnir-gateway config check --json 2>/dev/null |
+  jq '.certificates[] | select(.name == "<proof-name>")'
+```
+
+`declared_by` is `pin`, `cert`, `domain` or `request`. No output means that the
+name is undeclared. An *automatic owner* is a row with `declared_by` `pin` or
+`domain` and an `issuer` of `dns-01` or `http-01`. A row with `issuer` null is
+reserved, and `reason` says why.
+
+### The allow-list
+
+Exact hostnames separated by commas. No wildcard and no pattern. At most 16
+count. An entry that does not count is logged as an error at the start and
+ignored. To change it, edit `/etc/mjolnir/env` and
+`systemctl restart mjolnir`. The log then says
+`Gateway.CertRequests: active, MJOLNIR_CERT_STORE_NAMES holds [<proof-name>]`.
+
+The list decides which path an API call takes. **It does not end anything.** A
+name that leaves the list without a withdrawal stays requested, served and
+renewed by the gateway. The API then answers for it from the old path:
+`cert_present` is false, `GET /api/certs` leaves it out, and issuing is refused
+with `409 name_has_certificate_request`. Before every change of the list,
+compare the rollout record with `claimed`.
+
+### Issue and withdraw a proof name (A3 to A5: the owner's steps)
+
+A3 to A5 are not done, and each needs the owner's go-ahead. A3 is a real order
+with Let's Encrypt production and counts against its limits.
+
+**While any name is requested, withdrawing or held, the base file is frozen.** No
+edit of `gateway.toml` by hand, the six-name pin stays, and no route or alias is
+published that makes an apex yield a proof name. The one permitted edit removes
+an automatic owner ("Remove an automatic owner"). Nothing enforces this.
+
+**A3, the proof.**
+
+1. Choose a name that is an app's custom domain or a live site alias and
+   resolves to this host. `config check` (above) shows nothing for it. It has
+   never had a certificate on the old path. Both directories must be missing:
+
+   ```sh
+   N=<proof-name>
+   S=$(mjrpc "IO.puts(Mjolnir.Gateway.Certs.slugify(\"$N\"))")      # †
+   ls -ld "/etc/mjolnir/certs/$S" "/var/lib/mjolnir-gateway/issued/$S"
+   ```
+
+2. Give it a numbered row in the rollout record, with an owner and a review date.
+3. Put it on the allow-list and restart the controller. `status/0` names it.
+4. Check that no one-shot of the old path runs. This prints nothing †:
+   `pgrep -f '[m]jolnir-gateway cert issue'`. The brackets keep it from finding
+   the shell that runs it.
+5. Issue it as the owner of the app or site: `mj cert issue <proof-name>` †.
+   The call waits up to 120 seconds. `installed` means that the gateway serves it.
+   `pending` means not yet: the request stands, and the gateway goes on.
+6. Check:
+   - `acknowledged` is `{:yes, …}` and the name is in `requested`.
+   - A handshake returns a certificate for exactly that name †:
+
+     ```sh
+     openssl s_client -connect 45.76.77.97:443 -servername <proof-name> </dev/null 2>/dev/null |
+       openssl x509 -noout -ext subjectAltName -enddate -fingerprint -sha256
+     ```
+
+   - `sha256sum /etc/mjolnir/gateway.toml` still gives the digest of A0
+     (`1093f3bc…`, "Production on 2026-12-30").
+   - `cert authority show <proof-name>` prints the record `request`.
+
+**A4, renewal.** About sixty days later the gateway renews by itself. Expect a
+new fingerprint with a later expiry, and changes only under
+`acme/names/<proof-name>/` and in `acme/account.json`. Record it. Do not raise
+`renew_before` to bring it forward: it would make the six pinned names due too.
+
+**A5, withdrawal.** At least one name, as a test of the way out: next section.
+Expect `:complete`, no `config check` row, the certificate still served, and no
+further order.
+
+### Withdraw a name
+
+If the base file may have gained an automatic owner since the gateway last
+started, or if that is not known, restart the gateway first and read its first
+hand-over line ("Read the hand-over line"). `status/0` is no witness for this:
+an `outranked` name is listed the same before and after such an edit.
+
+```sh
+mjrpc 'IO.inspect(Mjolnir.Gateway.CertRequests.withdraw("<proof-name>"))'
+```
+
+`withdraw/1` waits up to 30 seconds.
+
+| Answer | Meaning | Do |
+|---|---|---|
+| `:complete` | The gateway holds a list without the name, no turn runs, the base file has no automatic owner for it, and the final write is durable | The name is released |
+| `:pending` | The withdrawal is durable and goes on by itself, across restarts. A running turn also gives this | Read `withdrawing` in `status/0` for what is missing |
+| `:base_held` | The request is gone and the base file orders the name. It stays claimed | "End a hold" |
+| `{:error, :unknown}` | It is not known whether the withdrawal is durable; it may still be made. This permits no deletion and no use of the old path | Read `status/0`, or repeat the call |
+| `{:error, :not_requested}` | The name has no request. Normal after `remove_automatic_owner`, when the controller has finished the withdrawal by itself | Read `status/0` |
+| `{:error, :uncertain}` | The withdrawal is in the file and its directory could not be synced. A crash of the host may undo it | Look at the disk; `durability` turns `:ok` by itself after a sync that succeeds |
+| `{:error, :unconfirmed}` | It was in the file before, and the file could not be written again | As above, then repeat the call |
+| `{:error, :unwritable}` | Nothing was written. The request stands | Find out why (`cannot be written` in `journalctl -u mjolnir`), then repeat |
+| `{:error, :unresolved}` | The name is not in the file, and the file is not known to be durable, so its absence says nothing | "When the requests are unresolved" |
+| `{:error, :unreadable}` | The file cannot be used, or the process is not there | The same |
+
+**A withdrawal is complete** when `withdraw/1` returned `:complete`, or when
+`status/0` is resolved and lists the name in none of `requested`, `withdrawing`,
+`base_held` and `claimed`. Until then it is not issued on the old path, its
+directory is not deleted, and it is not requested again. The API refuses the
+first and the last. No call forces a withdrawal.
+
+After it the gateway orders nothing for the name and serves the stored
+certificate until it becomes unusable. Then choose one:
+
+- **No certificate.** Leave it.
+- **Back on the old path.** Take the name off the allow-list and restart the
+  controller. Check both slug directories as in A3: when one exists for another
+  host, the name does not go back, because two names can share a slug
+  (`mjolnir-v8g6`). Then `mj cert issue <proof-name>` installs a `[[cert]]`
+  block and the nightly timer renews it.
+- **On the store again.** Remove the directory first.
+
+#### Remove a stored directory
+
+Only when all three hold:
+
+1. `status/0` is resolved and lists the name in none of the four places.
+2. `config check --json` shows no row for the name. A name whose request was
+   outranked is declared there, and its directory belongs to that issuer.
+3. You have read `attempt.json` in it, when there is one. Deleting it erases the
+   wait after a failed attempt. If `next_permitted_unix` is still ahead, do not
+   request the name again before that time.
+
+```sh
+sudo -u mjolnir cat /var/lib/mjolnir-gateway/acme/names/<proof-name>/attempt.json   # †
+sudo -u mjolnir rm -r /var/lib/mjolnir-gateway/acme/names/<proof-name>              # †
+systemctl reload mjolnir-gateway
+```
+
+The reload takes the certificate out of service. Check that it was applied
+(`mjolnir-gateway serving`, "Ask it") before the name is requested again. Close
+the name's row in the record.
+
+#### After the last withdrawal
+
+After the last withdrawal the file holds no name and the controller still asks
+once a minute. That can stay. To make it dormant again, empty the allow-list and
+remove the file by "Withdraw by hand".
+
+### End a hold
+
+`base_held` is a fail-safe. It says that the frozen base file was changed. It is
+not a state to work in: the name counts among the 16 rows, and the old path
+refuses it with `409 name_has_certificate_request`, state `withdrawing`. While
+the name is still on the allow-list, a call for it adds no request and reports
+what the gateway serves.
+
+1. See which owner it is: `base_held` in `status/0`, and `config check --json`.
+2. Remove every automatic owner of the name (next section). Read
+   `config check --json` again each time, because an apex can declare the name
+   beneath a pin entry.
+3. `systemctl restart mjolnir-gateway`, a restart and not a reload. Open
+   connections drop and sites are away for the seconds of a start.
+4. Read `status/0` until it is resolved and lists the name in none of
+   `requested`, `withdrawing`, `base_held` and `claimed`. A repeated `withdraw/1`
+   may answer `{:error, :not_requested}`. That is normal: step 2 reloads the
+   gateway, and the controller can then finish by itself.
+5. Only now issue the name on the old path, if it is to go there.
+
+### Remove an automatic owner
+
+While a controller runs, **never edit `gateway.toml` from a shell**. A
+certificate install reads the whole file and writes its copy back. An entry you
+deleted in between returns, and a restart of the gateway cannot discard that
+pending write. This call holds the controller's lock from the read to the
+replacement:
+
+```sh
+mjrpc 'IO.inspect(Mjolnir.Gateway.Certs.remove_automatic_owner("<proof-name>", :pin))'
+mjrpc 'IO.inspect(Mjolnir.Gateway.Certs.remove_automatic_owner("<proof-name>", {:apex, "<suffix>"}))'
+```
+
+`:pin` takes that one entry out of `[acme].domains`. Never remove the pin
+itself, and do not use `remove_acme_pin/2` here: without the pin the gateway
+orders names of its own. `{:apex, suffix}` sets `certificates = "none"` on that
+`[[domain]]`, and so takes the issuer from **every** name the apex decides. Check
+those names in `config check --json` first.
+
+The gateway binary checks the edited file before it replaces the old one. The
+gateway is reloaded and not restarted.
+
+| Answer | Meaning |
+|---|---|
+| `{:ok, :removed}` | Written. A reload that fails is only logged |
+| `{:ok, :absent}` | There was nothing to remove. Nothing written |
+| `{:error, :not_a_hostname}` | The name is not an exact hostname, for example a wildcard |
+| `{:error, :unknown_owner}` | The second argument is neither `:pin` nor `{:apex, "…"}` |
+| `{:error, :unrelated_suffix}` | The suffix does not cover the name |
+| `{:error, :no_such_apex}` | The suffix covers the name, and no `[[domain]]` has it |
+| `{:error, :last_pin_entry}` | It would empty the pin. Not reachable with today's six names: two are wildcards, which this call never removes |
+| `{:error, :ambiguous_duplicates}` | The pin lists the name more than once |
+| `{:error, :unsupported_syntax}` | The file does not parse, or is spelled in a way the editor does not handle |
+| `{:error, :gateway_config_unreadable}` | The gateway binary refused the edited file, or could not check it |
+
+After any error the file is unchanged. A file that cannot be read or replaced
+gives the system's own word, such as `{:error, :eacces}`.
+
+Two cases it does not solve:
+
+- **A route or alias of the base file makes an apex yield the name.** Do not edit
+  it beside a running controller. Set the deciding apex to `none`, after checking
+  its other names. If those need their issuer, keep the hold and make the edit
+  with the controller stopped: `systemctl stop mjolnir`, edit, run
+  `config check --json`, restart the gateway, start the controller, read
+  `status/0`.
+- **A `[[cert]]` block.** Removing one clears no automatic owner. It can expose an
+  apex beneath it that then orders the name.
+
+The saved controller release does not have this function. Remove owners before
+going back to it.
+
+### Who may replace a stored certificate
+
+Each directory in the store has a record, `authority`, with one word: `dns-01`,
+`http-01` or `request`.
+
+```sh
+sudo -u mjolnir mjolnir-gateway cert authority show <name>            # †
+sudo -u mjolnir mjolnir-gateway cert authority set <name> request     # †
+systemctl reload mjolnir-gateway
+```
+
+`show` prints the record, the declaration on disk, and what the issuer will do.
+`held` means that the record has the word of the base file and only a request
+declares the name now: the gateway orders nothing until an operator decides.
+`set` hands the name over. `blocked` means that the record cannot be used, and
+`set` writes it anew. `set` runs as the gateway's user, takes the store's lock,
+and refuses a name without a directory. It changes no certificate. The reload
+starts a pass at once.
+
+### What the API answers
+
+| Answer to `POST /api/certs/issue` | Do |
+|---|---|
+| `202`, `pending` | Nothing. Ask again later, or read `last_attempt` |
+| `409 name_has_certificate_request` | The name is claimed and off the allow-list; `state` says `requested` or `withdrawing`. Withdraw it to completion. A requested name can also go back on the list |
+| `409 certificate_withdrawal_in_progress` | Wait until the withdrawal is complete |
+| `409 name_managed_by_gateway` | The base file has the name (`detail` says how). A name with a `[[cert]]` block is no proof name; its block goes on being served and renewed |
+| `409 name_has_old_path_files` | `detail` names the directory. The name, or one that shares its slug, was on the old path. Choose another name; do not delete the files |
+| `409 name_has_stored_directory` | The name was in the store before. "Remove a stored directory" |
+| `409 host_routed_elsewhere` | A site alias whose host is routed locally or to Iroh. As before this change |
+| `503 certificate_requests_full` | 16 rows, requested and withdrawing together, whatever the allow-list says. Withdraw one |
+| `503 certificate_store_unobserved` | The gateway gave no usable answer. Look at the socket ("When it goes wrong"), then send it again |
+| `503 certificate_requests_unsupported` | The running binary lacks this change, or ACME is off |
+| `503 gateway_config_unreadable` | The base file cannot be read |
+| `503 certificate_requests_unwritable` | A write failed. `detail` says whether an earlier request may be in force. Look at the disk, send it again |
+| `503 certificate_requests_uncertain` | The request may be written, or may not survive a crash. Send it again |
+| `503 certificate_requests_unreadable` | The file turned unusable under a running controller. Repair it by "Withdraw by hand" |
+| `503 certificate_requests_unresolved` | Every name gets this, also one that has nothing to do with a request. Next section |
+| `500 cert_issue_failed` with `reason` | The CA or the gateway refused this attempt. The request stands, and the gateway tries again after one hour, then two, then four, doubling up to a day, or later when the CA asks for it |
+
+### When the requests are unresolved
+
+At a start the controller has to read the requests path, and sync the file when
+there is one, before anything may rest on a name being absent. Until then the
+value is `unresolved`. **Every one-shot issue is refused with
+`503 certificate_requests_unresolved`, and the nightly renewal renews no block at
+all.** With an empty allow-list and no file this lasts only until the first look
+has answered.
+
+```sh
+mjrpc 'IO.inspect(Mjolnir.Gateway.CertRequests.unresolved())'     # † nil, or the reason
+journalctl -u mjolnir | grep 'Gateway.CertRequests' | tail
+```
+
+| Reason | What it is | Repair |
+|---|---|---|
+| `not_read` | The path has not been read yet, or cannot be | After `cannot be used (timeout)`: none. It clears at the next look that succeeds, within about a minute. The words "repaired or moved" in that line do not apply; leave the file alone. After `(io)`: the path or its disk; `stat /etc/mjolnir/cert-requests.json`, `journalctl -k`. When `status/0` finds no process: `systemctl restart mjolnir` |
+| `unreadable` | The bytes are there and are no valid list. The log names it: `not JSON`, `unsupported version`, `not understood`, `more than 16 rows`, `too large`, `not a regular file` | "Withdraw by hand". Do not move the file while the controller runs: it would take an empty list as resolved and release every name without evidence |
+| `not_durable` | The disk refuses the sync | The disk's: `journalctl -k`, `df /etc/mjolnir`, a read-only mount. The controller tries again every minute and clears by itself. If the disk cannot be repaired, "Withdraw by hand" |
+
+Afterwards run the renewal once by hand and look for blocks that expired or came
+due meanwhile (`mj cert ls`). One run renews one block:
+
+```sh
+systemctl start mjolnir-cert-renew.service
+systemctl show mjolnir-cert-renew.service -p Result -p ExecMainStatus
+```
+
+### Read a renewal run
+
+A run of `mjolnir-cert-renew.service` logs in the journal of
+**`mjolnir.service`**:
+
+```sh
+journalctl -u mjolnir --since today | grep 'cert renew'
+```
+
+| Line | Meaning |
+|---|---|
+| `cert renew: none due` | No block is due |
+| `cert renew: issuing <host>` | The one block of this run |
+| `cert renew: <host> has a certificate request, its [[cert]] is not renewed` | The host is claimed and also has a block, and nothing renews it by the timer. Withdraw the request, or remove the block |
+| `cert renew: nothing is renewed, the certificate requests are unresolved: <reason>` | The section above |
+
+The renewal unit's own journal shows only the exception of a failed run. The unit
+**fails** when the requests are unresolved:
+`cert renewal failed: {:unresolved, :unreadable}`, or `:not_read`, or
+`:not_durable`. Release `b88df5b2` and older end such a run with success and say
+nothing.
+
+### Roll back the certificate store
+
+The saved set of this rollout is
+`/var/lib/mjolnir/rollback/cert-store-2026-12-30/` (root, `0700`):
+
+| File | For |
+|---|---|
+| `mjolnir-gateway` | The gateway binary of `980bce60`. SHA-256 `a4cefdac43f115390fd7dc05762df9f9ebe91e1b3f2d24b1f3eb1a76aeac7fa3` |
+| `mjolnir-gateway.service` | Its unit file |
+| `gateway.toml`, `gateway.d/` | For comparison. Do not copy them back as a routine step: the controller has written `apps.toml` since |
+| `controller-release.txt` | The saved controller release, `/opt/mjolnir-releases/980bce60b4e0-20261229T231638Z-61439` |
+| `fingerprints.txt` | Fingerprint and expiry served on port 443 for 33 names: the six pinned names (wildcards probed as `probe.<apex>`) and the 27 `[[cert]]` hosts |
+| `api-certs.json` | The body of `GET /api/certs` |
+
+| Going back | The old path | Certificates of proof names | To take the names out |
+|---|---|---|---|
+| Empty the allow-list, restart the controller | Used for every name once the value is resolved. Refuses claimed names | Served and renewed | `withdraw/1` to completion |
+| The saved controller release | Has no refusal and knows no requests file | Served. Renewed unless withdrawn first | **Before** the switch, to zero claims. Afterwards only by hand |
+| The saved gateway, controller kept | Refuses claimed names until the controller releases them on that gateway's `bad_request`, by itself | Served until they end, at most ninety days. **Not renewed** | **Before** the switch, to zero claims |
+| Both | As the second row | As the third row | **Before** the switch, then the gateway, then the controller |
+
+With the saved gateway and the new controller, a name on the allow-list is
+answered `503 certificate_requests_unsupported`, and `cert_state` is `unknown`.
+
+**The order.** The gateway of this change gives the evidence that a claim has
+ended, so it is replaced only after all claims are gone.
+
+1. Empty the allow-list and restart the controller. No name can be admitted from
+   here on. If the base file may have gained an owner, restart the gateway too.
+2. `withdraw/1` every name in `claimed`. Compare `claimed` with the rollout
+   record, not with the allow-list. End every hold.
+3. **3a.** `status/0`: `value` is `:resolved` or `:dormant`, `durability` is
+   `:ok`, `claimed` is `[]`. Do not go on without this.
+4. The saved gateway, if it is to go back †:
+
+   ```sh
+   R=/var/lib/mjolnir/rollback/cert-store-2026-12-30
+   systemctl stop mjolnir-gateway                  # public sites are down from here
+   install -m755 $R/mjolnir-gateway /usr/local/bin/mjolnir-gateway
+   install -m644 $R/mjolnir-gateway.service /etc/systemd/system/mjolnir-gateway.service
+   systemctl daemon-reload
+   systemctl start mjolnir-gateway
+   sha256sum /proc/$(systemctl show mjolnir-gateway -p MainPID --value)/exe
+   ```
+
+   The digest is the one in the table. Then check the unit (P2, above).
+5. **3b.** The saved controller release, if it is to go back: "Inspect and roll
+   back", with the path in `controller-release.txt`. From here its API and its
+   nightly timer refuse nothing.
+6. Compare what is served with `fingerprints.txt`, name by name, with the
+   `openssl` command of A3. Look at the file's layout first. A certificate that
+   was renewed since has a later expiry and another fingerprint; any other
+   difference is a fault.
+7. Issue the names that should have a certificate again on the old path, after
+   the slug check.
+
+Today there is no claim and no requests file, so steps 1 to 3 are one look at
+`status/0`. To drop only the renewal fix, activate
+`/opt/mjolnir-releases/b88df5b24f54-20261230T173831Z-39313`.
+
+Going further back, beyond the serving socket, is "Roll back the gateway" above,
+after this procedure.
+
+**The saved gateway was installed first, with claims outstanding.** Its
+`bad_request` lets a running controller release every withdrawing name, whatever
+the base file declares. That is the incident below. Do not run "Withdraw by hand"
+on it: it never logs the line that step 4 needs. The way back is forward. Install
+the gateway of this change again, withdraw, then go back in order.
+
+**A switch under a live claim is an incident.** Enter each name that was claimed
+in the rollout record as an accepted overlap. Nothing bounds the orders: the
+gateway orders the name when its declaration says so, the saved release at every
+authorized call and at night once it has a block. `POST /api/certs/issue` there
+has no check of its own for "once per period"; only the CA's limits bound it. The
+gateway waits one, two, four hours after a failure, doubling to a day.
+Afterwards, with the gateway of this change restarted on the final files, check
+for each such name:
+
+- `config check --json` shows no automatic owner, and none beneath a pin entry
+  that was removed.
+- The gateway's journal shows no order for it since that restart.
+- `status/0` is resolved and lists it in none of the four places.
+- Which certificate the origin serves, by fingerprint. An exact `[[cert]]` block
+  is selected while it is usable.
+- The expiry of every certificate whose renewal may have been missed.
+
+Mark the row as checked. The row and the incident stay in the record, also after
+the name's directory is removed.
+
+### Withdraw by hand
+
+For a controller that cannot run, for an unreadable file, and to remove an empty
+file. The gateway of this change must be installed, because step 4 reads a line
+that only it writes. It stops the API and the tenant databases while it lasts.
+
+1. `systemctl stop mjolnir`, then `systemctl is-active mjolnir` prints
+   `inactive`. Do not start it before step 4 is done. `forgejo-runner.service`
+   wants `mjolnir.service`, so starting the runner starts it too.
+2. Keep a copy of the file. Remove the rows of the names, or the whole file, and
+   make that durable:
+
+   ```sh
+   cp -p /etc/mjolnir/cert-requests.json /root/cert-requests.json.$(date +%s)
+   rm /etc/mjolnir/cert-requests.json
+   sync -f /etc/mjolnir
+   ```
+
+   Removing the file ends **every** request. A name that should stay requested
+   needs its row kept: its directory in the store refuses a new request.
+   After an edit instead of a removal, also `sync -f /etc/mjolnir/cert-requests.json`,
+   and leave the file `root:mjolnir 0640`. Then compare every row of the rollout
+   record, open or closed, with `config check --json`. Remove an automatic owner
+   of a proof name by editing `gateway.toml` directly; no installer runs now.
+3. `systemctl restart mjolnir-gateway`. **A restart, not a reload**: a load that
+   read the earlier bytes can outlive a reload and hand them over later.
+4. Read the hand-over line.
+
+#### Read the hand-over line
+
+```sh
+I=$(systemctl show mjolnir-gateway -p InvocationID --value)
+journalctl _SYSTEMD_INVOCATION_ID=$I -o cat -a | grep -m1 requests.in_force      # †
+sha256sum /etc/mjolnir/cert-requests.json                                        # when it still exists
+```
+
+The first such line of the new process is the evidence. It says
+`source="missing" … count=0` when the file is gone, or `source="file"` with the
+digest that `sha256sum` prints. `source="none"` means that the gateway could not
+read the file, and is no evidence of a withdrawal.
+
+Only then start a controller, this one or the saved one, and only then issue a
+name on the old path. A further edit is a further run of the whole procedure.
+
+**If the gateway of this change cannot start**, there is no such line. Five
+checks take its place. When the switch was made under a claim this is recovery
+from an incident, and the record says so.
+
+1. No name of the rollout record has an issuer by the pin or a domain in the
+   final `gateway.toml`. The saved binary orders what the pin lists.
+2. The controller is stopped.
+3. The requests file is removed and `sync -f /etc/mjolnir` was run.
+4. The gateway was restarted after that.
+5. `sha256sum /proc/<MainPID>/exe` equals the digest recorded at A0 for the saved
+   binary, `a4cefdac…` in the table above. That binary never reads the file.
+
+Empty the allow-list before a controller of this change is started again.
+
+### After the Cloudflare token is changed
+
+When the ACME account could not be opened, no name is ordered until a shared
+wait ends. A new token (`cloudflare_api_token_file` in `[acme]`) and a reload do
+not end that wait. `systemctl restart mjolnir-gateway` does, at once.
+
+### Rollout record and review dates
+
+Every proof name has a numbered row from before its admission until its
+withdrawal is complete **and** its directory is removed, also when it has left
+the allow-list. A number is not used twice, and the trial ends at sixteen. Until
+the change is folded the rows are kept in
+`openspec/changes/add-one-certificate-store/rollout.md`; then they move here.
+There is none yet. The columns:
+
+| No. | Name | Binding (app or site) | Owner (a person) | Issued | Review date | State |
+|---|---|---|---|---|---|---|
+
+The review date is at most thirty days ahead. At each review the owner checks:
+
+- The app or site alias still exists and still has the name. Nothing withdraws a
+  request by itself.
+- `status/0`: the name is in `requested`, not in `outranked`, `withdrawing` or
+  `base_held`, and `acknowledged` is `{:yes, …}`.
+- The expiry at the origin.
+- Which gateway binary runs. The saved one does not renew the name.
+
+Then set the next date, or withdraw the name.
+
+### Production on 2026-12-30
+
+| Step | What | Active (UTC) |
+|---|---|---|
+| A0 | Saved set and record. `gateway.toml` SHA-256 `1093f3bc1b36043443388761987e4a2885bf2c462410e3381cc2f4b9b8e83fdc` | 17:20 |
+| A1 | Gateway from `b88df5b2` | 17:37:53 |
+| A2 | Controller from `b88df5b2`, release `/opt/mjolnir-releases/b88df5b24f54-20261230T173831Z-39313` | 17:53:17 |
+| A2, renewal fix | Controller from `d0e5289b`, release `/opt/mjolnir-releases/d0e5289b62df-20261230T191515Z-45687` | 19:19:40 |
+| A3 to A5 | **Not done. The owner's** | |
+
+After each step the six pinned names were unchanged, all 33 fingerprints equal
+`fingerprints.txt`, and `gateway.toml` had its digest. `status/0` says `dormant`,
+and no requests file exists. The evidence is in
+`openspec/changes/add-one-certificate-store/rollout.md`.
 
 ## Inspect and roll back
 
