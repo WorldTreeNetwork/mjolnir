@@ -634,7 +634,9 @@ The controller SHALL have a setting that lists exact hostnames, the store allow-
 - AND the controller still compares the requests file with the list the gateway reports, and reloads the gateway when they differ
 
 ### Requirement: The old path refuses a name that has a certificate request
-The controller SHALL treat a name as claimed while it has a row in the requests file or a withdrawal that is not complete. For a claimed name the one-shot issue SHALL NOT start, whoever asks for it and whether or not the name is on the store allow-list: `POST /api/certs/issue` SHALL answer `409 name_has_certificate_request`, saying whether the name is requested or being withdrawn, and SHALL write nothing; and the nightly renewal SHALL leave a `[[cert]]` block whose host is claimed out of the hosts it considers, SHALL log an error naming it, and SHALL renew the soonest due of the other hosts as before. The refusal SHALL come before the one-shot issue and before any install. It SHALL end only when the name's withdrawal is complete, as "A withdrawal is complete only on evidence from the gateway" defines it: since amend 7 (2026-12-30) on an answer in which the running gateway reports no declaration of the base configuration with an issuer and no running turn for the name, or on the answer of a checked gateway from before this change, and in both cases only when the removal is durably written (third text). The answer `409 name_has_certificate_request` SHALL be the answer of the one-shot issue; a call for a name on the store allow-list is answered by the request path, which for a name being withdrawn refuses at admission and for a name the base configuration declares with an issuer admits nothing and reports what the gateway serves. This rule SHALL NOT reach a name that never had a certificate request: for such a name the one-shot issue SHALL behave as before this change whatever the base configuration declares, except while a requests file exists that is not yet durably written in the running process, for which time the one-shot issue and the nightly renewal SHALL start nothing for any name (third text). This SHALL be the only change to the one-shot issue and to the nightly renewal: for a name that is not claimed both SHALL behave as before this change, with the one exception just named for a requests file that is not yet durable, and while no requests file exists and the store allow-list is empty they SHALL read no file, ask no process and refuse nothing on account of this rule. When the controller cannot read the requests file, it SHALL treat as claimed the names it last knew to be claimed in this process and the names on the store allow-list. The controller SHALL report each requested name that the gateway reports as declared by the base configuration, as a name whose request is outranked.
+The controller SHALL treat a name as claimed while it has a row in the requests file or a withdrawal that is not complete. For a claimed name the one-shot issue SHALL NOT start, whoever asks for it and whether or not the name is on the store allow-list: `POST /api/certs/issue` SHALL answer `409 name_has_certificate_request`, saying whether the name is requested or being withdrawn, and SHALL write nothing; and the nightly renewal SHALL leave a `[[cert]]` block whose host is claimed out of the hosts it considers, SHALL log an error naming it, and SHALL renew the soonest due of the other hosts as before. The refusal SHALL come before the one-shot issue and before any install. It SHALL end only when the name's withdrawal is complete, as "A withdrawal is complete only on evidence from the gateway" defines it. The answer `409 name_has_certificate_request` SHALL be the answer on the one-shot path; a call for a name on the store allow-list is answered by the request path, which for a name being withdrawn refuses at admission and for a name the base configuration declares with an issuer admits nothing and reports what the gateway serves. This rule SHALL NOT reach a name that never had a certificate request: for such a name the one-shot issue SHALL behave as before this change whatever the base configuration declares, while the published value is resolved. The controller SHALL report each requested name that the gateway reports as declared by the base configuration, as a name whose request is outranked.
+
+The one-shot issue and the nightly renewal SHALL decide from one published value and SHALL call no process (amend 7, 2026-12-30). Before each start of its process for the requests file the controller SHALL publish that value from one check of the requests path, bounded in time and part of no call of the one-shot path. The value SHALL be dormant if and only if the store allow-list is empty and the requests path is confirmed absent, and SHALL otherwise be unresolved; a check that fails or does not return in time confirms nothing. While it is dormant they SHALL read no file, ask no process and refuse nothing on account of this rule, also when that process never runs. While the value is unresolved, or no value is published, the controller SHALL start no one-shot issue for any name, neither through `POST /api/certs/issue` nor through the nightly renewal, which SHALL log one error for the run and renew nothing; SHALL keep every claim and every pending release published earlier in the same virtual machine; and SHALL NOT report any name as released or as not requested. The value SHALL become resolved only when that process has, in one pass, read the requests path with success and, where a file exists, synced the file and its directory; a file that is not a valid list at a start SHALL leave it unresolved, reported as unreadable and not as lacking durability. The start of the controller SHALL NOT wait for that sync. Under a process that had resolved its value, when the requests file can no longer be read, the controller SHALL treat as claimed the names it last published as claimed and the names on the store allow-list. Apart from this, for a name that is not claimed both SHALL behave as before this change.
 
 #### Scenario: A requested name is asked for on the old path
 - GIVEN `proof.example.com` has a certificate request and is not on the store allow-list
@@ -661,13 +663,20 @@ The controller SHALL treat a name as claimed while it has a row in the requests 
 
 #### Scenario: No requests file
 - GIVEN no requests file exists and the store allow-list is empty
-- WHEN a certificate is issued by the one-shot issue and the nightly renewal runs
-- THEN both behave as before this change, and no requests file is read
+- WHEN a certificate is issued by the one-shot issue and the nightly renewal runs, once with the controller's process for the requests file running and once after it failed at every start
+- THEN both behave as before this change, and no requests file is read by either call
 
-#### Scenario: The requests file cannot be read
-- GIVEN the controller started with a requests file that is not JSON, `proof.example.com` on the store allow-list with a `[[cert]]` block that is due, and a block for `shop.example.com` that is due
-- WHEN the nightly renewal runs
-- THEN it leaves out `proof.example.com` and reissues `shop.example.com`
+#### Scenario: A start on a requests file that cannot be trusted yet (amend 7)
+- GIVEN `[[cert]]` blocks that are due for `proof.example.com`, which is on the store allow-list, and for `shop.example.com`, and a requests file that is not JSON, or one that the file system refuses to sync
+- WHEN the controller starts, a certificate is posted to `/api/certs/issue` for a name that never had a request, and the nightly renewal runs
+- THEN the controller has started, neither call starts a one-shot issue, the renewal logs one error, and the value is reported as unresolved: unreadable in the first case, not durable in the second
+- AND in the second case, after a sync has succeeded, the same post starts the one-shot issue and the nightly renewal renews the block due soonest
+- AND when the file turned invalid under a process that had read it, the renewal leaves out `proof.example.com` and reissues `shop.example.com`
+
+#### Scenario: Absence is not confirmed (amend 7)
+- GIVEN an empty store allow-list, and either a requests path whose check fails or does not return in time, or a requests file whose process fails at every start until its supervisor gives up
+- WHEN a certificate is posted to `/api/certs/issue` and the nightly renewal runs
+- THEN the controller is running and neither call starts a one-shot issue
 
 #### Scenario: A request that a block outranks
 - GIVEN `proof.example.com` has a certificate request and a `[[cert]]` block that the gateway has loaded
@@ -921,7 +930,7 @@ For a name on the store allow-list the controller SHALL take "a certificate is s
 - THEN `certificates` has a row for `new.example.com` declared by `request`
 
 ### Requirement: A withdrawn request ends renewal and nothing else
-Withdrawing a name from the requests file SHALL leave the name's bundle and its authority record in the store. The gateway SHALL create no further order on behalf of the request, and SHALL keep serving the stored certificate whenever its ordinary selection picks it. A withdrawal SHALL NOT end an order that a declaration of the base configuration causes for the same name: the gateway goes on ordering such a name for the base configuration (amend 7, third text, 2026-12-30). A name whose withdrawal is complete SHALL NOT be admitted again while its directory is in the store, and the request SHALL be refused with `409 name_has_stored_directory`; once its directory has been removed it SHALL be admitted as a name that was never requested.
+Withdrawing a name from the requests file SHALL leave the name's bundle and its authority record in the store. The gateway SHALL create no further order on behalf of the request, and SHALL keep serving the stored certificate whenever its ordinary selection picks it. A withdrawal SHALL NOT end an order that a declaration of the base configuration causes for the same name: the gateway goes on ordering such a name for the base configuration (amend 7, 2026-12-30). A name whose withdrawal is complete SHALL NOT be admitted again while its directory is in the store, and a request that reaches admission SHALL be refused with `409 name_has_stored_directory`; once its directory has been removed it SHALL be admitted as a name that was never requested.
 
 #### Scenario: Withdrawn
 - GIVEN a requested name with a stored certificate that is served, which the base configuration does not declare
@@ -938,17 +947,17 @@ Withdrawing a name from the requests file SHALL leave the name's bundle and its 
 ### Requirement: A withdrawal is complete only on evidence from the gateway
 A withdrawal SHALL be one durable write that takes the name out of the requested names and records it in the same file as being withdrawn, so that a controller that restarts finds the withdrawal. From that write the controller SHALL keep treating the name as claimed until the withdrawal is complete, across its own restarts, and SHALL NOT keep that only in the memory of a process: after a restart it SHALL refuse the name from the file before it has an answer. While a name is being withdrawn the controller SHALL refuse a new request for it with `409 certificate_withdrawal_in_progress`, where the call is one that would add a request; a call for a name the base configuration declares with an issuer adds no request and is answered from what the gateway serves, as for any such name.
 
-Each observation of the running gateway made after that write SHALL have exactly one outcome for the name, the first of these that applies (amend 7, third text, 2026-12-30):
+Each observation of the running gateway made after that write SHALL have exactly one outcome for the name, the first of these that applies (amend 7, 2026-12-30). Every later observation SHALL be judged from the first outcome again, also after a running turn has ended.
 
-1. *No evidence.* The gateway gives no answer that can be used, or its answer does not agree on the bytes the controller holds, or the controller's file is not durably written. Nothing changes, and the name SHALL be reported as being withdrawn with what is missing.
-2. *A gateway from before this change.* A peer that passed the gateway check answers the `certificates` request with `bad_request`, and the file is durably written. Because that gateway reads no requests file, this SHALL permit the final write of outcome 5. It is evidence about the request only and shows nothing about the base configuration.
-3. *A running turn.* The answer agrees and has an entry for the name that is running, whatever declares it. The name SHALL stay claimed and SHALL be reported with a turn still running, and the operator's call SHALL wait to its deadline and then answer that the withdrawal is pending.
-4. *Held for the base configuration.* The answer agrees and has an entry for the name that is not running and that the base configuration declares with an issuer. The controller SHALL report the name as held for the base configuration, with that declaration, SHALL answer the operator's call with that state and not as pending, SHALL keep the name in the file's record of withdrawals, and SHALL make no final write. No number of such answers SHALL count as evidence for a release.
-5. *Clear.* The answer agrees and has no entry for the name that is running, none that a request declares, and none that the base configuration declares with an issuer. This SHALL be the permission to make the final write, which takes the name out of the record of withdrawals. The withdrawal SHALL be complete, the name released, the completion logged and the operator's call answered as complete only when that write is durably written. Until then the controller SHALL keep the name claimed and SHALL report it as unresolved, also after its own restart, after it has published its names again, and after a repair of that write that fails.
+1. *Durability owed.* The controller's file is not durably written. Nothing changes, whatever the gateway answers, and the name SHALL be reported with durability owed.
+2. *A gateway from before this change.* A peer that passed the gateway check answers the `certificates` request with `bad_request`. Because that gateway reads no requests file, this SHALL permit the final write of outcome 6. It is evidence about the request only and shows nothing about the base configuration.
+3. *No evidence.* The gateway gives no answer, or any other error, or a reply that fails a check, or an answer that does not agree on the bytes the controller holds. Nothing changes, and the name SHALL be reported with what is missing.
+4. *A running turn.* The answer has an entry for the name that is running, whatever declares it. The name SHALL stay claimed and SHALL be reported with a turn still running, and the operator's call SHALL go on waiting.
+5. *Held for the base configuration.* The answer has an entry for the name that is not running and that the pin or a domain declares with an issuer. The controller SHALL report the name as held for the base configuration, with that declaration, SHALL answer the operator's call with that state, SHALL keep the name in the file's record of withdrawals, and SHALL make no final write. No number of such answers SHALL count as evidence for a release.
+6. *Clear.* Any other answer that agrees: no entry for the name, or an entry that is not running and is manual or reserved. This SHALL be the permission to make the final write, which takes the name out of the record of withdrawals. The withdrawal SHALL be complete, the name released, the completion logged and the operator's call answered as complete only when that write is durably written. Until then the controller SHALL keep the name claimed and SHALL report it as unresolved.
 
-No other observation SHALL complete a withdrawal: not an agreement seen before the write, not an answer that cannot be used, and not the passing of time. The controller SHALL go on observing until the withdrawal is complete. The operator's call SHALL return which of complete, held and pending it reached within its wait.
+No other observation SHALL complete a withdrawal: not an agreement seen before the write, and not the passing of time. The controller SHALL go on observing until the withdrawal is complete. The operator's call SHALL return complete or held when it reached one within its wait, and pending otherwise.
 
-From the start of the controller's process for the requests file on an existing requests file, and until that process has durably written the file and its directory once, the controller SHALL start no one-shot issue for any name, neither through `POST /api/certs/issue` nor through the nightly renewal, SHALL report its inventory as unresolved, and SHALL NOT report any name as released. The start of the controller SHALL NOT wait for that write. When no requests file exists this SHALL NOT apply: nothing is refused and nothing is written.
 
 The gateway SHALL begin a turn only under the configuration in which the name was chosen, so that a choice followed by a hand-over begins nothing, also when the name is declared as before, and SHALL report the list in force, the declarations and the running turn of one answer from one state. It SHALL report a turn that has begun as running in every answer until the turn ends, and the turn SHALL keep its origin, a request or the base configuration, while its method MAY change.
 
@@ -963,7 +972,7 @@ The gateway SHALL begin a turn only under the configuration in which the name wa
 - GIVEN the gateway agrees on the file without the name, and an order begun under the earlier list is still open for it
 - WHEN the controller observes the gateway
 - THEN the withdrawal is not complete
-- AND the certificate of that turn is not stored, and the first answer after the turn ended decides: with no declaration of the base configuration for the name the final write is made and the withdrawal completes when it is durably written, and with one the name is held
+- AND the certificate of that turn is not stored, and the first answer after the turn ended is judged as any other: with the name declared by the pin or a domain with an issuer it is held, and with no entry, or one that is manual or reserved, the final write is made and the withdrawal completes when it is durably written
 
 #### Scenario: The controller restarts during a withdrawal
 - GIVEN a withdrawal whose write succeeded and whose completion was not seen, and the controller is restarted
@@ -1010,24 +1019,14 @@ The gateway SHALL begin a turn only under the configuration in which the name wa
 - THEN the name stays claimed and is reported with a turn still running while the gateway reports that turn, and an operator's call made then answers that the withdrawal is pending when its wait ends
 - AND on the first answer that shows no declaration with an issuer and no turn for it the name is taken out of the record of withdrawals, and when that write is durably written the withdrawal is complete and the next `POST /api/certs/issue` for it starts the one-shot issue
 
-#### Scenario: A turn is running when the request is gone (amend 7, second text)
-- GIVEN that name, withdrawn, and the first agreeing answer shows a turn running for it under the base configuration
-- WHEN the operator's call waits and the turn ends with the declaration still in the base configuration
-- THEN the call reports the name as held for the base configuration, and not as complete
-
-#### Scenario: The final write is not durable (amend 7, second text)
+#### Scenario: The final write is not durable (amend 7)
 - GIVEN a name whose last evidence was seen, the file renamed without it, and the directory sync of that write failed
 - WHEN the controller's process for the requests file is restarted, publishes its names, and its repair of the sync fails again
 - THEN a `POST /api/certs/issue` for the name is refused and the status reports the name as unresolved
 - AND after a sync has succeeded the name is released and the same call starts the one-shot issue
 
-#### Scenario: A controller starts on a file that is not durable (amend 7, third text)
-- GIVEN a requests file, a `[[cert]]` block that is due, no earlier publication of the controller's names, and a file system that refuses the sync
-- WHEN the controller starts, and a certificate is posted to `/api/certs/issue` for a name that never had a request, and the nightly renewal runs
-- THEN the controller has started, neither call starts a one-shot issue, and the status reports the inventory as unresolved
-- AND after a sync has succeeded the same post starts the one-shot issue and the nightly renewal renews the block
 
-#### Scenario: An apex removed on disk and not yet reloaded (amend 7, third text)
+#### Scenario: An apex removed on disk and not yet reloaded (amend 7)
 - GIVEN `b.example.com`, held for the base configuration and on the store allow-list, and the apex that declared it is removed from the base file while the gateway has not reloaded
 - WHEN its owner posts it to `/api/certs/issue`
 - THEN the status is 409 and the error is `certificate_withdrawal_in_progress`, and no request is added
