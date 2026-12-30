@@ -1,4 +1,4 @@
-//! ACME: one DNS-01 order per name for the daemon, and the `cert issue` command.
+//! ACME: one order per name for the daemon, by DNS-01 or HTTP-01, and the `cert issue` command.
 
 use std::fs;
 use std::io::Write as _;
@@ -22,6 +22,9 @@ pub enum AcmeError {
     Cf(#[from] CloudflareError),
     #[error("ACME error: {0}")]
     Acme(String),
+    /// A request the CA refused or did not answer.
+    #[error("ACME error: {1}")]
+    Ca(FailKind, String),
     #[error("rcgen error: {0}")]
     Rcgen(String),
     #[error("cert metadata parse error: {0}")]
@@ -36,7 +39,7 @@ pub enum AcmeError {
 
 impl From<instant_acme::Error> for AcmeError {
     fn from(e: instant_acme::Error) -> Self {
-        AcmeError::Acme(e.to_string())
+        AcmeError::Ca(FailKind::of_error(&e), e.to_string())
     }
 }
 
@@ -636,8 +639,73 @@ pub async fn issue_http01(
     finalize_issued_cert(cfg, chain_pem, key_pem)
 }
 
+/// Why an attempt failed, as one word. The messages beside it can quote what
+/// a tenant's server answered, so they go to the journal and nowhere else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FailKind {
+    Validation,
+    RateLimited,
+    RejectedName,
+    CaError,
+    CaUnreachable,
+    Timeout,
+    Dns,
+    Store,
+    Internal,
+}
+
+impl FailKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Validation => "validation",
+            Self::RateLimited => "rate_limited",
+            Self::RejectedName => "rejected_name",
+            Self::CaError => "ca_error",
+            Self::CaUnreachable => "ca_unreachable",
+            Self::Timeout => "timeout",
+            Self::Dns => "dns",
+            Self::Store => "store",
+            Self::Internal => "internal",
+        }
+    }
+
+    /// A problem document of the CA. Anything not listed is `ca_error`.
+    fn of_problem(problem: &instant_acme::Problem) -> Self {
+        let kind = problem
+            .r#type
+            .as_deref()
+            .and_then(|kind| kind.strip_prefix("urn:ietf:params:acme:error:"))
+            .unwrap_or_default();
+        match kind {
+            "rateLimited" => Self::RateLimited,
+            "rejectedIdentifier" | "unsupportedIdentifier" | "caa" => Self::RejectedName,
+            "unauthorized" | "connection" | "dns" | "incorrectResponse" | "tls" => Self::Validation,
+            _ => Self::CaError,
+        }
+    }
+
+    fn of_error(error: &instant_acme::Error) -> Self {
+        use instant_acme::Error;
+        match error {
+            // Only a challenge or an order can fail its validation. The same
+            // words on another request are about the account or the request.
+            Error::Api(problem) => match Self::of_problem(problem) {
+                Self::Validation => Self::CaError,
+                kind => kind,
+            },
+            Error::Other(inner) if inner.is::<AnswerTooLong>() => Self::CaError,
+            Error::Other(_) => Self::CaUnreachable,
+            Error::Json(_) | Error::Base64(_) | Error::Str(_) | Error::InvalidUri(_) => {
+                Self::CaError
+            }
+            _ => Self::Internal,
+        }
+    }
+}
+
 pub struct AccountFail {
     pub message: String,
+    pub kind: FailKind,
     pub retry_after: Option<std::time::Duration>,
     /// A request that can register an account was sent. The CA may hold a
     /// registration even though no answer came back.
@@ -647,26 +715,59 @@ pub struct AccountFail {
 /// One account and the orders it opens. Calls are async on the issuer thread.
 pub struct CaSession {
     account: instant_acme::Account,
-    retries: std::sync::Arc<std::sync::Mutex<Option<std::time::Duration>>>,
+    retries: std::sync::Arc<std::sync::Mutex<Option<RetryHint>>>,
     pending_creds: Option<(std::path::PathBuf, Vec<u8>)>,
 }
 
 pub struct OrderFail {
     pub message: String,
+    pub kind: FailKind,
     pub retry_after: Option<std::time::Duration>,
 }
 
-pub struct DnsOrder {
-    name: String,
-    order: instant_acme::Order,
-    challenge_url: Option<String>,
-    txt: Option<String>,
-    retries: std::sync::Arc<std::sync::Mutex<Option<std::time::Duration>>>,
+/// How a name is proved to the CA.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Method {
+    Dns01,
+    Http01,
 }
 
-impl DnsOrder {
+/// What the CA has to find before the challenge is marked ready.
+enum Proof {
+    /// The name is already authorized.
+    None,
+    Txt(String),
+    /// Token and key authorization.
+    Http {
+        token: String,
+        answer: String,
+    },
+}
+
+pub struct NameOrder {
+    name: String,
+    method: Method,
+    order: instant_acme::Order,
+    challenge_url: Option<String>,
+    proof: Proof,
+    retries: std::sync::Arc<std::sync::Mutex<Option<RetryHint>>>,
+}
+
+impl NameOrder {
+    /// The TXT value of a DNS-01 order that still has to be proved.
     pub fn txt_value(&self) -> Option<&str> {
-        self.txt.as_deref()
+        match &self.proof {
+            Proof::Txt(value) => Some(value),
+            _ => None,
+        }
+    }
+
+    /// The token and key authorization of an HTTP-01 order, likewise.
+    pub fn http_answer(&self) -> Option<(&str, &str)> {
+        match &self.proof {
+            Proof::Http { token, answer } => Some((token, answer)),
+            _ => None,
+        }
     }
 
     pub async fn finish(mut self, poll: std::time::Duration) -> Result<Vec<u8>, OrderFail> {
@@ -675,61 +776,84 @@ impl DnsOrder {
             self.order
                 .set_challenge_ready(&url)
                 .await
-                .map_err(|e| self.fail(e.to_string()))?;
+                .map_err(|e| self.fail_with(&e))?;
         }
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(60);
         loop {
             if tokio::time::Instant::now() >= deadline {
-                return Err(self.fail("order did not become ready".into()));
+                return Err(self.fail(FailKind::Timeout, "order did not become ready".into()));
             }
             let refreshed = self.order.refresh().await;
             let state = match refreshed {
                 Ok(state) => state,
-                Err(err) => return Err(self.fail(err.to_string())),
+                Err(err) => return Err(self.fail_with(&err)),
             };
             let status = state.status;
-            let invalid = state
-                .error
-                .as_ref()
-                .and_then(|e| e.detail.clone())
-                .unwrap_or_else(|| "order invalid".into());
-            let _ = state;
+            let problem = state.error.clone();
             match status {
                 OrderStatus::Ready | OrderStatus::Valid => break,
-                OrderStatus::Invalid => return Err(self.fail(invalid)),
+                OrderStatus::Invalid => return Err(self.invalid(problem).await),
                 _ => tokio::time::sleep(poll).await,
             }
         }
         if self.order.state().status == OrderStatus::Valid {
-            return Err(self.fail("order was already valid before the key was created".into()));
+            return Err(self.fail(
+                FailKind::CaError,
+                "order was already valid before the key was created".into(),
+            ));
         }
+        let internal =
+            |order: &Self, e: rcgen::Error| order.fail(FailKind::Internal, e.to_string());
         let mut params = rcgen::CertificateParams::new(vec![self.name.clone()])
-            .map_err(|e| self.fail(e.to_string()))?;
+            .map_err(|e| internal(&self, e))?;
         params.distinguished_name = rcgen::DistinguishedName::new();
-        let key_pair = rcgen::KeyPair::generate().map_err(|e| self.fail(e.to_string()))?;
+        let key_pair = rcgen::KeyPair::generate().map_err(|e| internal(&self, e))?;
         let csr = params
             .serialize_request(&key_pair)
-            .map_err(|e| self.fail(e.to_string()))?;
+            .map_err(|e| internal(&self, e))?;
         let key_pem = key_pair.serialize_pem();
         self.order
             .finalize(csr.der())
             .await
-            .map_err(|e| self.fail(e.to_string()))?;
+            .map_err(|e| self.fail_with(&e))?;
         let chain = self.poll_certificate(poll).await?;
         Ok(format!("{key_pem}{chain}").into_bytes())
+    }
+
+    /// The failure of an order the CA turned invalid. The order often does not
+    /// say why. The challenge does, and for HTTP-01 it is asked, so that a CAA
+    /// refusal is not reported as a failed validation.
+    async fn invalid(&mut self, problem: Option<instant_acme::Problem>) -> OrderFail {
+        let mut problem = problem;
+        if self.method == Method::Http01 && problem.is_none() {
+            if let Ok(authorizations) = self.order.authorizations().await {
+                problem = authorizations
+                    .into_iter()
+                    .flat_map(|authz| authz.challenges)
+                    .find_map(|challenge| challenge.error);
+            }
+        }
+        let kind = match problem.as_ref().map(FailKind::of_problem) {
+            Some(kind @ (FailKind::RateLimited | FailKind::RejectedName)) => kind,
+            _ => FailKind::Validation,
+        };
+        let message = problem
+            .and_then(|problem| problem.detail)
+            .unwrap_or_else(|| "order invalid".into());
+        self.fail(kind, message)
     }
 
     async fn poll_certificate(&mut self, poll: std::time::Duration) -> Result<String, OrderFail> {
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(60);
         loop {
             if tokio::time::Instant::now() >= deadline {
-                return Err(self.fail("certificate not available".into()));
+                return Err(self.fail(FailKind::Timeout, "certificate not available".into()));
             }
             match self
                 .order
                 .certificate()
                 .await
-                .map_err(|e| self.fail(e.to_string()))?
+                .map_err(|e| self.fail_with(&e))?
             {
                 Some(chain) => return Ok(chain),
                 None => tokio::time::sleep(poll).await,
@@ -737,12 +861,62 @@ impl DnsOrder {
         }
     }
 
-    fn fail(&self, message: String) -> OrderFail {
+    fn fail_with(&self, error: &instant_acme::Error) -> OrderFail {
+        self.fail(FailKind::of_error(error), error.to_string())
+    }
+
+    fn fail(&self, kind: FailKind, message: String) -> OrderFail {
         OrderFail {
             message,
+            kind,
             retry_after: take_retry(&self.retries),
         }
     }
+}
+
+/// The challenge an authorization leaves to do, or `None` when it is already
+/// valid. For HTTP-01 the authorization has to be the one that was ordered.
+fn proof_for<'a>(
+    name: &str,
+    method: Method,
+    authorizations: &'a [instant_acme::Authorization],
+) -> Result<Option<(&'a instant_acme::Challenge, Method)>, String> {
+    use instant_acme::{AuthorizationStatus, ChallengeType};
+    if method == Method::Dns01 {
+        let Some(authz) = authorizations
+            .iter()
+            .find(|authz| authz.status != AuthorizationStatus::Valid)
+        else {
+            return Ok(None);
+        };
+        let challenge = challenge_of(
+            authz_dns_name(authz),
+            &authz.challenges,
+            ChallengeType::Dns01,
+        )?;
+        return Ok(Some((challenge, method)));
+    }
+    let [authz] = authorizations else {
+        return Err(format!(
+            "the order for {name} has {} authorizations instead of one",
+            authorizations.len()
+        ));
+    };
+    if !authz_dns_name(authz).eq_ignore_ascii_case(name) {
+        return Err(format!("the order for {name} authorizes another name"));
+    }
+    match authz.status {
+        AuthorizationStatus::Valid => return Ok(None),
+        AuthorizationStatus::Pending => {}
+        other => return Err(format!("the authorization for {name} is {other:?}")),
+    }
+    let challenge = challenge_of(name, &authz.challenges, ChallengeType::Http01)?;
+    if !crate::challenge::is_token(&challenge.token) {
+        return Err(format!(
+            "http-01 challenge for {name} has a token that is too long"
+        ));
+    }
+    Ok(Some((challenge, method)))
 }
 
 impl CaSession {
@@ -756,8 +930,13 @@ impl CaSession {
         Ok(())
     }
 
-    pub async fn begin(&self, name: &str) -> Result<DnsOrder, OrderFail> {
-        use instant_acme::{AuthorizationStatus, ChallengeType, Identifier, NewOrder};
+    pub async fn begin(&self, name: &str, method: Method) -> Result<NameOrder, OrderFail> {
+        use instant_acme::{Identifier, NewOrder};
+        let fail = |e: instant_acme::Error| OrderFail {
+            message: e.to_string(),
+            kind: FailKind::of_error(&e),
+            retry_after: take_retry(&self.retries),
+        };
         let _ = take_retry(&self.retries);
         let mut order = self
             .account
@@ -765,39 +944,33 @@ impl CaSession {
                 identifiers: &[Identifier::Dns(name.to_owned())],
             })
             .await
-            .map_err(|e| OrderFail {
-                message: e.to_string(),
-                retry_after: take_retry(&self.retries),
-            })?;
-        let authorizations = order.authorizations().await.map_err(|e| OrderFail {
-            message: e.to_string(),
+            .map_err(fail)?;
+        let authorizations = order.authorizations().await.map_err(fail)?;
+        let challenge = proof_for(name, method, &authorizations).map_err(|message| OrderFail {
+            message,
+            kind: FailKind::CaError,
             retry_after: take_retry(&self.retries),
         })?;
-        let mut txt = None;
-        let mut challenge_url = None;
-        for authz in &authorizations {
-            if authz.status == AuthorizationStatus::Valid {
-                continue;
+        let (challenge_url, proof) = match challenge {
+            None => (None, Proof::None),
+            Some((challenge, method)) => {
+                let key = order.key_authorization(challenge);
+                let proof = match method {
+                    Method::Dns01 => Proof::Txt(key.dns_value()),
+                    Method::Http01 => Proof::Http {
+                        token: challenge.token.clone(),
+                        answer: key.as_str().to_owned(),
+                    },
+                };
+                (Some(challenge.url.clone()), proof)
             }
-            let name = authz_dns_name(authz);
-            let challenge = match challenge_of(name, &authz.challenges, ChallengeType::Dns01) {
-                Ok(challenge) => challenge,
-                Err(message) => {
-                    return Err(OrderFail {
-                        message,
-                        retry_after: take_retry(&self.retries),
-                    });
-                }
-            };
-            txt = Some(order.key_authorization(challenge).dns_value());
-            challenge_url = Some(challenge.url.clone());
-            break;
-        }
-        Ok(DnsOrder {
+        };
+        Ok(NameOrder {
             name: name.to_owned(),
+            method,
             order,
             challenge_url,
-            txt,
+            proof,
             retries: std::sync::Arc::clone(&self.retries),
         })
     }
@@ -814,6 +987,7 @@ pub async fn open_account(
         Err(err) => {
             return Err(AccountFail {
                 message: err.to_string(),
+                kind: FailKind::Internal,
                 retry_after: None,
                 reached_ca: false,
             });
@@ -829,6 +1003,10 @@ pub async fn open_account(
         }),
         Err(err) => Err(AccountFail {
             message: err.to_string(),
+            kind: match &err {
+                AcmeError::Ca(kind, _) => *kind,
+                _ => FailKind::Internal,
+            },
             retry_after: take_retry(&retries),
             reached_ca: posted.load(std::sync::atomic::Ordering::Relaxed),
         }),
@@ -840,7 +1018,7 @@ pub async fn open_account(
 /// exists the only POST is the registration.
 struct RetryClient {
     inner: reqwest::Client,
-    last_retry: std::sync::Arc<std::sync::Mutex<Option<std::time::Duration>>>,
+    last_retry: std::sync::Arc<std::sync::Mutex<Option<RetryHint>>>,
     posted: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
@@ -891,15 +1069,13 @@ impl instant_acme::HttpClient for RetryClient {
                 .map_err(|e| instant_acme::Error::Other(e.into()))?;
             if let Some(value) = resp.headers().get(http::header::RETRY_AFTER) {
                 if let Ok(text) = value.to_str() {
-                    *last.lock().unwrap_or_else(|e| e.into_inner()) = parse_retry_after(text);
+                    *last.lock().unwrap_or_else(|e| e.into_inner()) =
+                        parse_retry_after(text).map(|wait| (wait, std::time::Instant::now()));
                 }
             }
             let status = resp.status();
             let headers = resp.headers().clone();
-            let bytes = resp
-                .bytes()
-                .await
-                .map_err(|e| instant_acme::Error::Other(e.into()))?;
+            let bytes = read_bounded(resp).await?;
             let mut out = http::Response::builder().status(status);
             for (name, value) in headers.iter() {
                 out = out.header(name, value);
@@ -910,6 +1086,29 @@ impl instant_acme::HttpClient for RetryClient {
             Ok(instant_acme::BytesResponse::from(response))
         })
     }
+}
+
+/// Longest answer of the CA that is read. A chain has to fit in a bundle, and
+/// everything else is far smaller.
+const ANSWER_MAX: usize = 2 * crate::files::MAX_PEM as usize;
+
+#[derive(Debug, Error)]
+#[error("the CA's answer is longer than {ANSWER_MAX} bytes")]
+struct AnswerTooLong;
+
+async fn read_bounded(mut resp: reqwest::Response) -> Result<bytes::Bytes, instant_acme::Error> {
+    let mut body = bytes::BytesMut::new();
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|e| instant_acme::Error::Other(e.into()))?
+    {
+        if body.len() + chunk.len() > ANSWER_MAX {
+            return Err(instant_acme::Error::Other(Box::new(AnswerTooLong)));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body.freeze())
 }
 
 fn parse_retry_after(text: &str) -> Option<std::time::Duration> {
@@ -923,10 +1122,13 @@ fn parse_retry_after(text: &str) -> Option<std::time::Duration> {
     Some(std::time::Duration::from_secs(secs))
 }
 
-fn take_retry(
-    slot: &std::sync::Arc<std::sync::Mutex<Option<std::time::Duration>>>,
-) -> Option<std::time::Duration> {
-    slot.lock().unwrap_or_else(|e| e.into_inner()).take()
+/// A `Retry-After`, and when it was received.
+type RetryHint = (std::time::Duration, std::time::Instant);
+
+/// What is left of the last `Retry-After`, counted from its answer.
+fn take_retry(slot: &std::sync::Mutex<Option<RetryHint>>) -> Option<std::time::Duration> {
+    let (wait, heard) = slot.lock().unwrap_or_else(|e| e.into_inner()).take()?;
+    Some(wait.saturating_sub(heard.elapsed()))
 }
 
 async fn load_or_create_account(

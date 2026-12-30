@@ -596,16 +596,7 @@ fn extract_acme_http01_token(header_bytes: &[u8]) -> Option<String> {
     let path = parts.next()?;
     let rest = path.strip_prefix(HTTP01_PATH)?;
     let token = rest.split('?').next().unwrap_or(rest);
-    if token.is_empty() || token.len() > 128 {
-        return None;
-    }
-    if !token
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-    {
-        return None;
-    }
-    Some(token.to_string())
+    mjolnir_gateway::challenge::is_token(token).then(|| token.to_owned())
 }
 
 fn http01_dir() -> std::path::PathBuf {
@@ -614,15 +605,21 @@ fn http01_dir() -> std::path::PathBuf {
         .unwrap_or_else(|_| std::path::PathBuf::from("/var/lib/mjolnir-gateway/http-01"))
 }
 
-/// If this is an HTTP-01 GET/HEAD, answer from `MJOLNIR_HTTP01_DIR` and do
-/// not proxy. Missing token → 404 (do not leak to the guest).
+/// If this is an HTTP-01 GET/HEAD, answer from the open orders or from
+/// `MJOLNIR_HTTP01_DIR`, and do not proxy. Missing token → 404 (do not leak to the guest).
 fn try_serve_http01(header_bytes: &[u8]) -> Option<Vec<u8>> {
     let token = extract_acme_http01_token(header_bytes)?;
-    let path = http01_dir().join(&token);
-    // A key authorization is under a hundred bytes.
-    let (status, body) = match mjolnir_gateway::files::read_regular(&path, 4096) {
-        Ok(b) => ("200 OK", b),
-        Err(_) => ("404 Not Found", Vec::new()),
+    // An order of the gateway's own issuer first, then the webroot, where the
+    // one-shot `cert issue` and the relay's script put theirs. A key
+    // authorization is under a hundred bytes.
+    let planted = mjolnir_gateway::challenge::table()
+        .answer(&token)
+        .map(String::into_bytes);
+    let answer = planted
+        .or_else(|| mjolnir_gateway::files::read_regular(&http01_dir().join(&token), 4096).ok());
+    let (status, body) = match answer {
+        Some(body) => ("200 OK", body),
+        None => ("404 Not Found", Vec::new()),
     };
     let first = String::from_utf8_lossy(header_bytes);
     let method = first.split_whitespace().next().unwrap_or("GET");
@@ -1567,12 +1564,22 @@ enum ConfigCommands {
         /// `FILE=CANDIDATE`. `FILE` is a bare name in `gateway.d`.
         #[arg(long)]
         replace: Option<String>,
+        /// A requests file to report on, in place of the one beside the base
+        /// file.
+        #[arg(long)]
+        requests: Option<PathBuf>,
     },
     /// Print `local`, `iroh`, `parked` or `reject`.
     Classify {
         host: String,
         #[arg(long)]
         config: Option<PathBuf>,
+        /// Print one JSON object: the class, and which issuer the name has.
+        #[arg(long)]
+        json: bool,
+        /// As for `check`.
+        #[arg(long)]
+        requests: Option<PathBuf>,
     },
 }
 
@@ -1607,11 +1614,79 @@ enum CertCommands {
         #[arg(long)]
         owner: Option<String>,
     },
+    /// Who may replace a name's certificate in the gateway's store.
+    Authority {
+        #[command(subcommand)]
+        command: AuthorityCommands,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum AuthorityCommands {
+    /// Print the record, the declaration, and what the issuer will do.
+    Show {
+        name: String,
+        /// Base file. Defaults to `/etc/mjolnir/gateway.toml`.
+        #[arg(long)]
+        config: Option<PathBuf>,
+    },
+    /// Replace the record. Run it as the gateway's user. It does not wake the
+    /// issuer: `systemctl reload mjolnir-gateway` starts a pass.
+    Set {
+        name: String,
+        /// `dns-01`, `http-01` or `request`.
+        word: String,
+    },
+}
+
+/// `cert authority`: reads the store and the configuration on disk, and does
+/// not talk to the running gateway.
+fn run_authority(command: &AuthorityCommands) -> Result<String, String> {
+    use mjolnir_gateway::authority;
+    let store = state_root().join("acme");
+    match command {
+        AuthorityCommands::Set { name, word } => authority::set(&store, name, word),
+        AuthorityCommands::Show { name, config } => {
+            let path = config.clone().unwrap_or_else(default_config);
+            let loaded = config::load_with(&path, config::LoadMode::Classify, None)
+                .map_err(|err| format!("{}: {err}", path.display()))?;
+            let requested = offline_requests(&path, None)?;
+            let declared = mjolnir_gateway::declare::Declared::new(&loaded.declared, &requested);
+            authority::show(&store, &declared, loaded.acme.enabled, name)
+        }
+    }
+}
+
+fn default_config() -> PathBuf {
+    PathBuf::from("/etc/mjolnir/gateway.toml")
+}
+
+/// The names of the requests file for an offline command. One that was named
+/// on the command line has to be there and be accepted. The one beside the
+/// base file is read as the gateway reads it at a start: refused is empty.
+fn offline_requests(base: &Path, named: Option<&Path>) -> Result<Vec<String>, String> {
+    use mjolnir_gateway::requests::{self, Read};
+    let path = named
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| requests::path_beside(base));
+    let problem = match requests::read(&path) {
+        Read::Accepted(accepted) => return Ok(accepted.names),
+        Read::Missing if named.is_none() => return Ok(Vec::new()),
+        Read::Missing => "there is no such file",
+        Read::Refused { kind, .. } => kind.as_str(),
+    };
+    let problem = format!("requests file {} refused: {problem}", path.display());
+    if named.is_some() {
+        return Err(problem);
+    }
+    eprintln!("{problem}; no name counts as requested");
+    Ok(Vec::new())
 }
 
 fn issuance_snapshot(
-    loaded: &config::LoadedConfig,
+    loaded: &config::Loaded,
     acme_dir: &Path,
+    requests: &Arc<mjolnir_gateway::requests::InForce>,
 ) -> mjolnir_gateway::issuer::Snapshot {
     let acme = &loaded.acme;
     #[allow(unused_mut)]
@@ -1621,7 +1696,8 @@ fn issuance_snapshot(
         email: acme.email.clone(),
         directory_url: acme.directory.clone(),
         token_file: acme.cloudflare_api_token_file.clone(),
-        wanted: loaded.names.clone(),
+        declared: mjolnir_gateway::declare::Declared::shared(&loaded.declared, requests.names()),
+        requests: Arc::clone(requests),
         renew_before: loaded.acme_renew_before(),
         cloudflare_base: mjolnir_gateway::cloudflare::BASE_URL.to_owned(),
         attempt_budget: mjolnir_gateway::issuer::ATTEMPT_BUDGET,
@@ -1630,6 +1706,7 @@ fn issuance_snapshot(
         poll_every: Duration::from_secs(2),
         pass_interval: mjolnir_gateway::issuer::TICK,
         account_retry: mjolnir_gateway::issuer::ACCOUNT_RETRY,
+        local_retry: mjolnir_gateway::issuer::LOCAL_RETRY,
     };
     #[cfg(feature = "issuance-test-hooks")]
     test_snapshot(&mut snapshot);
@@ -1665,6 +1742,9 @@ fn test_snapshot(snapshot: &mut mjolnir_gateway::issuer::Snapshot) {
     }
     if let Some(value) = millis("MJOLNIR_TEST_ACCOUNT_RETRY_MS") {
         snapshot.account_retry = value;
+    }
+    if let Some(value) = millis("MJOLNIR_TEST_LOCAL_RETRY_MS") {
+        snapshot.local_retry = value;
     }
 }
 
@@ -1756,6 +1836,11 @@ fn store_catalog_from(
             next.stored.insert(name, live.clone());
         }
     }
+    for (name, _) in &stored {
+        if let Some(entry) = next.stored.get_mut(name) {
+            entry.produced_by = mjolnir_gateway::store::produced_by(acme_dir, name, &entry.sha256);
+        }
+    }
     next
 }
 
@@ -1781,6 +1866,8 @@ struct PublishState {
     routes: Arc<ArcSwap<mjolnir_gateway::route::RouteTable>>,
     catalog: Arc<ArcSwap<mjolnir_gateway::catalog::Catalog>>,
     issuer: mjolnir_gateway::issuer::Handle,
+    /// The requests list the issuer holds.
+    requests: Arc<mjolnir_gateway::requests::InForce>,
     renewal: Arc<std::sync::Mutex<(RenewalGaps, Duration)>>,
     initial_listen: Option<SocketAddr>,
     initial_listen_tls: Option<SocketAddr>,
@@ -1878,7 +1965,10 @@ async fn reload_from_disk(live: &mut PublishState) {
         match reload {
             Ok(loaded) => {
                 let next = store_catalog_from(Some(previous.as_ref()), &loaded, &state_dir);
-                Ok((loaded, next))
+                let requests = mjolnir_gateway::requests::read(
+                    &mjolnir_gateway::requests::path_beside(&config_path),
+                );
+                Ok((loaded, next, requests))
             }
             Err(err) => {
                 error!("SIGHUP: config reload failed, keeping previous: {err}");
@@ -1887,7 +1977,7 @@ async fn reload_from_disk(live: &mut PublishState) {
         }
     })
     .await;
-    let (new_loaded, next_catalog) = match built {
+    let (new_loaded, next_catalog, requests_read) = match built {
         Ok(Ok(pair)) => pair,
         Ok(Err(kind)) => {
             if tracked {
@@ -1913,6 +2003,9 @@ async fn reload_from_disk(live: &mut PublishState) {
     {
         warn!("SIGHUP: listener settings changed — ignored (listener change requires restart)");
     }
+    let requests = Arc::new(live.requests.after(&requests_read));
+    log_requests_read(&requests_read, &live.requests);
+    tokio::task::block_in_place(|| live.issuer.note_read((&requests_read).into()));
     gate("reload:built");
     let new_table = Arc::new(RouteTable::from_config(&new_loaded));
     let route_count = new_table.route_count();
@@ -1985,8 +2078,40 @@ async fn reload_from_disk(live: &mut PublishState) {
         Arc::clone(&live.pool),
         Arc::clone(&live.iroh_cfg),
     );
-    live.issuer
-        .publish(issuance_snapshot(&new_loaded, &live.state_dir));
+    // Last: from here on the certificate declarations and the requests list
+    // of this load are in force. It waits for a section of the issuer that is
+    // going on, which is a few file writes.
+    let snapshot = issuance_snapshot(&new_loaded, &live.state_dir, &requests);
+    tokio::task::block_in_place(|| live.issuer.publish(snapshot));
+    live.requests = requests;
+}
+
+/// Say once per file what was not taken from it.
+fn log_requests_read(
+    read: &mjolnir_gateway::requests::Read,
+    previous: &mjolnir_gateway::requests::InForce,
+) {
+    use mjolnir_gateway::requests::Read;
+    match read {
+        Read::Refused { kind, sha256 } => warn!(
+            event = "requests.refused",
+            kind = kind.as_str(),
+            sha256 = sha256.as_deref().unwrap_or("-"),
+            "certificate requests were not accepted; the previous list stays in force"
+        ),
+        Read::Accepted(file)
+            if file.skipped + file.over_limit > 0
+                && previous.sha256() != Some(file.sha256.as_str()) =>
+        {
+            warn!(
+                event = "requests.skipped",
+                skipped = file.skipped,
+                over_limit = file.over_limit,
+                "some certificate requests were not taken"
+            );
+        }
+        _ => {}
+    }
 }
 
 enum CombinedRead {
@@ -2024,6 +2149,38 @@ fn legacy_combined(acme_dir: &Path) -> CombinedRead {
     }
 }
 
+/// How a host is routed and which issuer its name has. A gateway without a
+/// base file orders nothing, so it declares nothing.
+fn classify_json(
+    base: &Path,
+    host: &str,
+    requests: Option<&Path>,
+) -> Result<config::ClassifyFile, String> {
+    let host = mjolnir_gateway::route::normalize_host(host);
+    let loaded = match config::load_with(base, config::LoadMode::Classify, None) {
+        Ok(loaded) => loaded,
+        Err(config::ConfigError::Missing) => {
+            return Ok(config::ClassifyFile {
+                version: 1,
+                host,
+                class: "reject",
+                http01: false,
+                declared: None,
+            });
+        }
+        Err(err) => return Err(err.to_string()),
+    };
+    let requested = offline_requests(base, requests)?;
+    let declared = mjolnir_gateway::declare::Declared::new(&loaded.declared, &requested);
+    Ok(config::ClassifyFile {
+        version: 1,
+        class: RouteTable::from_config(&loaded).class_word(&host),
+        http01: loaded.acme.enabled,
+        declared: declared.get(&host).cloned(),
+        host,
+    })
+}
+
 /// Offline config commands. Stdout is only the JSON object or the one word.
 /// Logs and failures go to stderr. `GATEWAY_CONFIG` is not consulted.
 async fn run_config(command: &ConfigCommands) -> Result<(), Box<dyn std::error::Error>> {
@@ -2032,6 +2189,7 @@ async fn run_config(command: &ConfigCommands) -> Result<(), Box<dyn std::error::
             json,
             config,
             replace,
+            requests,
         } => {
             if !json {
                 eprintln!("config check requires --json");
@@ -2067,7 +2225,15 @@ async fn run_config(command: &ConfigCommands) -> Result<(), Box<dyn std::error::
             };
             match config::load_with(&path, config::LoadMode::Check, replacement.as_ref()) {
                 Ok(loaded) => {
-                    let body = serde_json::to_string(&config::check_file(&loaded))?;
+                    let requested = match offline_requests(&path, requests.as_deref()) {
+                        Ok(names) => names,
+                        Err(err) => {
+                            eprintln!("{err}");
+                            std::process::exit(1);
+                        }
+                    };
+                    let body =
+                        serde_json::to_string(&config::check_file_with(&loaded, &requested))?;
                     println!("{body}");
                     Ok(())
                 }
@@ -2077,10 +2243,23 @@ async fn run_config(command: &ConfigCommands) -> Result<(), Box<dyn std::error::
                 }
             }
         }
-        ConfigCommands::Classify { host, config } => {
-            let path = config
-                .clone()
-                .unwrap_or_else(|| std::path::PathBuf::from("/etc/mjolnir/gateway.toml"));
+        ConfigCommands::Classify {
+            host,
+            config,
+            json,
+            requests,
+        } => {
+            let path = config.clone().unwrap_or_else(default_config);
+            if *json {
+                match classify_json(&path, host, requests.as_deref()) {
+                    Ok(answer) => println!("{}", serde_json::to_string(&answer)?),
+                    Err(err) => {
+                        eprintln!("{err}");
+                        std::process::exit(1);
+                    }
+                }
+                return Ok(());
+            }
             match config::load_with(&path, config::LoadMode::Classify, None) {
                 Ok(loaded) => {
                     let table = RouteTable::from_config(&loaded);
@@ -2273,6 +2452,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return mjolnir_gateway::serving::run_cli(host.as_deref(), socket.as_deref());
     }
     if let Some(Commands::Cert {
+        command: CertCommands::Authority { command },
+    }) = &cli.command
+    {
+        match run_authority(command) {
+            Ok(text) => print!("{text}"),
+            Err(err) => {
+                eprintln!("{err}");
+                std::process::exit(1);
+            }
+        }
+        return Ok(());
+    }
+    if let Some(Commands::Cert {
         command:
             CertCommands::Issue {
                 manual,
@@ -2443,8 +2635,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let initial_table = Arc::new(RouteTable::from_config(&loaded));
     let route_table = Arc::new(ArcSwap::from(Arc::clone(&initial_table)));
+    // A requests file that is refused never stops a start: the list is empty.
+    let requests_read =
+        mjolnir_gateway::requests::read(&mjolnir_gateway::requests::path_beside(&config_path));
+    let requests = Arc::new(mjolnir_gateway::requests::InForce::None.after(&requests_read));
+    log_requests_read(&requests_read, &mjolnir_gateway::requests::InForce::None);
+    let (issuer, parked_issuer) = mjolnir_gateway::issuer::prepare(
+        issuance_snapshot(&loaded, &state_dir, &requests),
+        (&requests_read).into(),
+    );
     let serving = match mjolnir_gateway::serving::start(&loaded, Arc::clone(&initial_table)) {
-        Some(pair) => Some(pair),
+        Some((writer, reader)) => {
+            let view = mjolnir_gateway::certificates::View {
+                catalog: Arc::clone(&catalog),
+                issuer: issuer.state(),
+                tls: tls_listener.is_some(),
+                quic: quic_server.is_some(),
+                store: state_dir.clone(),
+            };
+            Some((writer, reader.with_certificates(view)))
+        }
         None => {
             mjolnir_gateway::serving::log_no_socket("random source");
             None
@@ -2482,8 +2692,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Issuance starts only after the listeners are bound and the routes are
     // published. The thread keeps running when ACME is off so a reload can
     // enable it. It never writes the catalog.
-    let (issuer, stored_rx) =
-        mjolnir_gateway::issuer::start(issuance_snapshot(&loaded, &state_dir));
+    let stored_rx = parked_issuer.start();
     let reload = Arc::new(tokio::sync::Notify::new());
     tokio::spawn(run_publisher(
         stored_rx,
@@ -2496,6 +2705,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             routes: Arc::clone(&route_table),
             catalog: Arc::clone(&catalog),
             issuer,
+            requests,
             renewal: Arc::clone(&renewal),
             initial_listen,
             initial_listen_tls,

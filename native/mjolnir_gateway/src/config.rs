@@ -17,6 +17,8 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 use tracing::{info, warn};
 
+use crate::declare::{self, Certificates, Yielded};
+
 // ── Errors ────────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Error)]
@@ -172,6 +174,11 @@ pub struct DomainDecl {
     /// off for none. Routing does not read this.
     #[serde(default)]
     pub wildcard: Option<bool>,
+    /// Who obtains the certificates of this apex's names: `dns-01` (absent
+    /// means this), `http-01` or `none`. Routing does not read this. Earlier
+    /// binaries ignore the key.
+    #[serde(default)]
+    pub certificates: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Clone)]
@@ -405,12 +412,29 @@ pub struct LoadedConfig {
     pub aliases: Vec<Alias>,
     pub extra_certs: Vec<CertEntry>,
     pub sites_resolver: Option<SitesResolver>,
-    /// Wanted certificate names from the base file, or `[acme].domains` when set.
+    /// The DNS-01 list: `[acme].domains` when set, and otherwise every name of
+    /// the base file whose issuer is `dns-01`.
     pub names: Vec<String>,
     /// Every accepted route and alias, including an alias a route shadows.
     pub hosts: Vec<CheckedHost>,
     /// SHA-256 over the base bytes and each drop-in name and bytes.
     pub digest: String,
+}
+
+/// What a load gives: the configuration, and what its base file says about
+/// certificates.
+#[derive(Debug, Clone)]
+pub struct Loaded {
+    pub config: LoadedConfig,
+    /// The issuer of every name the base file declares or reserves.
+    pub declared: declare::Base,
+}
+
+impl std::ops::Deref for Loaded {
+    type Target = LoadedConfig;
+    fn deref(&self) -> &LoadedConfig {
+        &self.config
+    }
 }
 
 /// One accepted `[[route]]` or `[[alias]]`, in the shape `config check` prints.
@@ -482,7 +506,7 @@ pub fn resolve_config_path() -> PathBuf {
 
 // ── Validation helpers ────────────────────────────────────────────────────────
 
-fn is_ascii_fqdn(s: &str) -> bool {
+pub(crate) fn is_ascii_fqdn(s: &str) -> bool {
     if s.is_empty() || s.len() > 253 {
         return false;
     }
@@ -808,7 +832,7 @@ pub struct ReplaceFile {
     pub bytes: Vec<u8>,
 }
 
-pub fn load(path: &Path) -> Result<LoadedConfig, ConfigError> {
+pub fn load(path: &Path) -> Result<Loaded, ConfigError> {
     match load_with(path, LoadMode::Server, None) {
         Err(ConfigError::Missing) => load_from_env(),
         other => other,
@@ -818,7 +842,7 @@ pub fn load(path: &Path) -> Result<LoadedConfig, ConfigError> {
 /// Load a TOML config that is already known to be the process's mode.
 /// A missing file is an error. Used by SIGHUP so a deleted file cannot fall
 /// through to the environment.
-pub fn load_existing(path: &Path) -> Result<LoadedConfig, ConfigError> {
+pub fn load_existing(path: &Path) -> Result<Loaded, ConfigError> {
     match load_with(path, LoadMode::Server, None) {
         Err(ConfigError::Missing) => Err(ConfigError::Invalid(format!(
             "config file {} is missing; keeping the running config",
@@ -832,7 +856,7 @@ pub fn load_with(
     path: &Path,
     mode: LoadMode,
     replace: Option<&ReplaceFile>,
-) -> Result<LoadedConfig, ConfigError> {
+) -> Result<Loaded, ConfigError> {
     if mode == LoadMode::Check {
         if let Some(replace) = replace {
             validate_replace_name(&replace.file_name)?;
@@ -853,7 +877,7 @@ pub fn load_with(
     merge_parsed_dropins(&mut file, &dropins, mode)?;
     let digest = config_digest(&base_bytes, &dropins);
     let mut loaded = validate_and_normalize(file, ConfigSource::Toml)?;
-    loaded.digest = digest;
+    loaded.config.digest = digest;
     require_listener(&loaded)?;
     Ok(loaded)
 }
@@ -1133,7 +1157,7 @@ fn backend_claims_unix(backend: &str) -> bool {
 
 /// Parse and validate a TOML document string. Surfaces Decision-6 warnings via
 /// the `tracing` crate.
-pub fn load_from_toml_str(text: &str) -> Result<LoadedConfig, ConfigError> {
+pub fn load_from_toml_str(text: &str) -> Result<Loaded, ConfigError> {
     let file: FileConfig =
         toml::from_str(text).map_err(|e| ConfigError::TomlParse(e.to_string()))?;
     validate_and_normalize(file, ConfigSource::Toml)
@@ -1141,7 +1165,7 @@ pub fn load_from_toml_str(text: &str) -> Result<LoadedConfig, ConfigError> {
 
 /// Build a `LoadedConfig` from process environment variables. Preserves the
 /// pre-upgrade single-apex deployment semantics (AC 1).
-pub fn load_from_env() -> Result<LoadedConfig, ConfigError> {
+pub fn load_from_env() -> Result<Loaded, ConfigError> {
     // Legacy env-var shape. We read vars manually rather than via clap because
     // we're already inside the unified loader; clap is reserved for env-fallback
     // callers that still use the old argv interface.
@@ -1233,13 +1257,14 @@ pub fn load_from_env() -> Result<LoadedConfig, ConfigError> {
 
     let listen = parse_optional_socketaddr(&Some(listen))?;
     let listen_tls = parse_optional_socketaddr(&Some(tls_listen))?;
-    let names = if let Some(explicit) = &acme_domains_env {
-        explicit.iter().map(|s| s.to_ascii_lowercase()).collect()
-    } else {
-        vec![suffix_lower.clone(), format!("*.{suffix_lower}")]
-    };
+    let declared = declare::Base::new(
+        acme_domains_env.as_deref(),
+        &[],
+        &yielded_names(&apexes, &[], &[]),
+        &[(suffix_lower, Certificates::Dns01)],
+    );
 
-    let loaded = LoadedConfig {
+    let config = LoadedConfig {
         source: ConfigSource::Env,
         listen,
         listen_tls,
@@ -1267,20 +1292,17 @@ pub fn load_from_env() -> Result<LoadedConfig, ConfigError> {
         aliases: Vec::new(),
         extra_certs: Vec::new(),
         sites_resolver: None,
-        names,
+        names: declared.dns01_names(),
         hosts: Vec::new(),
         digest: config_digest(b"mjolnir-gateway-env\n", &[]),
     };
-    require_listener(&loaded)?;
-    Ok(loaded)
+    require_listener(&config)?;
+    Ok(Loaded { config, declared })
 }
 
 // ── TOML validation ───────────────────────────────────────────────────────────
 
-fn validate_and_normalize(
-    file: FileConfig,
-    source: ConfigSource,
-) -> Result<LoadedConfig, ConfigError> {
+fn validate_and_normalize(file: FileConfig, source: ConfigSource) -> Result<Loaded, ConfigError> {
     // ── Apexes ────────────────────────────────────────────────────────────────
     if file.domains.is_empty() {
         return Err(ConfigError::Invalid(
@@ -1289,6 +1311,7 @@ fn validate_and_normalize(
     }
 
     let mut apexes: Vec<Apex> = Vec::with_capacity(file.domains.len());
+    let mut certificates: Vec<(String, Certificates)> = Vec::with_capacity(file.domains.len());
     for d in &file.domains {
         // Fatal: wildcard or invalid FQDN.
         if d.suffix.contains('*') {
@@ -1306,6 +1329,9 @@ fn validate_and_normalize(
         }
         let fallthrough = parse_fallthrough(d.fallthrough.as_deref())?;
         let wildcard = d.wildcard.unwrap_or_else(|| fallthrough.default_wildcard());
+        let issuer = Certificates::parse(d.certificates.as_deref()).map_err(|detail| {
+            ConfigError::Invalid(format!("[[domain]] {:?}: {detail}", d.suffix))
+        })?;
 
         // Warn on duplicate apex; keep first.
         if apexes.iter().any(|a| a.suffix == lower) {
@@ -1317,6 +1343,7 @@ fn validate_and_normalize(
             continue;
         }
 
+        certificates.push((lower.clone(), issuer));
         apexes.push(Apex {
             suffix: lower,
             fallthrough,
@@ -1618,12 +1645,28 @@ fn validate_and_normalize(
     };
 
     let explicit_names = file.acme.as_ref().and_then(|acme| acme.domains.clone());
-    let names = wanted_names(
-        &apexes,
-        &file.routes,
-        &file.aliases,
-        explicit_names.as_deref(),
+    let pin = explicit_names.as_deref().map(|names| {
+        names
+            .iter()
+            .map(|name| name.to_ascii_lowercase())
+            .collect::<Vec<_>>()
+    });
+    let cert_hosts: Vec<String> = extra_certs.iter().map(|cert| cert.host.clone()).collect();
+    let declared = declare::Base::new(
+        pin.as_deref(),
+        &cert_hosts,
+        &yielded_names(&apexes, &file.routes, &file.aliases),
+        &certificates,
     );
+    for tie in &declared.ties {
+        warn!(
+            event = "config.certificates_tie",
+            name = %tie.name,
+            decided_by = %tie.decided_by,
+            outranked = %tie.outranked,
+            "two [[domain]] blocks yield this name with different `certificates` values; the longer suffix decides"
+        );
+    }
 
     // ── ACME ──────────────────────────────────────────────────────────────────
     let acme = file.acme.unwrap_or_default();
@@ -1715,7 +1758,7 @@ fn validate_and_normalize(
         "gateway config loaded"
     );
 
-    Ok(LoadedConfig {
+    let config = LoadedConfig {
         source,
         listen,
         listen_tls,
@@ -1736,10 +1779,11 @@ fn validate_and_normalize(
         aliases,
         extra_certs,
         sites_resolver,
-        names,
+        names: declared.dns01_names(),
         hosts,
         digest: String::new(),
-    })
+    };
+    Ok(Loaded { config, declared })
 }
 
 fn source_of(route: &RouteDecl) -> String {
@@ -1758,34 +1802,20 @@ fn source_of_alias(alias: &AliasDecl) -> String {
     }
 }
 
-/// Names from the base file only. Drop-ins do not add one. `[[cert]]` does not
-/// remove one. `[acme].domains`, when set, replaces the computed list.
-fn wanted_names(
-    apexes: &[Apex],
-    routes: &[RouteDecl],
-    aliases: &[AliasDecl],
-    explicit: Option<&[String]>,
-) -> Vec<String> {
-    if let Some(explicit) = explicit {
-        let mut out = Vec::new();
-        for name in explicit {
-            let lower = name.to_ascii_lowercase();
-            if !out.iter().any(|existing: &String| existing == &lower) {
-                out.push(lower);
-            }
-        }
-        return out;
-    }
-    let mut out = Vec::new();
-    let mut push = |name: String| {
-        if !out.iter().any(|existing: &String| existing == &name) {
-            out.push(name);
-        }
+/// The names the base file yields, each with the apex it is yielded for.
+/// Drop-ins do not add one.
+fn yielded_names(apexes: &[Apex], routes: &[RouteDecl], aliases: &[AliasDecl]) -> Vec<Yielded> {
+    let mut out: Vec<Yielded> = Vec::new();
+    let mut push = |name: String, apex: &str| {
+        out.push(Yielded {
+            name,
+            apex: apex.to_owned(),
+        });
     };
     for apex in apexes {
-        push(apex.suffix.clone());
+        push(apex.suffix.clone(), &apex.suffix);
         if apex.wildcard {
-            push(format!("*.{}", apex.suffix));
+            push(format!("*.{}", apex.suffix), &apex.suffix);
         }
     }
     for route in routes {
@@ -1805,7 +1835,7 @@ fn wanted_names(
         {
             continue;
         }
-        push(declared_fqdn(&apex, &sub));
+        push(declared_fqdn(&apex, &sub), &apex);
     }
     for alias in aliases {
         if source_of_alias(alias) != "gateway.toml" {
@@ -1822,7 +1852,7 @@ fn wanted_names(
         if !is_valid_node_z32(&alias.node) {
             continue;
         }
-        push(declared_fqdn(&apex, &sub));
+        push(declared_fqdn(&apex, &sub), &apex);
     }
     out
 }
@@ -1881,6 +1911,20 @@ pub struct CheckFile {
     pub apexes: Vec<CheckApex>,
     pub names: Vec<String>,
     pub hosts: Vec<CheckHost>,
+    /// The gateway orders requested names: ACME is enabled.
+    pub http01: bool,
+    pub certificates: Vec<CheckCertificate>,
+}
+
+/// The issuer of one declared, reserved or requested name.
+#[derive(Debug, Serialize, PartialEq)]
+pub struct CheckCertificate {
+    pub name: String,
+    pub issuer: Option<declare::Issuer>,
+    pub declared_by: declare::DeclaredBy,
+    pub apex: Option<String>,
+    pub reason: Option<declare::Reason>,
+    pub requested: bool,
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -1899,7 +1943,13 @@ pub struct CheckHost {
 }
 
 /// The JSON object `config check --json` prints on success.
-pub fn check_file(cfg: &LoadedConfig) -> CheckFile {
+pub fn check_file(cfg: &Loaded) -> CheckFile {
+    check_file_with(cfg, &[])
+}
+
+/// As [`check_file`], with the names of a requests file.
+pub fn check_file_with(cfg: &Loaded, requested: &[String]) -> CheckFile {
+    let declared = declare::Declared::new(&cfg.declared, requested);
     CheckFile {
         version: 1,
         digest: cfg.digest.clone(),
@@ -1923,7 +1973,30 @@ pub fn check_file(cfg: &LoadedConfig) -> CheckFile {
                 backend: host.backend.clone(),
             })
             .collect(),
+        http01: cfg.acme.enabled,
+        certificates: declared
+            .rows()
+            .iter()
+            .map(|row| CheckCertificate {
+                name: row.name.clone(),
+                issuer: row.declaration.issuer,
+                declared_by: row.declaration.declared_by,
+                apex: row.declaration.apex.clone(),
+                reason: row.declaration.reason,
+                requested: row.requested,
+            })
+            .collect(),
     }
+}
+
+/// The JSON object `config classify --json` prints.
+#[derive(Debug, Serialize, PartialEq)]
+pub struct ClassifyFile {
+    pub version: u32,
+    pub host: String,
+    pub class: &'static str,
+    pub http01: bool,
+    pub declared: Option<declare::Declaration>,
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
@@ -2393,7 +2466,7 @@ mod tests {
         let config = format!("{config}\n[tls]\ncert = 'cert.pem'\nkey = 'key.pem'");
         let loaded = load_from_toml_str(&config).unwrap();
         assert!(loaded.listen_tls.is_none());
-        assert_eq!(loaded.quic.unwrap().listen.port(), 7842);
+        assert_eq!(loaded.config.quic.unwrap().listen.port(), 7842);
         assert!(load_from_toml_str(&config.replace("127.0.0.1:9092", "0.0.0.0:9092")).is_err());
         assert!(load_from_toml_str(&config.replace("iroh-qad", "unknown")).is_err());
     }
@@ -2785,10 +2858,7 @@ mod tests {
 
     /// Write `gateway.toml` plus the named drop-in files under `gateway.d/` in a
     /// fresh temp dir, then `load()` the base path so the drop-in merge runs.
-    fn load_with_dropins(
-        base: &str,
-        dropins: &[(&str, &str)],
-    ) -> (tempfile::TempDir, LoadedConfig) {
+    fn load_with_dropins(base: &str, dropins: &[(&str, &str)]) -> (tempfile::TempDir, Loaded) {
         let dir = tempfile::tempdir().expect("tempdir");
         let base_path = dir.path().join("gateway.toml");
         std::fs::write(&base_path, base).expect("write base");
@@ -3085,7 +3155,7 @@ mod tests {
             mjolnir_backend = "127.0.0.1:4000"
         "#;
         let cfg = load_from_toml_str(text).expect("parse");
-        let sites = cfg.sites_resolver.expect("resolver configured");
+        let sites = cfg.config.sites_resolver.expect("resolver configured");
         assert_eq!(sites.sites_root, PathBuf::from(DEFAULT_SITES_ROOT));
     }
 
@@ -3101,7 +3171,7 @@ mod tests {
             sites_root = "/srv/materialized"
         "#;
         let cfg = load_from_toml_str(text).expect("parse");
-        let sites = cfg.sites_resolver.expect("resolver configured");
+        let sites = cfg.config.sites_resolver.expect("resolver configured");
         assert_eq!(sites.sites_root, PathBuf::from("/srv/materialized"));
     }
 

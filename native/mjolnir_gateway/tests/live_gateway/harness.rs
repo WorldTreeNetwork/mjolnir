@@ -242,6 +242,26 @@ pub fn http_get(port: u16, host: &str) -> Option<(u16, String)> {
     read_response(&mut sock)
 }
 
+/// One request for `path` on the plain listener. Status, head and body.
+pub fn http_path(port: u16, method: &str, host: &str, path: &str) -> Option<(u16, String, String)> {
+    let mut sock = TcpStream::connect_timeout(
+        &SocketAddr::from(([127, 0, 0, 1], port)),
+        Duration::from_secs(5),
+    )
+    .ok()?;
+    sock.set_read_timeout(Some(Duration::from_secs(10))).ok()?;
+    sock.write_all(
+        format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n").as_bytes(),
+    )
+    .ok()?;
+    let mut buf = Vec::new();
+    let _ = sock.read_to_end(&mut buf);
+    let text = String::from_utf8_lossy(&buf).to_string();
+    let status = text.split_whitespace().nth(1)?.parse().ok()?;
+    let (head, body) = text.split_once("\r\n\r\n")?;
+    Some((status, head.to_owned(), body.to_owned()))
+}
+
 // ── What a TLS or QUIC client is shown ───────────────────────────────────────
 
 /// Accepts any certificate and keeps the leaf it was shown.
@@ -411,7 +431,11 @@ pub struct Gate {
 
 impl Gate {
     pub fn new(dir: &Path) -> Self {
-        let path = dir.join("gate.sock");
+        Self::named(dir, "gate.sock")
+    }
+
+    pub fn named(dir: &Path, name: &str) -> Self {
+        let path = dir.join(name);
         let listener = UnixListener::bind(&path).expect("bind gate socket");
         let state = Arc::new((Mutex::new(GateState::default()), Condvar::new()));
         let shared = Arc::clone(&state);
@@ -516,6 +540,7 @@ pub struct Timing {
     pub pass: u64,
     pub propagation: u64,
     pub account_retry: u64,
+    pub local_retry: u64,
 }
 
 impl Default for Timing {
@@ -527,6 +552,7 @@ impl Default for Timing {
             pass: 400,
             propagation: 0,
             account_retry: 600_000,
+            local_retry: 400,
         }
     }
 }
@@ -719,7 +745,11 @@ pub struct Env {
     pub world: Arc<World>,
     pub timing: Timing,
     pub gate: Option<Gate>,
+    /// Stops the issuer, on a socket of its own.
+    pub issue_gate: Option<Gate>,
     pub extra_env: Vec<(String, String)>,
+    /// Take the CA's address from the configuration alone.
+    pub directory_from_file: bool,
     /// Run the gateway as this user and group. The test must be root.
     pub run_as: Option<(u32, u32)>,
     /// The `[tls]` certificate a config without ACME is given.
@@ -747,7 +777,9 @@ impl Env {
             world,
             timing: Timing::default(),
             gate: None,
+            issue_gate: None,
             extra_env: Vec::new(),
+            directory_from_file: false,
             run_as: None,
             static_cert,
             starts: std::cell::Cell::new(0),
@@ -758,6 +790,47 @@ impl Env {
     pub fn with_gate(mut self) -> Self {
         self.gate = Some(Gate::new(self.tmp.path()));
         self
+    }
+
+    pub fn with_issue_gate(mut self) -> Self {
+        self.issue_gate = Some(Gate::named(self.tmp.path(), "issue.sock"));
+        self
+    }
+
+    pub fn issue_gate(&self) -> &Gate {
+        self.issue_gate
+            .as_ref()
+            .expect("this test has an issue gate")
+    }
+
+    pub fn requests_path(&self) -> PathBuf {
+        self.dir().join("cert-requests.json")
+    }
+
+    /// Replace the requests file, as the controller does. Returns its digest.
+    pub fn request(&self, names: &[&str]) -> String {
+        static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let write = WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let rows: Vec<_> = names
+            .iter()
+            .map(|name| {
+                serde_json::json!({
+                    "name": name, "binding": "app", "binding_ref": "shop",
+                    "requested_by": "u1", "requested_unix": 1_798_675_200,
+                })
+            })
+            .collect();
+        let doc = serde_json::json!({
+            "version": 1, "write": format!("{write:032x}"), "names": rows, "withdrawing": [],
+        });
+        self.write_requests(doc.to_string().as_bytes())
+    }
+
+    pub fn write_requests(&self, bytes: &[u8]) -> String {
+        let new = self.dir().join("cert-requests.json.new");
+        std::fs::write(&new, bytes).expect("write requests");
+        std::fs::rename(&new, self.requests_path()).expect("rename requests");
+        fingerprint(bytes)
     }
 
     pub fn gate(&self) -> &Gate {
@@ -841,7 +914,6 @@ impl Env {
             .env("GATEWAY_CONFIG", self.config_path())
             .env("MJOLNIR_TEST_RELAY", "off")
             .env("MJOLNIR_TEST_CLOUDFLARE_API", self.world.cloudflare_url())
-            .env("MJOLNIR_TEST_ACME_DIRECTORY", self.world.directory_url())
             .env(
                 "MJOLNIR_TEST_ATTEMPT_BUDGET_MS",
                 self.timing.budget.to_string(),
@@ -859,7 +931,17 @@ impl Env {
             .env(
                 "MJOLNIR_TEST_ACCOUNT_RETRY_MS",
                 self.timing.account_retry.to_string(),
+            )
+            .env(
+                "MJOLNIR_TEST_LOCAL_RETRY_MS",
+                self.timing.local_retry.to_string(),
             );
+        if !self.directory_from_file {
+            command.env("MJOLNIR_TEST_ACME_DIRECTORY", self.world.directory_url());
+        }
+        if let Some(gate) = &self.issue_gate {
+            command.env("MJOLNIR_TEST_ISSUE_GATE", &gate.path);
+        }
         if let Some(gate) = &self.gate {
             command.env("MJOLNIR_TEST_PUBLISH_GATE", &gate.path);
         }
@@ -895,6 +977,7 @@ impl Env {
             command = self.command_of(&copy);
             command.uid(uid).gid(gid);
         }
+        self.world.validate_at(None);
         let mut child = command
             .env("MJOLNIR_TEST_EXIT_WITH_STDIN", "1")
             .stdin(Stdio::piped())
@@ -934,6 +1017,8 @@ impl Env {
             std::thread::sleep(Duration::from_millis(1));
         }
         let text = read();
+        self.world
+            .validate_at(port_after(&text, "Plaintext listener on"));
         let gw = Gw {
             child,
             _stdin: stdin,
@@ -951,6 +1036,10 @@ impl Env {
     pub fn run(&self, args: &[&str]) -> std::process::Output {
         let mut command = self.command();
         command.args(args);
+        if args.starts_with(&["cert", "issue"]) {
+            // The old path may run beside no gateway at all.
+            self.world.trust_answers_without_a_gateway();
+        }
         bounded(command, &args.join(" "))
     }
 
@@ -960,6 +1049,10 @@ impl Env {
         self.finished.set(true);
         let violations = self.world.violations();
         assert!(violations.is_empty(), "the fakes saw: {violations:#?}");
+        // The record goes after the certificate is served.
+        eventually(Duration::from_secs(15), || {
+            self.world.live_records().is_empty()
+        });
         let left = self.world.live_records();
         assert!(left.is_empty(), "TXT records left behind: {left:?}");
     }

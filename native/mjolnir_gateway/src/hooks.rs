@@ -14,14 +14,35 @@ compile_error!(
 /// The caller is a blocking thread, never an async worker.
 #[cfg(feature = "issuance-test-hooks")]
 pub fn gate(step: &str) {
+    static GATE: Slot = Slot::new();
+    stop_at(&GATE, "MJOLNIR_TEST_PUBLISH_GATE", step);
+}
+
+/// The same for the steps of the issuer, on a socket of its own
+/// (`MJOLNIR_TEST_ISSUE_GATE`). An issuer that is held then holds nobody at
+/// the publisher's gate, so what a reload waits for is the issuer's own lock.
+#[cfg(feature = "issuance-test-hooks")]
+pub fn issue_gate(step: &str) {
+    static GATE: Slot = Slot::new();
+    stop_at(&GATE, "MJOLNIR_TEST_ISSUE_GATE", step);
+}
+
+#[cfg(not(feature = "issuance-test-hooks"))]
+#[inline(always)]
+pub fn issue_gate(_step: &str) {}
+
+#[cfg(feature = "issuance-test-hooks")]
+type Slot = std::sync::OnceLock<Option<std::sync::Mutex<std::os::unix::net::UnixStream>>>;
+
+#[cfg(feature = "issuance-test-hooks")]
+fn stop_at(slot: &'static Slot, key: &str, step: &str) {
     use std::io::{Read, Write};
     use std::os::unix::net::UnixStream;
-    use std::sync::{Mutex, OnceLock};
+    use std::sync::Mutex;
 
-    static GATE: OnceLock<Option<Mutex<UnixStream>>> = OnceLock::new();
-    let gate = GATE.get_or_init(|| {
-        let path = std::env::var_os("MJOLNIR_TEST_PUBLISH_GATE")?;
-        let stream = UnixStream::connect(path).expect("publish gate socket");
+    let gate = slot.get_or_init(|| {
+        let path = std::env::var_os(key)?;
+        let stream = UnixStream::connect(path).expect("test gate socket");
         Some(Mutex::new(stream))
     });
     let Some(gate) = gate else { return };

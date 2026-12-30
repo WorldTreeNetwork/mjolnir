@@ -19,6 +19,12 @@ pub struct Material {
     pub sans: Vec<String>,
     pub not_before: SystemTime,
     pub not_after: SystemTime,
+    /// SHA-256 of the leaf, in lowercase hex.
+    pub sha256: String,
+    /// The CA's name in the leaf, as text.
+    pub issuer_dn: String,
+    /// What produced a stored certificate. `Unknown` for every other kind.
+    pub produced_by: crate::store::ProducedBy,
 }
 
 #[derive(Clone, Default)]
@@ -86,14 +92,17 @@ pub fn select<'a>(
     sni: Option<&str>,
     now: SystemTime,
 ) -> Option<&'a Material> {
-    if let Some(name) = sni.map(|s| s.trim().trim_end_matches('.').to_ascii_lowercase()) {
-        if !name.is_empty() {
-            if let Some(found) = exact_then_stored(catalog, &name, now) {
-                return Some(found);
-            }
-        }
+    sni.and_then(|name| named(catalog, name, now))
+        .or_else(|| default_cert(catalog, now))
+}
+
+/// The certificate [`select`] finds for the name itself, without the default.
+pub fn named<'a>(catalog: &'a Catalog, sni: &str, now: SystemTime) -> Option<&'a Material> {
+    let name = sni.trim().trim_end_matches('.').to_ascii_lowercase();
+    if name.is_empty() {
+        return None;
     }
-    default_cert(catalog, now)
+    exact_then_stored(catalog, &name, now)
 }
 
 fn exact_then_stored<'a>(
@@ -134,7 +143,8 @@ fn dates_ok(cert: &Material, fail_within: Duration, now: SystemTime) -> bool {
     now >= cert.not_before && !should_refuse_handshake(cert.not_after, fail_within, now)
 }
 
-fn default_cert(catalog: &Catalog, now: SystemTime) -> Option<&Material> {
+/// The certificate for a client that names no host, or one nothing covers.
+pub fn default_cert(catalog: &Catalog, now: SystemTime) -> Option<&Material> {
     if !catalog.acme_enabled {
         return catalog
             .static_cert
@@ -199,12 +209,15 @@ pub fn material_from_pem(chain_and_or_separate: &[u8], key_pem: Option<&[u8]>) -
     if meta.not_after <= meta.not_before {
         return None;
     }
-    let sans = dns_sans(&chain).ok()?;
+    let (sans, issuer_dn) = leaf_names(&chain).ok()?;
     Some(Material {
         key: certified,
         sans,
         not_before: meta.not_before,
         not_after,
+        sha256: meta.fingerprint_sha256,
+        issuer_dn,
+        produced_by: Default::default(),
     })
 }
 
@@ -282,7 +295,8 @@ fn metadata_of(chain_pem: &[u8]) -> Result<CertMetadata, TlsError> {
     crate::tls::extract_cert_metadata(certs[0].as_ref())
 }
 
-fn dns_sans(chain_pem: &[u8]) -> Result<Vec<String>, TlsError> {
+/// The DNS names of the leaf and the name of its CA.
+fn leaf_names(chain_pem: &[u8]) -> Result<(Vec<String>, String), TlsError> {
     use x509_parser::prelude::*;
     let certs = crate::tls::parse_cert_chain(chain_pem)?;
     let (_, cert) = X509Certificate::from_der(certs[0].as_ref())
@@ -295,7 +309,7 @@ fn dns_sans(chain_pem: &[u8]) -> Result<Vec<String>, TlsError> {
             }
         }
     }
-    Ok(sans)
+    Ok((sans, cert.issuer().to_string()))
 }
 
 /// How the static primary was read. `Failed` keeps the previous material when

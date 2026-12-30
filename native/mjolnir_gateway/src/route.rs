@@ -177,7 +177,7 @@ impl RouteTable {
 }
 
 /// Without a `:port`, surrounding space and trailing dots, in lower case.
-fn normalize_host(host: &str) -> String {
+pub fn normalize_host(host: &str) -> String {
     let bare = host.split(':').next().unwrap_or(host);
     bare.trim().trim_end_matches('.').to_ascii_lowercase()
 }

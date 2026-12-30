@@ -964,7 +964,7 @@ fn g6_request_framing_and_errors_change_nothing() {
     let host = |value: &str| format!("{{\"v\":1,\"op\":\"serving\",\"host\":{value}}}\n");
     let quoted = |length: usize| host(&format!("\"{}\"", "h".repeat(length)));
     for bad in [
-        "{\"v\":1,\"op\":\"certificates\"}\n".to_owned(),
+        "{\"v\":1,\"op\":\"other\"}\n".to_owned(),
         "{\"v\":1,\"op\":\"serving\"\n".to_owned(),
         "not json\n".to_owned(),
         "[]\n".to_owned(),
@@ -1884,7 +1884,7 @@ fn g6_forty_signals_keep_each_answer_one_configuration() {
         std::fs::write(&tmp, env.config_text(&body)).unwrap();
         std::fs::rename(&tmp, &path).unwrap();
         let loaded = mjolnir_gateway::config::load_existing(&path).unwrap();
-        known.insert(loaded.digest, format!("127.0.0.1:{n}"));
+        known.insert(loaded.config.digest, format!("127.0.0.1:{n}"));
     };
     write_n(1);
     let gw = env.start();

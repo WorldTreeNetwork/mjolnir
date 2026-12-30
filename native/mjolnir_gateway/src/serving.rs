@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::watch;
 use tracing::{info, warn};
 
+use crate::certificates;
 use crate::config::{CheckedHost, ConfigError, LoadedConfig, ParsedEndpoint};
 use crate::route::{HostClass, RouteTable};
 
@@ -36,6 +37,8 @@ const COUNTER_MAX: i64 = i64::MAX;
 
 const TOO_LARGE: &[u8] = b"{\"v\":1,\"error\":\"too_large\"}\n";
 const BAD_REQUEST: &[u8] = b"{\"v\":1,\"error\":\"bad_request\"}\n";
+/// The store could not be asked about the host. Not "there is none".
+const UNAVAILABLE: &[u8] = b"{\"v\":1,\"error\":\"unavailable\"}\n";
 const UNSUPPORTED: &[u8] = b"{\"v\":1,\"error\":\"unsupported_version\"}\n";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,6 +118,8 @@ struct Inner {
     closed: watch::Sender<bool>,
     /// The name this process bound, until it is removed.
     bound: Mutex<Option<Bound>>,
+    /// What the `certificates` operation answers from.
+    certificates: std::sync::OnceLock<Arc<certificates::View>>,
     /// Held until the process drops this status, so the lock outlives the listener.
     lock_fd: Mutex<Option<OwnedFd>>,
 }
@@ -168,6 +173,14 @@ pub struct Writer {
 /// The listener's half. Reading only.
 pub struct Reader {
     inner: Arc<Inner>,
+}
+
+impl Reader {
+    /// Answer the `certificates` operation from this. Once, before `spawn`.
+    pub fn with_certificates(self, view: certificates::View) -> Self {
+        let _ = self.inner.certificates.set(Arc::new(view));
+        self
+    }
 }
 
 struct Snapshot {
@@ -266,6 +279,7 @@ pub fn start(loaded: &LoadedConfig, table: Arc<RouteTable>) -> Option<(Writer, R
         }),
         closed: watch::Sender::new(false),
         bound: Mutex::new(None),
+        certificates: Default::default(),
         lock_fd: Mutex::new(None),
     });
     Some((
@@ -750,10 +764,22 @@ async fn handle(inner: &Inner, stream: tokio::net::UnixStream, accepted: Instant
         return;
     };
     let reply = match parse_request(&request) {
-        Ok(request) => match inner.snapshot() {
-            Some(snapshot) => encode(&snapshot, request.host.as_deref()),
-            None => return,
-        },
+        Ok(request) => {
+            let Some(snapshot) = inner.snapshot() else {
+                return;
+            };
+            match (request.op, inner.certificates.get().cloned()) {
+                (Op::Serving, _) => encode(&snapshot, request.host.as_deref()),
+                (Op::Certificates, None) => Reply::Fixed(BAD_REQUEST),
+                (Op::Certificates, Some(view)) => {
+                    let answer = certificates_reply(view, snapshot.instance, request.host);
+                    match tokio::time::timeout_at((accepted + WRITE_LIMIT).into(), answer).await {
+                        Ok(Some(reply)) => reply,
+                        _ => return,
+                    }
+                }
+            }
+        }
         Err(error) => Reply::Fixed(error),
     };
     write_reply(&stream, &reply, accepted + WRITE_LIMIT).await;
@@ -810,7 +836,32 @@ fn peer_pid_for_cli(pid: u32) -> Result<u32, String> {
     }
 }
 
+/// The answer about certificates, made on a blocking thread: it looks at the
+/// file system for the host, and a whole catalog takes a while to write out.
+async fn certificates_reply(
+    view: Arc<certificates::View>,
+    instance: String,
+    host: Option<String>,
+) -> Option<Reply> {
+    let made = tokio::task::spawn_blocking(move || {
+        let now = std::time::SystemTime::now();
+        certificates::answer(&view, &instance, host.as_deref(), now, ANSWER_LIMIT)
+    });
+    Some(match made.await.ok()? {
+        Ok(line) => Reply::Built(line),
+        Err(certificates::Fault::TooLarge) => Reply::Fixed(TOO_LARGE),
+        Err(certificates::Fault::Unavailable) => Reply::Fixed(UNAVAILABLE),
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Op {
+    Serving,
+    Certificates,
+}
+
 struct ParsedRequest {
+    op: Op,
     host: Option<String>,
 }
 
@@ -821,10 +872,11 @@ fn parse_request(bytes: &[u8]) -> Result<ParsedRequest, &'static [u8]> {
     if !matches!(version.as_u64(), Some(1)) {
         return Err(UNSUPPORTED);
     }
-    match object.get("op").and_then(|value| value.as_str()) {
-        Some("serving") => {}
+    let op = match object.get("op").and_then(|value| value.as_str()) {
+        Some("serving") => Op::Serving,
+        Some("certificates") => Op::Certificates,
         _ => return Err(BAD_REQUEST),
-    }
+    };
     let host = match object.get("host") {
         None => None,
         Some(value) => {
@@ -835,12 +887,13 @@ fn parse_request(bytes: &[u8]) -> Result<ParsedRequest, &'static [u8]> {
             Some(text.to_owned())
         }
     };
-    Ok(ParsedRequest { host })
+    Ok(ParsedRequest { op, host })
 }
 
 /// One answer line. The large part is the prepared one, not a copy.
 enum Reply {
     Fixed(&'static [u8]),
+    Built(Vec<u8>),
     Answer {
         prefix: String,
         applied: Arc<Applied>,
@@ -852,6 +905,7 @@ impl Reply {
     fn parts(&self) -> [&[u8]; 3] {
         match self {
             Self::Fixed(line) => [line, b"", b""],
+            Self::Built(line) => [line, b"", b""],
             Self::Answer {
                 prefix,
                 applied,
@@ -1280,7 +1334,7 @@ mod tests {
     const ASK: &[u8] = b"{\"v\":1,\"op\":\"serving\"}\n";
 
     fn load(text: &str) -> (LoadedConfig, Arc<RouteTable>) {
-        let loaded = crate::config::load_from_toml_str(text).unwrap();
+        let loaded = crate::config::load_from_toml_str(text).unwrap().config;
         let table = Arc::new(RouteTable::from_config(&loaded));
         (loaded, table)
     }

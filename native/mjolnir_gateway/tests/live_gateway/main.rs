@@ -371,7 +371,9 @@ fn t03_upgrade_moves_six_pinned_names_off_the_combined_certificate() {
             "fullchain.pem",
             "metadata.json",
             "names",
-            "privkey.pem"
+            "privkey.pem",
+            // Beside `names/`, where the previous binary does not look.
+            "store.lock"
         ]
     );
     env.finish();

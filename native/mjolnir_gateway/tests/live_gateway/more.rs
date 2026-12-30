@@ -321,8 +321,8 @@ fn t07_unusable_exact_certificate_falls_back_to_the_stored_wildcard() {
 // ── 8. One registration attempt, whatever the reloads ────────────────────────
 
 /// The CA refuses the registration with `status` and `retry_after`. Six
-/// reloads later it has still been asked once. `change` then alters the
-/// directory, email or token, and the next reload registers at once.
+/// reloads later it has still been asked once. `change` then alters the email,
+/// and the next reload registers at once.
 pub(super) fn account_failure_is_tried_once(
     status: u16,
     retry_after: Option<&str>,
@@ -383,13 +383,63 @@ fn t08_account_failure_is_one_registration_across_reloads_until_the_email_change
     });
 }
 
+/// The hold is the CA's answer to a registration, and the token has no part
+/// in one. Another contact address, another directory and a new process ask
+/// again.
 #[test]
-fn t08_account_retry_after_is_the_shared_wait_until_the_token_changes() {
-    account_failure_is_tried_once(429, Some("7200"), 7200, |env| {
-        env.world.grant("second", &["example.com"]);
-        env.set_token("second");
-        env.acme(&pinned(&["a.example.com", "b.example.com"]))
-    });
+fn tg66_a_changed_token_does_not_end_an_account_hold_and_the_rest_does() {
+    let mut env = Env::new();
+    env.world.set_account_error(Some((429, Some("7200"))));
+    env.world.grant("second", &["example.com"]);
+    let names = pinned(&["a.example.com"]);
+    let zone = domain("example.com", "none", Some(false));
+    let registrations = |env: &Env| env.world.count(|ev| *ev == Ev::NewAccount);
+    env.write_config(&format!("{zone}{}", env.acme(&names)));
+    let mut gw = env.start();
+    gw.wait_log("hold_secs=7200");
+    env.world.allow_accounts(9);
+    env.set_token("second");
+    for tag in 0..3 {
+        env.write_config(&format!("{zone}{}# {tag}\n", env.acme(&names)));
+        reload(&gw);
+        settle(&env);
+    }
+    assert_eq!(registrations(&env), 1, "after the token changed");
+
+    let other = env.acme_as("other@example.com", &names);
+    env.write_config(&format!("{zone}{other}"));
+    gw.hup();
+    env.world
+        .wait_count("the new contact address", 2, |ev| *ev == Ev::NewAccount);
+    settle(&env);
+
+    gw.kill();
+    gw = env.start();
+    env.world
+        .wait_count("the new process", 3, |ev| *ev == Ev::NewAccount);
+    settle(&env);
+    assert_eq!(registrations(&env), 3);
+    assert_eq!(env.world.count(|ev| matches!(ev, Ev::NewOrder(_))), 0);
+
+    // The harness fixes the address by environment. Without that it is the
+    // one in the file, and a query makes it another address of the same CA.
+    gw.kill();
+    env.directory_from_file = true;
+    gw = env.start();
+    env.world
+        .wait_count("the last process", 4, |ev| *ev == Ev::NewAccount);
+    settle(&env);
+    let url = env.world.directory_url();
+    env.world.set_account_error(None);
+    env.world.allow_orders("a.example.com", 1);
+    env.write_config(&format!(
+        "{zone}{}",
+        other.replace(&url, &format!("{url}?other"))
+    ));
+    gw.hup();
+    issued(&env, "a.example.com", 1);
+    assert_eq!(registrations(&env), 5);
+    env.finish();
 }
 
 #[test]

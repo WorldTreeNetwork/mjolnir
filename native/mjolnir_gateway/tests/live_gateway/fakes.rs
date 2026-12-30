@@ -231,9 +231,23 @@ pub enum Ev {
     ChallengeReady(String),
     Finalize(String),
     CertFetch(String),
-    Zone { name: String, token: String },
-    TxtCreate { id: String, fqdn: String },
-    TxtDelete { id: String },
+    /// The CA asked the name's own server for the HTTP-01 answer.
+    Fetched {
+        name: String,
+        status: u16,
+        body: String,
+    },
+    Zone {
+        name: String,
+        token: String,
+    },
+    TxtCreate {
+        id: String,
+        fqdn: String,
+    },
+    TxtDelete {
+        id: String,
+    },
 }
 
 /// A point in an order where the CA can be told to stop.
@@ -243,6 +257,10 @@ pub enum Stage {
     ChallengeReady,
     Finalize,
     CertFetch,
+    /// The registration. Its name is empty.
+    Account,
+    /// The Cloudflare zone lookup, by the zone asked for.
+    Zone,
 }
 
 /// What the CA puts in the leaf for one name.
@@ -273,6 +291,8 @@ struct Order {
     /// `pending`, `ready`, `valid` or `invalid`.
     status: &'static str,
     chain: Option<String>,
+    /// Why the order turned `invalid`: the last part of the type, the detail.
+    error: Option<(String, String)>,
 }
 
 #[derive(Default)]
@@ -285,7 +305,24 @@ struct Inner {
     directory_down: bool,
     /// Status and `Retry-After` for every registration.
     account_error: Option<(u16, Option<String>)>,
+    /// Error type and detail of a refused registration.
+    account_problem: Option<(String, String)>,
+    /// RFC 7638 thumbprint of the key of the last registration.
+    thumbprint: Option<String>,
     accounts_allowed: u32,
+    /// Where the CA looks for HTTP-01 answers: the gateway's plain listener.
+    validate_at: Option<u16>,
+    trusting: bool,
+    /// The body the name's server gives in place of the gateway's answer.
+    own_answer: HashMap<String, String>,
+    /// Error type for a refused validation of this name.
+    refuse_validation: HashMap<String, String>,
+    /// The authorization is valid from the start.
+    authorized: HashSet<String>,
+    http_tokens: HashMap<String, String>,
+    /// Every order may be placed.
+    any_order: bool,
+    zone_errors: HashSet<String>,
     orders_allowed: HashMap<String, u32>,
     /// Status and `Retry-After` for a new order of this name.
     order_error: HashMap<String, (u16, Option<String>)>,
@@ -311,6 +348,29 @@ struct Inner {
     hang_deletes: bool,
     /// Deleting these records fails with a 500.
     stuck_deletes: HashSet<String>,
+}
+
+impl Inner {
+    fn http_token(&self, id: usize, name: &str) -> String {
+        self.http_tokens
+            .get(name)
+            .cloned()
+            .unwrap_or_else(|| format!("token-http-{id}"))
+    }
+}
+
+/// RFC 7638, for the P-256 key in the protected header.
+fn thumbprint(body: &[u8]) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    let doc: serde_json::Value = serde_json::from_slice(body).ok()?;
+    let header: serde_json::Value =
+        serde_json::from_slice(&b64url_decode(doc["protected"].as_str()?)?).ok()?;
+    let key = &header["jwk"];
+    let canonical = format!(
+        r#"{{"crv":{},"kty":{},"x":{},"y":{}}}"#,
+        key["crv"], key["kty"], key["x"], key["y"]
+    );
+    Some(b64url_encode(&Sha256::digest(canonical.as_bytes())))
 }
 
 pub struct World {
@@ -399,6 +459,59 @@ impl World {
         self.lock()
             .order_error
             .insert(name.to_owned(), (status, retry_after.map(str::to_owned)));
+    }
+
+    pub fn set_account_problem(&self, kind: &str, detail: &str) {
+        self.lock().account_problem = Some((kind.to_owned(), detail.to_owned()));
+    }
+
+    pub fn validate_at(&self, port: Option<u16>) {
+        self.lock().validate_at = port;
+        self.changed.notify_all();
+    }
+
+    /// Accept a challenge when there is no gateway to ask for its answer.
+    pub fn trust_answers_without_a_gateway(&self) {
+        self.lock().trusting = true;
+    }
+
+    pub fn set_own_answer(&self, name: &str, body: &str) {
+        self.lock()
+            .own_answer
+            .insert(name.to_owned(), body.to_owned());
+    }
+
+    pub fn refuse_validation(&self, name: &str, kind: &str) {
+        self.lock()
+            .refuse_validation
+            .insert(name.to_owned(), kind.to_owned());
+    }
+
+    pub fn set_authorized(&self, name: &str) {
+        self.lock().authorized.insert(name.to_owned());
+    }
+
+    pub fn set_http_token(&self, name: &str, token: &str) {
+        self.lock()
+            .http_tokens
+            .insert(name.to_owned(), token.to_owned());
+    }
+
+    pub fn allow_any_order(&self) {
+        self.lock().any_order = true;
+    }
+
+    pub fn set_zone_error(&self, zone: &str, fails: bool) {
+        let mut inner = self.lock();
+        if fails {
+            inner.zone_errors.insert(zone.to_owned());
+        } else {
+            inner.zone_errors.remove(zone);
+        }
+    }
+
+    pub fn clear_order_error(&self, name: &str) {
+        self.lock().order_error.remove(name);
     }
 
     pub fn set_empty_ready_token(&self, name: &str) {
@@ -579,11 +692,20 @@ impl World {
     }
 
     fn problem(status: u16, kind: &str, retry_after: Option<&str>) -> Reply {
+        Self::problem_of(
+            status,
+            kind,
+            "the stand-in CA refused this request",
+            retry_after,
+        )
+    }
+
+    fn problem_of(status: u16, kind: &str, detail: &str, retry_after: Option<&str>) -> Reply {
         let reply = Response::json(
             status,
             serde_json::json!({
                 "type": format!("urn:ietf:params:acme:error:{kind}"),
-                "detail": "the stand-in CA refused this request",
+                "detail": detail,
                 "status": status,
             }),
         );
@@ -629,8 +751,15 @@ impl World {
             return Response::text(200, "");
         }
         if path == "/new-account" {
+            {
+                let mut inner = self.lock();
+                self.record(&mut inner, Ev::NewAccount);
+            }
+            if self.pause(Stage::Account, "").is_none() {
+                return Reply::Hang;
+            }
             let mut inner = self.lock();
-            self.record(&mut inner, Ev::NewAccount);
+            inner.thumbprint = thumbprint(&request.body);
             let seen = inner
                 .events
                 .iter()
@@ -643,6 +772,9 @@ impl World {
                 ));
             }
             if let Some((status, retry)) = inner.account_error.clone() {
+                if let Some((kind, detail)) = &inner.account_problem {
+                    return Self::problem_of(status, kind, detail, retry.as_deref());
+                }
                 return Self::problem(status, "rateLimited", retry.as_deref());
             }
             return Response::json(201, serde_json::json!({"status": "valid"}))
@@ -662,7 +794,7 @@ impl World {
                     .filter(|(_, ev)| *ev == Ev::NewOrder(name.clone()))
                     .count() as u32;
                 let allowed = inner.orders_allowed.get(&name).copied().unwrap_or(0);
-                if seen > allowed {
+                if seen > allowed && !inner.any_order {
                     inner.violations.push(format!(
                         "order {seen} for {name}; the test allows {allowed}"
                     ));
@@ -671,11 +803,17 @@ impl World {
                 if let Some((status, retry)) = inner.order_error.get(&name).cloned() {
                     return Self::problem(status, "rateLimited", retry.as_deref());
                 }
-                inner.orders.push(Order {
+                let order = Order {
                     name: name.clone(),
-                    status: "pending",
+                    status: if inner.authorized.contains(&name) {
+                        "ready"
+                    } else {
+                        "pending"
+                    },
                     chain: None,
-                });
+                    error: None,
+                };
+                inner.orders.push(order);
                 inner.orders.len() - 1
             };
             if self.pause(Stage::NewOrder, &name).is_none() {
@@ -701,6 +839,23 @@ impl World {
                     Some(rest) => (rest.to_owned(), true),
                     None => (name.clone(), false),
                 };
+                let (authorized, token) = {
+                    let inner = self.lock();
+                    (
+                        inner.authorized.contains(&name),
+                        inner.http_token(id, &name),
+                    )
+                };
+                if authorized {
+                    return Response::json(
+                        200,
+                        serde_json::json!({
+                            "status": "valid",
+                            "identifier": {"type": "dns", "value": value},
+                            "challenges": [],
+                        }),
+                    );
+                }
                 Response::json(
                     200,
                     serde_json::json!({
@@ -710,8 +865,8 @@ impl World {
                         "challenges": [
                             {"type": "dns-01", "status": "pending", "token": "token-dns",
                              "url": format!("{base}/chal/{id}")},
-                            {"type": "http-01", "status": "pending", "token": "token-http",
-                             "url": format!("{base}/chal/{id}")},
+                            {"type": "http-01", "status": "pending", "token": token,
+                             "url": format!("{base}/http/{id}")},
                             {"type": "dns-persist-01", "status": "pending",
                              "url": format!("{base}/chal/{id}/persist"),
                              "issuer-domain-names": [value]},
@@ -750,14 +905,54 @@ impl World {
                     }),
                 )
             }
+            "http" => {
+                {
+                    let mut inner = self.lock();
+                    self.record(&mut inner, Ev::ChallengeReady(name.clone()));
+                }
+                if self.pause(Stage::ChallengeReady, &name).is_none() {
+                    return Reply::Hang;
+                }
+                let token = self.lock().http_token(id, &name);
+                let error = self.validate(&name, &token);
+                let mut inner = self.lock();
+                let never = inner.never_ready.contains(&name);
+                let invalid = inner.invalid.contains(&name);
+                let shown = if inner.empty_ready_token.contains(&name) {
+                    String::new()
+                } else {
+                    token
+                };
+                if let Some(order) = inner.orders.get_mut(id) {
+                    if invalid || error.is_some() {
+                        order.status = "invalid";
+                        order.error = error;
+                    } else if !never {
+                        order.status = "ready";
+                    }
+                }
+                Response::json(
+                    200,
+                    serde_json::json!({
+                        "type": "http-01", "status": "processing", "token": shown,
+                        "url": format!("{base}/http/{id}"),
+                    }),
+                )
+            }
             "order" => {
                 let inner = self.lock();
                 let order = &inner.orders[id];
                 let mut doc = self.order_json(id, order.status, order.chain.is_some());
                 if order.status == "invalid" {
+                    let (kind, detail) = order.error.clone().unwrap_or_else(|| {
+                        (
+                            "unauthorized".into(),
+                            "the stand-in CA could not validate this name".into(),
+                        )
+                    });
                     doc["error"] = serde_json::json!({
-                        "type": "urn:ietf:params:acme:error:unauthorized",
-                        "detail": "the stand-in CA could not validate this name",
+                        "type": format!("urn:ietf:params:acme:error:{kind}"),
+                        "detail": detail,
                     });
                 }
                 Response::json(200, doc)
@@ -812,6 +1007,74 @@ impl World {
             }
             _ => Response::text(404, "no such resource"),
         }
+    }
+
+    /// Ask the name's server for the answer to its challenge, as a CA does.
+    /// `None` when it is the right one.
+    fn validate(&self, name: &str, token: &str) -> Option<(String, String)> {
+        let (refuse, own, want) = {
+            let inner = self.lock();
+            let thumbprint = inner.thumbprint.clone();
+            (
+                inner.refuse_validation.get(name).cloned(),
+                inner.own_answer.get(name).cloned(),
+                thumbprint.map(|key| format!("{token}.{key}")),
+            )
+        };
+        if let Some(kind) = refuse {
+            return Some((kind, "the stand-in CA was told to refuse".into()));
+        }
+        let port = {
+            let deadline = Instant::now() + Duration::from_secs(20);
+            let mut inner = self.lock();
+            loop {
+                if let Some(port) = inner.validate_at {
+                    break port;
+                }
+                if inner.trusting {
+                    return None;
+                }
+                if Instant::now() >= deadline || inner.shutdown {
+                    return Some(("connection".into(), "no server".into()));
+                }
+                inner = self
+                    .changed
+                    .wait_timeout(inner, Duration::from_millis(100))
+                    .unwrap_or_else(|e| e.into_inner())
+                    .0;
+            }
+        };
+        let path = format!("/.well-known/acme-challenge/{token}");
+        let (status, body) = match own {
+            Some(body) => (200, body),
+            None => crate::harness::http_path(port, "GET", name, &path)
+                .map(|(status, _, body)| (status, body))
+                .unwrap_or((0, String::new())),
+        };
+        let mut inner = self.lock();
+        self.record(
+            &mut inner,
+            Ev::Fetched {
+                name: name.to_owned(),
+                status,
+                body: body.clone(),
+            },
+        );
+        // An account the test seeded was never registered here.
+        let right = match want {
+            Some(want) => body == want,
+            None => body
+                .strip_prefix(token)
+                .and_then(|rest| rest.strip_prefix('.'))
+                .is_some_and(|key| key.len() == 43),
+        };
+        if status == 200 && right {
+            return None;
+        }
+        Some((
+            "unauthorized".into(),
+            format!("the server of {name} answered {status} {body:?}"),
+        ))
     }
 
     /// Sign the submitted CSR. The leaf carries the CSR's public key.
@@ -886,6 +1149,17 @@ impl World {
                     token: token.clone(),
                 },
             );
+            if inner.zone_errors.contains(&name) {
+                return Response::json(
+                    500,
+                    serde_json::json!({"success": false, "errors": [{"message": "zone lookup"}], "result": null}),
+                );
+            }
+            drop(inner);
+            if self.pause(Stage::Zone, &name).is_none() {
+                return Reply::Hang;
+            }
+            let inner = self.lock();
             let visible = inner
                 .grants
                 .get(&token)
