@@ -1,0 +1,78 @@
+diff --git a/test/mjolnir/gateway/cert_requests_test.exs b/test/mjolnir/gateway/cert_requests_test.exs
+index cf8232fa..20d86d7a 100644
+--- a/test/mjolnir/gateway/cert_requests_test.exs
++++ b/test/mjolnir/gateway/cert_requests_test.exs
+@@ -3707,6 +3707,73 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
+     end
+   end
+ 
++  # mjolnir-08hs.22. The gateway goes on ordering for the list it read last, until a
++  # reload or a restart of it. Nothing here says which fix is right.
++  describe "a file that goes away before its names are known to have ended" do
++    for {label, allow} <- [{"with a list", [@b]}, {"with an empty list", []}],
++        {what, after_it} <- [{"is moved away", :gone}, {"becomes an empty list", :empty}] do
++      test "unreadable at the start, it #{what}, #{label}", %{sim: sim} do
++        still_held!(sim)
++        File.write!(sim.path, "broken")
++
++        capture_log(fn ->
++          Sim.start_requests!(sim, unquote(allow))
++          assert CertRequests.observe().value == {:unresolved, :unreadable}
++          if unquote(after_it) == :gone, do: File.rm!(sim.path), else: put_only!(sim, file([]))
++          CertRequests.observe()
++          not_released!(sim)
++          lost!(Process.whereis(CertRequests))
++          CertRequests.observe()
++          not_released!(sim)
++        end)
++      end
++    end
++
++    test "unreadable while its process is lost, it is moved away", %{sim: sim} do
++      still_held!(sim)
++      pid = Sim.start_requests!(sim, [@b])
++      assert CertRequests.observe().claimed == [{@a, :requested}]
++
++      capture_log(fn ->
++        File.write!(sim.path, "broken")
++        lost!(pid)
++        assert %{claimed: [{@a, :requested}]} = CertRequests.observe()
++        File.rm!(sim.path)
++        CertRequests.observe()
++        not_released!(sim)
++      end)
++    end
++
++    test "never unreadable, it is gone when the next process looks", %{sim: sim} do
++      still_held!(sim)
++      pid = Sim.start_requests!(sim, [@b])
++      assert CertRequests.observe().claimed == [{@a, :requested}]
++
++      capture_log(fn ->
++        File.rm!(sim.path)
++        lost!(pid)
++        CertRequests.observe()
++        not_released!(sim)
++      end)
++    end
++
++    # In force with `@a`, and no reload arrives, as while the base configuration is
++    # refused.
++    defp still_held!(sim) do
++      put_file!(sim, file([@a]))
++      Sim.set(sim, reloads: :dropped)
++    end
++
++    defp put_only!(sim, bytes), do: File.write!(sim.path, bytes)
++
++    defp not_released!(sim) do
++      assert Sim.get(sim, :names) == [@a]
++      refute CertRequests.claim(@a) == nil
++      assert {:error, _} = Certs.issue(@a, ops: renewal())
++      refute_received {:issued, _}
++    end
++  end
++
+   test "a defect in an observation does not stop the process", %{sim: sim} do
+     pid = Sim.start_requests!(sim, [@a], reload: fn -> raise "no systemctl here" end)
+     log = capture_log(fn -> request(@a) && CertRequests.status() end)

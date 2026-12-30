@@ -1,0 +1,81 @@
+diff --git a/lib/mjolnir/gateway/cert_requests.ex b/lib/mjolnir/gateway/cert_requests.ex
+index f37b199a..d71a74ee 100644
+--- a/lib/mjolnir/gateway/cert_requests.ex
++++ b/lib/mjolnir/gateway/cert_requests.ex
+@@ -198,7 +198,8 @@ defmodule Mjolnir.Gateway.CertRequests do
+     allow: [],
+     claims: %{},
+     lasting: [],
+-    releasing: []
++    releasing: [],
++    lost: false
+   }
+ 
+   # The list is that of the setting then, which each start publishes.
+@@ -370,7 +371,7 @@ defmodule Mjolnir.Gateway.CertRequests do
+ 
+     publish_as(number, fn before ->
+       {allow, absent?} = found || {before.allow, false}
+-      dormant? = absent? and allow == [] and before.claims == %{}
++      dormant? = absent? and allow == [] and before.claims == %{} and not before.lost
+       %{before | state: if(dormant?, do: :dormant, else: {:unresolved, :not_read}), allow: allow}
+     end)
+   end
+@@ -542,7 +543,8 @@ defmodule Mjolnir.Gateway.CertRequests do
+       found: before.claims != %{},
+       # The file was there and was no list. Bytes that come after it are not taken
+       # for ones that no earlier load can have read.
+-      damaged: false,
++      damaged: before.lost,
++      lost: before.lost,
+       # What this process last wrote or read. Nil while there is no file.
+       bytes: nil,
+       sha256: nil,
+@@ -825,7 +827,7 @@ defmodule Mjolnir.Gateway.CertRequests do
+   defp look_at_file(%{mode: :dormant} = state), do: state
+ 
+   defp look_at_file(state) do
+-    case read(state) do
++    case state |> read() |> trusted(state) do
+       {:ok, bytes, _doc} when bytes == state.bytes and state.mode == :active ->
+         if state.rewrite, do: write_again(state, state.doc), else: state
+ 
+@@ -854,6 +856,20 @@ defmodule Mjolnir.Gateway.CertRequests do
+     end
+   end
+ 
++  # Prototype of mjolnir-08hs.22: names that nobody has seen end are not released by
++  # what comes after them. Only a new controller ends this.
++  defp trusted({:fault, _} = found, _), do: found
++  defp trusted(found, %{resolved: true}), do: found
++  defp trusted(_found, %{lost: true}), do: {:fault, "it was unreadable"}
++
++  defp trusted(:missing, state) do
++    if Map.keys(last().claims) -- state.releasing == [],
++      do: :missing,
++      else: {:fault, "it is gone, and names were requested"}
++  end
++
++  defp trusted(found, _), do: found
++
+   # No file, and this process has held none.
+   defp absent(%{releasing: []} = state) do
+     if unused?(state) do
+@@ -893,6 +909,7 @@ defmodule Mjolnir.Gateway.CertRequests do
+         fault: reason,
+         found: state.found or damage?(reason),
+         damaged: state.damaged or damage?(reason),
++        lost: state.lost or (damage?(reason) and not state.resolved),
+         settled: [],
+         acknowledged: {:unknown, "fault"}
+     }
+@@ -1198,7 +1215,8 @@ defmodule Mjolnir.Gateway.CertRequests do
+       allow: state.allow,
+       claims: claims,
+       lasting: lasting(state),
+-      releasing: state.releasing
++      releasing: state.releasing,
++      lost: state.lost
+     }
+ 
+     publish_as(state.number, fn _ -> value end)
