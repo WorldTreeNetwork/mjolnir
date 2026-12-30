@@ -20,6 +20,12 @@ defmodule Mjolnir.Application do
 
     children =
       [
+        # The names whose certificates the gateway's issuer has. It publishes them
+        # as it starts, before the deploy registry, which the nightly renewal
+        # needs to issue anything, and before the HTTP API. Needs no other child.
+        # Dormant without an allow-list and a file.
+        Mjolnir.Gateway.CertRequests,
+
         # Durability: per-VM intent state, loaded into ETS before anything else runs
         Mjolnir.StateStore,
 
@@ -114,12 +120,6 @@ defmodule Mjolnir.Application do
           Mjolnir.Deploy.Supervisor
         ] ++
         maybe_gateway_routes_children() ++
-        [
-          # Before the HTTP API: it publishes the names that the old certificate
-          # path refuses. A call that comes earlier, as the nightly renewal can,
-          # reads them from the file. Dormant without an allow-list and a file.
-          Mjolnir.Gateway.CertRequests
-        ] ++
         maybe_syslog_children() ++
         maybe_runner_children() ++
         maybe_jwks_strategy() ++

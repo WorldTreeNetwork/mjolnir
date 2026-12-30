@@ -167,13 +167,14 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
       end
     end
 
-    test "the claims are published before the API serves" do
+    test "the claims are published before the renewal or the API can run [TC45]" do
       {:ok, _} = Supervisor.restart_child(Mjolnir.Supervisor, CertRequests)
       # In the order of the start, last first.
       ids = for {id, _, _, _} <- Supervisor.which_children(Mjolnir.Supervisor), do: id
-      {later, [CertRequests | earlier]} = Enum.split_while(ids, &(&1 != CertRequests))
-      assert Enum.any?(later, &match?({Bandit, _}, &1))
-      refute Enum.any?(earlier, &match?({Bandit, _}, &1))
+      assert List.last(ids) == CertRequests
+      assert Enum.any?(ids, &match?({Bandit, _}, &1))
+      # Without this one the renewal issues nothing.
+      assert Mjolnir.Deploy.Supervisor in ids
       :ok = Supervisor.terminate_child(Mjolnir.Supervisor, CertRequests)
     end
   end
@@ -203,33 +204,11 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
   end
 
   # The nightly renewal is a call into the node and may come at any time.
-  describe "before the first publication [TC45]" do
-    setup %{sim: sim} do
-      before = for key <- [:cert_requests_path, :cert_store_names], do: {key, env!(key)}
-      on_exit(fn -> for {key, value} <- before, do: Application.put_env(:mjolnir, key, value) end)
-      Application.put_env(:mjolnir, :cert_requests_path, sim.path)
-      Application.put_env(:mjolnir, :cert_store_names, "#{@a}")
-    end
-
-    defp env!(key), do: Application.fetch_env!(:mjolnir, key)
-
-    test "the claims are those of the file", %{sim: sim} do
-      assert CertRequests.claim(@b) == nil
-      File.write!(sim.path, file([@b], [@c]))
-      assert {CertRequests.claim(@b), CertRequests.claim(@c)} == {:requested, :withdrawing}
-      assert CertRequests.claim("other.example.com") == nil
-      assert CertRequests.allow_list() == [@a]
-      # In a file that says nothing, the names of the list.
-      File.write!(sim.path, "broken")
-      assert {CertRequests.claim(@a), CertRequests.claim(@b)} == {:requested, nil}
-      assert Sim.events(sim) == []
-    end
-
-    test "the renewal leaves a claimed block out and takes the next", %{sim: sim} do
-      File.write!(sim.path, file([@b]))
+  describe "a renewal during the start [TC45]" do
+    defp renewal do
       test = self()
 
-      ops = %{
+      %{
         list_certs: fn ->
           {:ok,
            [
@@ -243,6 +222,67 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
         end,
         ensure: fn _, _, _, _ -> {:ok, :installed} end
       }
+    end
+
+    defp files_of(fun) do
+      test = self()
+      {:module, :file} = Code.ensure_loaded(:file)
+      :erlang.trace(test, true, [:call, {:tracer, tracer = spawn_link(fn -> collect([]) end)}])
+      :erlang.trace_pattern({:file, :_, :_}, true, [])
+      result = fun.()
+      :erlang.trace(test, false, [:call])
+      :erlang.trace_pattern({:file, :_, :_}, false, [])
+      ref = :erlang.trace_delivered(test)
+      assert_receive {:trace_delivered, ^test, ^ref}
+      send(tracer, {:calls, test})
+      assert_receive {:calls, calls}
+      {result, calls}
+    end
+
+    defp collect(calls) do
+      receive do
+        {:trace, _, :call, call} -> collect([call | calls])
+        {:calls, from} -> send(from, {:calls, calls})
+      end
+    end
+
+    test "before the claims are known issues nothing, and reads no file" do
+      ops = renewal()
+
+      for call <- [
+            fn -> Mjolnir.API.Certs.renew_due(now: ~U[2027-03-01 00:00:00Z], ops: ops) end,
+            fn -> Mjolnir.API.Certs.issue(@b, ops: ops) end,
+            fn -> CertRequests.listed?(@b) end
+          ] do
+        assert {_, []} = files_of(fn -> assert_raise RuntimeError, ~r/not read yet/, call end)
+      end
+
+      refute_received {:issued, _}
+    end
+
+    test "reads no requests file and asks no process without a list and a file", %{sim: sim} do
+      Sim.start_requests!(sim, "")
+      # It has published, and does no more from here on.
+      :sys.suspend(CertRequests)
+      now = ~U[2027-03-01 00:00:00Z]
+
+      # The one call is that of the release before: the winner's alias.
+      assert {{:ok, %{fqdn: @b}}, [{:file, :read_file, [alias_path, _]}]} =
+               files_of(fn -> Mjolnir.API.Certs.renew_due(now: now, ops: renewal()) end)
+
+      assert alias_path =~ "/aliases/"
+      assert_received {:issued, @b}
+      refute File.exists?(sim.path)
+      # The tracer does see one.
+      assert {_, [_ | _]} = files_of(fn -> File.stat(sim.path) end)
+    end
+
+    test "leaves a claimed block out and takes the next", %{sim: sim} do
+      File.write!(sim.path, file([@b]))
+      # The first question to the gateway does not come back.
+      Sim.set(sim, answer: :slow)
+      capture_log(fn -> Sim.start_requests!(sim, "") end)
+      ops = renewal()
 
       log =
         capture_log(fn ->

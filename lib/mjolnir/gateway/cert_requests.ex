@@ -18,9 +18,9 @@ defmodule Mjolnir.Gateway.CertRequests do
 
   `allow_list/0`, `listed?/1` and `claim/1` read a published value and call no
   process. A *claimed* name is requested or being withdrawn, and the one-shot
-  issue in `Mjolnir.API.Certs` refuses it. Until the process has published for
-  the first time they read the setting and the file themselves: the nightly
-  renewal is a call into the node and does not wait for the HTTP API.
+  issue in `Mjolnir.API.Certs` refuses it. The process is the first child of the
+  controller and publishes as it starts, so there is a value before anything the
+  nightly renewal needs. Earlier than that they raise: nobody knows the claims.
 
   Editing the file by hand is not supported. What happens then is defined so that
   the process keeps running, and it is no evidence of a withdrawal.
@@ -89,20 +89,9 @@ defmodule Mjolnir.Gateway.CertRequests do
     end
   end
 
-  defp published, do: :persistent_term.get(@published, nil) || unpublished()
-
-  # Not kept: what the process publishes meanwhile must not be replaced by it.
-  defp unpublished do
-    {allow, _} = parse_allow_list(env(:cert_store_names, nil))
-
-    claims =
-      case read(default_path(), @rows_max) do
-        :missing -> %{}
-        {:ok, _bytes, doc} -> claims(doc.names, doc.withdrawing)
-        {:fault, _} -> Map.new(allow, &{&1, :requested})
-      end
-
-    %{allow: allow, claims: claims}
+  defp published do
+    :persistent_term.get(@published, nil) ||
+      raise "the certificate requests are not read yet: the controller has not started"
   end
 
   @doc false
@@ -742,8 +731,8 @@ defmodule Mjolnir.Gateway.CertRequests do
 
   # In the fault state the last set still holds, and the operator's names join it.
   defp publish(%{mode: :fault} = state) do
-    claims = Map.merge(Map.new(state.allow, &{&1, :requested}), published().claims)
-    put(state, claims)
+    %{claims: last} = :persistent_term.get(@published, %{claims: %{}})
+    put(state, Map.merge(Map.new(state.allow, &{&1, :requested}), last))
   end
 
   defp publish(state),
