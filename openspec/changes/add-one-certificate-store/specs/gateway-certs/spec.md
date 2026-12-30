@@ -9,7 +9,8 @@ certificate stored now. "The store allow-list" is the controller setting
 `MJOLNIR_CERT_STORE_NAMES`. "The old path" is the controller's one-shot
 issue that installs a `[[cert]]` block, with its nightly renewal; this
 change leaves it in place, edits it only to refuse a name that has a
-certificate request, and removes no requirement. "A turn" is the issuer's
+certificate request, and every name while its published value is unresolved,
+and removes no requirement. "A turn" is the issuer's
 whole work on one name: its preparation, its order and the storing of the
 result. Design:
 [`design.md`](../../design.md).
@@ -592,7 +593,7 @@ The directory of a name in the store SHALL be derived from the name so that two 
 - THEN each has its own directory and its own certificate
 
 ### Requirement: Certificate requests are admitted only for names on the store allow-list
-The controller SHALL have a setting that lists exact hostnames, the store allow-list, which SHALL be empty when unset. It SHALL normalize each entry as it normalizes a name of the API, SHALL ignore and log as an error an entry that is not a canonical hostname without a wildcard, and SHALL use at most 16 entries. The running controller SHALL report the list in force in its own process. For a name on the list, `POST /api/certs/issue`, after its lookup and the refusals of that lookup, SHALL take the request path this capability defines. For every other name it SHALL issue as it did before this change, by the one-shot issue that installs a `[[cert]]` block, unless "The old path refuses a name that has a certificate request" refuses the name. The nightly renewal SHALL NOT consult the list and SHALL renew every `[[cert]]` block that requirement does not leave out, as before. With the list empty and no requests file the controller SHALL answer `POST /api/certs/issue`, `GET /api/certs` and every domain status as it did before this change, SHALL read no certificate state from the gateway, SHALL create no requests file and SHALL reload nothing on account of one. With the list empty and a requests file present it SHALL answer as before for every name that has no certificate request, except for the time in which that file is not yet durably written in the running process, as "A withdrawal is complete only on evidence from the gateway" says (amend 7, third text, 2026-12-30), and SHALL go on reconciling the file with the gateway. That exception SHALL NOT apply when no requests file exists. The list SHALL govern admission and what the API reports, and SHALL NOT govern renewal: a name whose request is in the requests file SHALL stay there, and be renewed by the gateway, when the name leaves the list, and leaving the list SHALL NOT move the name to the one-shot issue.
+The controller SHALL have a setting that lists exact hostnames, the store allow-list, which SHALL be empty when unset. It SHALL normalize each entry as it normalizes a name of the API, SHALL ignore and log as an error an entry that is not a canonical hostname without a wildcard, and SHALL use at most 16 entries. The running controller SHALL report the list in force in its own process. For a name on the list, `POST /api/certs/issue`, after its lookup and the refusals of that lookup, SHALL take the request path this capability defines. For every other name it SHALL issue as it did before this change, by the one-shot issue that installs a `[[cert]]` block, unless "The old path refuses a name that has a certificate request" refuses the name. The nightly renewal SHALL NOT consult the list and SHALL renew every `[[cert]]` block that requirement does not leave out, as before. With the list empty and the requests path confirmed absent, as "The old path refuses a name that has a certificate request" publishes it, the controller SHALL answer `POST /api/certs/issue`, `GET /api/certs` and every domain status as it did before this change, SHALL read no certificate state from the gateway, SHALL create no requests file and SHALL reload nothing on account of one. With the list empty and a requests file present it SHALL answer as before for every name that has no certificate request, except while the published value is unresolved, as "The old path refuses a name that has a certificate request" says (amend 7, 2026-12-30), and SHALL go on reconciling the file with the gateway. That exception SHALL NOT apply when no requests file exists. The list SHALL govern admission and what the API reports, and SHALL NOT govern renewal: a name whose request is in the requests file SHALL stay there, and be renewed by the gateway, when the name leaves the list, and leaving the list SHALL NOT move the name to the one-shot issue.
 
 #### Scenario: A name that is not on the list
 - GIVEN the list holds `proof.example.com` and an app has custom domain `shop.example.com`
@@ -662,7 +663,7 @@ The one-shot issue and the nightly renewal SHALL decide from one published value
 - THEN the one-shot issue runs and a `[[cert]]` block for it is installed, as before this change
 
 #### Scenario: No requests file
-- GIVEN no requests file exists and the store allow-list is empty
+- GIVEN the store allow-list is empty and the requests path was confirmed absent at the start
 - WHEN a certificate is issued by the one-shot issue and the nightly renewal runs, once with the controller's process for the requests file running and once after it failed at every start
 - THEN both behave as before this change, and no requests file is read by either call
 
@@ -671,7 +672,7 @@ The one-shot issue and the nightly renewal SHALL decide from one published value
 - WHEN the controller starts, a certificate is posted to `/api/certs/issue` for a name that never had a request, and the nightly renewal runs
 - THEN the controller has started, neither call starts a one-shot issue, the renewal logs one error, and the value is reported as unresolved: unreadable in the first case, not durable in the second
 - AND in the second case, after a sync has succeeded, the same post starts the one-shot issue and the nightly renewal renews the block due soonest
-- AND when the file turned invalid under a process that had read it, the renewal leaves out `proof.example.com` and reissues `shop.example.com`
+- AND when the file turned invalid under a process that had resolved its value, the renewal leaves out `proof.example.com` and reissues `shop.example.com`
 
 #### Scenario: Absence is not confirmed (amend 7)
 - GIVEN an empty store allow-list, and either a requests path whose check fails or does not return in time, or a requests file whose process fails at every start until its supervisor gives up
@@ -972,7 +973,7 @@ The gateway SHALL begin a turn only under the configuration in which the name wa
 - GIVEN the gateway agrees on the file without the name, and an order begun under the earlier list is still open for it
 - WHEN the controller observes the gateway
 - THEN the withdrawal is not complete
-- AND the certificate of that turn is not stored, and the first answer after the turn ended is judged as any other: with the name declared by the pin or a domain with an issuer it is held, and with no entry, or one that is manual or reserved, the final write is made and the withdrawal completes when it is durably written
+- AND the certificate of that turn is not stored, and the first answer after the turn ended is judged as any other: with agreement, a durable file and an idle entry that the pin or a domain declares with an issuer it is held, with another turn running or no agreement it waits, and with no entry, or one that is manual or reserved, the final write is made and the withdrawal completes when it is durably written
 
 #### Scenario: The controller restarts during a withdrawal
 - GIVEN a withdrawal whose write succeeded and whose completion was not seen, and the controller is restarted
@@ -1016,8 +1017,8 @@ The gateway SHALL begin a turn only under the configuration in which the name wa
 #### Scenario: The base declaration is removed (amend 7)
 - GIVEN that name, held, with an order of the base configuration still open
 - WHEN the declaration is removed from the base configuration and the gateway reloaded
-- THEN the name stays claimed and is reported with a turn still running while the gateway reports that turn, and an operator's call made then answers that the withdrawal is pending when its wait ends
-- AND on the first answer that shows no declaration with an issuer and no turn for it the name is taken out of the record of withdrawals, and when that write is durably written the withdrawal is complete and the next `POST /api/certs/issue` for it starts the one-shot issue
+- THEN the name stays claimed and is reported with a turn still running while the gateway reports that turn, and an operator's call made then answers that the withdrawal is pending when its wait ends with no other outcome reached
+- AND on the first answer that agrees and shows no declaration with an issuer and no turn for it the name is taken out of the record of withdrawals, and when that write is durably written the withdrawal is complete and the next `POST /api/certs/issue` for it starts the one-shot issue
 
 #### Scenario: The final write is not durable (amend 7)
 - GIVEN a name whose last evidence was seen, the file renamed without it, and the directory sync of that write failed
@@ -1034,9 +1035,9 @@ The gateway SHALL begin a turn only under the configuration in which the name wa
 
 #### Scenario: The controller restarts while a name is held (amend 7)
 - GIVEN that name, held, and the controller's process for the requests file is restarted
-- WHEN the name is posted to `/api/certs/issue` before the gateway has been asked again
-- THEN the status is 409
-- AND the first answer that shows the declaration reports the name as held again and the file is not written
+- WHEN the name, taken off the store allow-list, is posted to `/api/certs/issue` before the gateway has been asked again
+- THEN the status is 409 and the error is `name_has_certificate_request`
+- AND the first answer that agrees, with the file durable, and shows the declaration idle reports the name as held again and the file is not written
 
 ### Requirement: The previous gateway serves a store this change has written
 Every file this change adds to the gateway's state directory or beside the base configuration SHALL be one that the gateway build deployed before this change ignores. That build SHALL start on such a state, SHALL serve every single-name bundle in the store while ACME is enabled, and SHALL create no order for a name it did not order before.
