@@ -2,7 +2,7 @@
 
 > **PENDING**
 
-Contract only. Node `mjolnir-08hs.4` (retire-elixir-gateway-parser) of the campaign `mjolnir-08hs` (restructure-gateway-boundaries). Second text (second text, 2026-12-30): the six forks are decided ([`steer.md`](steer.md)), and advise round 1 sent the first text back with five points, answered in [`design.md`](design.md), last section. The build does not start before a review has accepted the contract.
+Contract only. Node `mjolnir-08hs.4` (retire-elixir-gateway-parser) of the campaign `mjolnir-08hs` (restructure-gateway-boundaries). Second text (second text, 2026-12-30): the six forks are decided ([`steer.md`](steer.md)), and advise round 1 sent the first text back with five points, answered in [`design.md`](design.md), last section. Third text (third text, 2026-12-30): advise round 2 sent the second text back with six points; steer points 9 to 11 govern the answers, which are in `design.md`, last section. The build does not start before a review has accepted the contract.
 
 **Rigor:** architecture (deploy cutover, public TLS endpoint)
 **Capabilities:** `gateway-certs`, `gateway-serving-query`
@@ -23,7 +23,7 @@ The gateway's configuration has two readers: the Rust loader, and a copy in Elix
 
 ## What does not change
 
-The serving socket, its answer, its client and the setting `MJOLNIR_GATEWAY_SERVING_QUERY`. How routes are written. The order, the lock and the registry reads of a stop. `config classify`, admission of a domain, and the certificate store's question to the offline loader. The files `lib/mjolnir/api/domains.ex`, `lib/mjolnir/vm.ex`, `lib/mjolnir/deploy/vm_lock.ex`, `lib/mjolnir/deploy/registry.ex`, `lib/mjolnir/api/certs.ex`, `lib/mjolnir/gateway/certs.ex` and `base_file.ex` are not edited.
+The serving socket, its answer, the checks and budgets of its client, and the setting `MJOLNIR_GATEWAY_SERVING_QUERY`; of what the client's questions decide, one case changes (design D4) (third text, 2026-12-30). How routes are written. The order, the lock and the registry reads of a stop. `config classify`, admission of a domain, and the certificate store's question to the offline loader. The files `lib/mjolnir/api/domains.ex`, `lib/mjolnir/vm.ex`, `lib/mjolnir/deploy/vm_lock.ex`, `lib/mjolnir/deploy/registry.ex`, `lib/mjolnir/api/certs.ex`, `lib/mjolnir/gateway/certs.ex` and `base_file.ex` are not edited.
 
 ## Facts observed (commit `96a5577a`)
 
@@ -52,13 +52,13 @@ The serving socket, its answer, its client and the setting `MJOLNIR_GATEWAY_SERV
 No new UI because no command, endpoint or output line is added. Two existing surfaces differ:
 
 - **Working**: `mjolnir-gateway config check --json` shows `tcp` or `unix` beside each route. A deploy's output is unchanged.
-- **Failed**: with an earlier gateway binary installed under the new controller, a deploy that replaces a VM ends with the existing line that the route is not confirmed and names the previous VM, and the controller log says `untyped`, under every value of the serving setting (design D6).
+- **Failed**: with an earlier gateway binary installed under the new controller, a deploy that replaces the VM of an app with a routed domain (third text, 2026-12-30) ends with the existing line that the route is not confirmed and names the previous VM, and the controller log says `untyped`, under every value of the serving setting (design D6).
 - **Off**: on a controller without a gateway, `POST /api/certs/issue` for a site alias on the old path answers the existing `503 gateway_config_unreadable` (design D7).
 
 ## Risks
 
 - **A stop decided differently.** The reader of a backend changes under conditions that guard a running VM. Bounded by design D5: one stated relaxation (a scope id written as zero, which also reaches which names count as contested), and a differential test over both readers that fails on any other difference before the old reader is deleted. A late route to port 0 adds one keep at the veto (D4).
-- **An earlier gateway binary.** After the controller of this change is live, rolling the gateway back alone leaves every replaced VM running until the gateway is restored, also under the setting `off`, where the earlier controller would stop it (D6). Kept VMs are not stopped later (`mjolnir-migo`).
+- **An earlier gateway binary.** After the controller of this change is live, rolling the gateway back alone leaves every VM displaced from an app with a routed domain running until the gateway is restored (third text, 2026-12-30), also under the setting `off`, where the earlier controller would stop it (D6). Kept VMs are not stopped later (`mjolnir-migo`).
 - **Tests that pass without a gateway.** Once the copy is gone, a test of what the gateway says needs the binary. On a machine without it those tests do not run (design D10).
 - **Two live contracts.** The serving and store contracts were reviewed with the present reader. This change must not alter the order or the inputs they fixed; design D5 and D11 say what is held still. The store's rule about restarting a controller binds this rollout too (D9).
 
