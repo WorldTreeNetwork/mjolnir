@@ -726,7 +726,10 @@ defmodule Mjolnir.API.CertStoreTest do
       {"another certificate", %{"sha256" => String.duplicate("0", 64)}, %{}},
       {"without a listener", %{}, %{"tls" => false}},
       {"without the counts", %{}, %{"in_force" => %{"source" => "missing", "sha256" => nil}}},
-      {"with an error word", %{}, %{"error" => "bad_request"}}
+      {"with an error word", %{}, %{"error" => "bad_request"}},
+      {"valid for no time", %{}, %{"not_before" => Sim.expiry()}},
+      {"requested with another issuer", %{},
+       %{"declared" => %{"issuer" => "dns-01", "declared_by" => "request"}}}
     ]
 
     defp unusable(sim, served, more) do
@@ -748,6 +751,7 @@ defmodule Mjolnir.API.CertStoreTest do
             |> Map.put("host", host)
             |> Map.merge(Map.take(more, ["error"]))
             |> put_in(["listeners", "tls"], exact?)
+            |> spoil(more)
             |> update_in(["requests", "in_force"], &(more["in_force"] || &1))
 
           reply ->
@@ -755,6 +759,29 @@ defmodule Mjolnir.API.CertStoreTest do
         end
       )
     end
+
+    # In every copy of it that the answer has.
+    defp spoil(reply, %{"declared" => declared}) do
+      entry = %{hd(Sim.wanted_of(@shop)) | "state" => "due"}
+
+      reply
+      |> put_in(["host", "declared"], declared)
+      |> Map.put("wanted", [Map.merge(entry, declared)])
+      |> put_in(["requests", "in_force"], %{
+        "source" => "file",
+        "sha256" => Sim.hex(64),
+        "count" => 1,
+        "skipped" => 0,
+        "over_limit" => 0
+      })
+    end
+
+    defp spoil(reply, %{"not_before" => at}) do
+      entry = %{Sim.certificate(@shop, "stored", Sim.expiry(), true) | "not_before" => at}
+      %{reply | "certificates" => [entry]}
+    end
+
+    defp spoil(reply, _), do: reply
 
     test "an answer that contradicts itself admits nothing [TC55]", %{sim: sim} do
       stand(sim, [@shop], fn _ ->

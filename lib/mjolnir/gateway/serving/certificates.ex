@@ -11,11 +11,13 @@ defmodule Mjolnir.Gateway.Serving.Certificates do
     * `requests: true` — the report about the requests file, with the instance
       and the number of attempts
     * `host: name` — the one host that the request named
-    * `names: names` — for each, its stored certificate, its declaration, the
-      state of an entry that a request declares, whether a turn is running for
-      it under any declaration, and whether it is served
+    * `names: names` — for each, its stored certificate, its declaration,
+      whether a turn is running for it under any declaration, and whether it is
+      served
     * `outranked: names` — those that something else than a request declares
     * `missing: names` — those the issuer has no word on
+    * `others: names` — the names that a request declares and that are not among
+      these, without one whose turn is running
 
   An answer about one host is no answer about the others, and one that says two
   things that cannot both hold says nothing. The gateway takes the catalog part
@@ -76,7 +78,8 @@ defmodule Mjolnir.Gateway.Serving.Certificates do
          :ok <- scope(reply, host, certificates, wanted, requests),
          {:ok, asked} <- host(reply, host, tls),
          :ok <- same_selection(asked, tls, certificates),
-         :ok <- same_declaration(asked, wanted) do
+         :ok <- same_declaration(asked, wanted),
+         :ok <- in_force(asked, wanted, requests) do
       {:ok,
        %{
          instance: instance,
@@ -91,8 +94,8 @@ defmodule Mjolnir.Gateway.Serving.Certificates do
   end
 
   # The whole of what a gateway without the operation says. With anything beside
-  # it, it is no such gateway.
-  defp no_error(reply) when reply == %{"v" => 1, "error" => "bad_request"}, do: :bad_request
+  # it, it is no such gateway. Compared strictly: 1.0 is not the version 1.
+  defp no_error(reply) when reply === %{"v" => 1, "error" => "bad_request"}, do: :bad_request
   defp no_error(%{"error" => "too_large"}), do: {:unavailable, "too_large"}
   defp no_error(%{"error" => _}), do: {:unavailable, "error"}
   defp no_error(_), do: :ok
@@ -161,8 +164,10 @@ defmodule Mjolnir.Gateway.Serving.Certificates do
          stored? = source == "stored",
          {:ok, _} <- record(entry, "authority", @authorities, stored?),
          {:ok, _} <- record(entry, "produced_by", @producers, stored?),
-         {:ok, _} <- date(entry, "not_before"),
+         {:ok, not_before} <- date(entry, "not_before"),
          {:ok, not_after} <- date(entry, "not_after"),
+         # The gateway loads no certificate that ends before it begins.
+         :ok <- agreed(not_before < not_after),
          {:ok, sha256} <- hex(entry, "sha256", 64, "digest"),
          {:ok, dn} <- issuer_dn(entry) do
       {:ok,
@@ -260,10 +265,19 @@ defmodule Mjolnir.Gateway.Serving.Certificates do
       else: {:unavailable, "host"}
   end
 
+  # A request declares a name only while the list in force has it, and the list
+  # and the declarations are of one moment. The entry of a running turn is not:
+  # it keeps the declaration the turn began under.
+  defp in_force(asked, wanted, requests) do
+    idle = Enum.count(wanted, &(by_request?(&1) and &1.state != "running"))
+    named = if by_request?(asked), do: 1, else: 0
+    agreed(max(idle, named) <= requests.count)
+  end
+
   defp wanted(value) do
     with {:ok, entry} <- object(value, "type"),
          {:ok, name} <- name(entry, "name"),
-         {:ok, declared} <- declaration(entry),
+         {:ok, declared} <- declaration(entry, name),
          {:ok, _} <- word_or_nil(entry, "authority", @authorities),
          {:ok, state} <- word(entry, "state", @states),
          {:ok, _} <- count_or_nil(entry, "next_permitted_unix"),
@@ -276,11 +290,20 @@ defmodule Mjolnir.Gateway.Serving.Certificates do
   end
 
   # Null for a name that is reserved without an issuer.
-  defp declaration(entry) do
+  defp declaration(entry, name) do
     with {:ok, issuer} <- word_or_nil(entry, "issuer", @issuers),
          {:ok, by} <- word(entry, "declared_by", @declarers),
+         :ok <- agreed(declares?(by, issuer) and not (issuer == "http-01" and wildcard?(name))),
          do: {:ok, %{issuer: issuer, declared_by: by}}
   end
+
+  # The issuer each rule of the gateway can give.
+  defp declares?("pin", issuer), do: issuer == "dns-01"
+  defp declares?("cert", issuer), do: issuer == "manual"
+  defp declares?("request", issuer), do: issuer == "http-01"
+  defp declares?("domain", issuer), do: issuer in ["dns-01", "http-01", nil]
+
+  defp wildcard?(name), do: String.starts_with?(name, "*.")
 
   defp attempt(nil), do: {:ok, nil}
 
@@ -303,7 +326,7 @@ defmodule Mjolnir.Gateway.Serving.Certificates do
          {:ok, ^asked} <- name(host, "name"),
          {:ok, directory} <- bool(host, "directory"),
          {:ok, declared} <- fetch(host, "declared"),
-         {:ok, declared} <- declared(declared),
+         {:ok, declared} <- declared(declared, asked),
          {:ok, covered} <- bool(host, "covered"),
          {:ok, exact} <- bool(host, "exact"),
          {:ok, served} <- fetch(host, "served"),
@@ -368,8 +391,10 @@ defmodule Mjolnir.Gateway.Serving.Certificates do
     end
   end
 
-  defp declared(nil), do: {:ok, nil}
-  defp declared(value), do: with({:ok, entry} <- object(value, "type"), do: declaration(entry))
+  defp declared(nil, _name), do: {:ok, nil}
+
+  defp declared(value, name),
+    do: with({:ok, entry} <- object(value, "type"), do: declaration(entry, name))
 
   defp served(nil), do: {:ok, nil}
 
@@ -383,6 +408,9 @@ defmodule Mjolnir.Gateway.Serving.Certificates do
   end
 
   # ── Fields ─────────────────────────────────────────────────────────────────
+
+  defp agreed(true), do: :ok
+  defp agreed(false), do: {:unavailable, "contradiction"}
 
   defp list(reply, key, max, fun) do
     case fetch(reply, key) do
@@ -487,7 +515,6 @@ defmodule Mjolnir.Gateway.Serving.Certificates do
        own(%{
          stored: stored,
          declared: entry && entry.declared,
-         requested: if(by_request?(entry), do: entry.state),
          running: match?(%{state: "running"}, entry),
          cert_state: cert_state(view.tls, name, by_host)
        })}
@@ -503,6 +530,12 @@ defmodule Mjolnir.Gateway.Serving.Certificates do
 
   def answer(view, :missing, names) do
     for name <- names, not is_map_key(view.wanted, name), do: :binary.copy(name)
+  end
+
+  def answer(view, :others, names) do
+    for {name, entry} <- view.wanted,
+        by_request?(entry) and entry.state != "running" and name not in names,
+        do: :binary.copy(name)
   end
 
   defp by_request?(%{declared: %{declared_by: "request"}}), do: true

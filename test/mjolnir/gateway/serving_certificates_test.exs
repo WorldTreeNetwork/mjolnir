@@ -160,6 +160,11 @@ defmodule Mjolnir.Gateway.ServingCertificatesTest do
     {"declared and not wanted", [{["wanted"], []}]},
     {"wanted otherwise", [{["host", "declared", "issuer"], "dns-01"}]},
     {"an attempt from the future", [{["wanted", 0, "last_attempt", "seq"], 2}]},
+    {"valid until before it begins", [{["certificates", 0, "not_before"], 1_805_776_001}]},
+    {"valid for no time", [{["certificates", 0, "not_before"], 1_805_776_000}]},
+    {"requested, and no list", [{["requests", "in_force", "count"], 0}]},
+    {"requested for the host alone",
+     [{["requests", "in_force", "count"], 0}, {["wanted", 0, "state"], "running"}]},
     {"an attempt without its turn", [{["wanted", 0, "last_attempt", "state"], "running"}]}
   ]
 
@@ -169,6 +174,113 @@ defmodule Mjolnir.Gateway.ServingCertificatesTest do
       assert ask_with(sim, change) == {:unavailable, "contradiction"}, what
     end
   end
+
+  @legal [
+    {"dns-01", "pin"},
+    {"manual", "cert"},
+    {"http-01", "request"},
+    {"dns-01", "domain"},
+    {"http-01", "domain"},
+    {nil, "domain"}
+  ]
+
+  test "a declaration has an issuer that its rule can give [TC29]", %{sim: sim} do
+    # Both copies agree, and the running turn has its own.
+    for issuer <- ["dns-01", "http-01", "manual", nil],
+        by <- ~w(pin cert domain request),
+        state <- ["due", "running"] do
+      both = fn reply ->
+        for {path, value} <- [
+              {["wanted", 0, "issuer"], issuer},
+              {["wanted", 0, "declared_by"], by},
+              {["wanted", 0, "state"], state},
+              {["host", "declared", "issuer"], issuer},
+              {["host", "declared", "declared_by"], by}
+            ],
+            reduce: reply,
+            do: (reply -> put(reply, path, value))
+      end
+
+      expected = if {issuer, by} in @legal, do: :ok, else: "contradiction"
+      assert {issuer, by, state, elem_or_ok(ask_with(sim, both))} == {issuer, by, state, expected}
+    end
+
+    # No rule gives a wildcard to HTTP-01.
+    Sim.set(sim, answer: nil, base: %{"*.example.com" => {"dns-01", "domain"}})
+    assert {:ok, _} = ask(sim, requests: true)
+
+    for by <- ["domain", "request"] do
+      Sim.set(sim, base: %{"*.example.com" => {"http-01", by}})
+      assert ask(sim, requests: true) == {:unavailable, "contradiction"}
+    end
+  end
+
+  defp elem_or_ok({:ok, _}), do: :ok
+  defp elem_or_ok({:unavailable, word}), do: word
+
+  test "a name that a request declares is in the list in force [TC29]", %{sim: sim} do
+    for count <- [0, 1], state <- ["due", "running"], extra <- [0, 1] do
+      Sim.set(sim,
+        answer: fn reply ->
+          [row] = reply["wanted"]
+          rows = for name <- Enum.take([@a, @b], 1 + extra), do: %{row | "name" => name}
+
+          %{reply | "wanted" => Enum.map(rows, &%{&1 | "state" => state})}
+          |> put(["requests", "in_force", "count"], count)
+        end
+      )
+
+      # The entry of a turn is not of the moment of the list.
+      right? = state == "running" or 1 + extra <= count
+      expected = if right?, do: :ok, else: "contradiction"
+
+      assert {count, state, extra, elem_or_ok(ask(sim, requests: true))} ==
+               {count, state, extra, expected}
+    end
+  end
+
+  # Every number of an answer, one after the other, as a float of its value.
+  test "a number that is no integer is no number [TC29]", %{sim: sim} do
+    Sim.set(sim, attempts: %{@a => Sim.attempt(1, "failed", "timeout")})
+
+    full = fn reply ->
+      reply
+      |> put(["issuer", "account"], %{
+        "state" => "waiting",
+        "until_unix" => 5,
+        "kind" => "timeout"
+      })
+      |> put(["issuer", "first_issue", "next_place_unix"], 5)
+      |> put(["wanted", 0, "next_permitted_unix"], 5)
+    end
+
+    assert {:ok, _} = ask_with(sim, full)
+    paths = integers(full.(Sim.reply(sim, @a)), [])
+    assert length(paths) == 15
+    assert ["v"] in paths
+
+    for path <- paths do
+      assert {path, {:unavailable, _}} = {path, ask_with(sim, &floated(full.(&1), path))}
+    end
+
+    for v <- [1.0, true, "1", nil, 0] do
+      Sim.set(sim, answer: fn _ -> %{"v" => v, "error" => "bad_request"} end)
+      assert ask(sim, requests: true) == {:unavailable, "error"}
+    end
+  end
+
+  defp integers(map, at) when is_map(map),
+    do: Enum.flat_map(map, fn {key, value} -> integers(value, at ++ [key]) end)
+
+  defp integers(list, at) when is_list(list),
+    do: list |> Enum.with_index() |> Enum.flat_map(fn {v, i} -> integers(v, at ++ [i]) end)
+
+  defp integers(n, at) when is_integer(n), do: [at]
+  defp integers(_, _), do: []
+
+  defp floated(n, []), do: n / 1
+  defp floated(map, [key | path]) when is_map(map), do: Map.update!(map, key, &floated(&1, path))
+  defp floated(list, [i | path]), do: List.update_at(list, i, &floated(&1, path))
 
   test "an answer about another host, or about one when all were asked [TC29]", %{sim: sim} do
     other = Sim.certificate(@b, "stored", 1, true)
@@ -315,7 +427,6 @@ defmodule Mjolnir.Gateway.ServingCertificatesTest do
 
     assert %{
              stored: %{names: [@a], not_after: 1_805_776_000, issuer_dn: "C=US, " <> _},
-             requested: "ok",
              running: false,
              cert_state: "served"
            } = answers.names[@a]
@@ -323,14 +434,13 @@ defmodule Mjolnir.Gateway.ServingCertificatesTest do
     assert answers.names[@b] == %{
              stored: nil,
              declared: nil,
-             requested: nil,
              running: false,
              cert_state: "absent"
            }
 
     Sim.set(sim, running: [{@b, "domain"}])
     assert {:ok, %{answers: %{names: running}}} = ask(sim, names: [@b])
-    assert %{requested: nil, running: true} = running[@b]
+    assert %{running: true} = running[@b]
     Sim.set(sim, running: [])
 
     assert answers.outranked == []

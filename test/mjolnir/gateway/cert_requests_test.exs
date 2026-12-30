@@ -1234,6 +1234,32 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
       assert CertRequests.claim(@a) == nil
     end
 
+    defp backwards, do: %{Sim.certificate(@c, "stored", 5, true) | "not_before" => 5}
+
+    test "a stranger's row that keeps the count does not complete it [TC48]", %{sim: sim} do
+      settled!(sim, [@a, @b], reload_now())
+      {:ok, :added} = request(@a)
+      {:ok, :added} = request(@b)
+      CertRequests.observe()
+      # B is declared by the base configuration, so one more row fits the count.
+      Sim.set(sim, running: [@a], base: %{@b => {"http-01", "domain"}})
+      assert CertRequests.withdraw(@a, 100) == :pending
+
+      stranger = fn reply ->
+        Map.update!(reply, "wanted", fn wanted ->
+          for %{"name" => name} = row <- wanted do
+            if name == @a, do: %{row | "name" => @c, "state" => "due"}, else: row
+          end
+        end)
+      end
+
+      Sim.set(sim, answer: stranger)
+      capture_log(fn -> CertRequests.observe() end)
+      assert CertRequests.status().withdrawing == [{@a, {:answer, "contradiction"}}]
+      Sim.set(sim, answer: nil)
+      assert CertRequests.observe().withdrawing == [{@a, :turn_running}]
+    end
+
     test "an answer that is not whole does not complete it [TC48]", %{sim: sim} do
       settled!(sim, [@a, @b], reload_now())
       {:ok, :added} = request(@a)
@@ -1252,6 +1278,12 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
         update_in(without_a.(reply), ["wanted", Access.all(), "name"], fn _ -> @c end)
       end
 
+      # An idle row that a request declares, in the place of A's, and in that of B's
+      # as well: the count is right, and the name is not in the file.
+      idle = &%{hd(without_a.(&1)["wanted"]) | "name" => @c}
+      requested_by_nobody = &Map.update!(without_a.(&1), "wanted", fn w -> [idle.(&1) | w] end)
+      backwards = &Map.put(without_a.(&1), "certificates", [backwards()])
+
       counted = fn key, n -> &put_in(without_a.(&1), ["requests", "in_force", key], n) end
 
       for {answer, word} <- [
@@ -1259,6 +1291,9 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
             {fn _ -> Sim.reply(sim, @a) end, "host"},
             {&Map.put(&1, "error", "bad_request"), "error"},
             {fn _ -> %{"v" => 1, "error" => "bad_request", "host" => nil} end, "error"},
+            {fn _ -> %{"v" => 1.0, "error" => "bad_request"} end, "error"},
+            {requested_by_nobody, "contradiction"},
+            {backwards, "contradiction"},
             {&%{&1 | "wanted" => []}, "contradiction"},
             {renamed, "contradiction"},
             {counted.("count", 0), "contradiction"},

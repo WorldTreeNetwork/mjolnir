@@ -545,7 +545,8 @@ defmodule Mjolnir.Gateway.CertRequests do
       requests: true,
       names: state.doc.withdrawing,
       outranked: Enum.map(state.doc.names, & &1["name"]),
-      missing: Enum.map(state.doc.names, & &1["name"])
+      missing: Enum.map(state.doc.names, & &1["name"]),
+      others: Enum.map(state.doc.names, & &1["name"])
     ]
   end
 
@@ -597,7 +598,9 @@ defmodule Mjolnir.Gateway.CertRequests do
         {name,
          cond do
            not agree? -> :agreement
-           held?(answers.names[name]) -> :turn_running
+           # Whatever declares it by now: the base configuration can take over a
+           # turn that a request began, and leave again.
+           answers.names[name].running -> :turn_running
            true -> :durability
          end}
       end)
@@ -637,11 +640,6 @@ defmodule Mjolnir.Gateway.CertRequests do
     end
   end
 
-  # An open order holds the name whatever declares it by now: the base
-  # configuration can take over a turn that a request began, and leave again. An
-  # idle entry of the base configuration does not.
-  defp held?(%{requested: requested, running: running}), do: running or requested != nil
-
   defp agree?(%{rewrite: true}, _), do: false
 
   defp agree?(%{bytes: nil}, report),
@@ -651,12 +649,13 @@ defmodule Mjolnir.Gateway.CertRequests do
     report.source == "file" and report.sha256 == state.sha256 and report.last_read == "accepted"
   end
 
-  # The gateway took every row of these bytes, and has a word on each name. An
-  # answer in which some are missing is not about the list it says it is.
+  # The gateway took every row of these bytes, has a word on each name, and has
+  # no other that a request declares. An answer in which that is not so is not
+  # about the list it says it is.
   defp whole?(%{bytes: nil}, _answers), do: true
 
-  defp whole?(state, %{requests: report, missing: missing}) do
-    missing == [] and report.skipped == 0 and report.over_limit == 0 and
+  defp whole?(state, %{requests: report, missing: missing, others: others}) do
+    missing == [] and others == [] and report.skipped == 0 and report.over_limit == 0 and
       report.count == length(state.doc.names)
   end
 

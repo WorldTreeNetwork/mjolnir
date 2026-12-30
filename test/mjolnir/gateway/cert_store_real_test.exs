@@ -85,15 +85,16 @@ defmodule Mjolnir.Gateway.CertStoreRealTest do
 
     assert host.declared == %{issuer: "http-01", declared_by: "request"}
     refute host.covered
-    assert %{requested: word, stored: nil, cert_state: "absent"} = names[@shop]
-    assert is_binary(word)
+
+    assert %{declared: %{declared_by: "request"}, stored: nil, cert_state: "absent"} =
+             names[@shop]
 
     # The attempt against the closed port ends, and with it the turn.
     assert CertRequests.withdraw(@shop, 60_000) == :complete
     assert CertRequests.status().claimed == []
 
     assert {:ok, %{answers: %{names: names}}} = ask(gw, names: [@shop])
-    assert names[@shop].requested == nil
+    assert %{declared: nil, running: false} = names[@shop]
   end
 
   test "a name that a block declares is reported as outranked", %{dir: dir} do

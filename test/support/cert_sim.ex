@@ -299,7 +299,7 @@ defmodule Mjolnir.Test.CertSim do
       "selected" => selected,
       "authority" => record,
       "produced_by" => record,
-      "not_before" => 1_798_000_000,
+      "not_before" => max(until - 90 * 86_400, 0),
       "not_after" => until,
       "sha256" => digest("#{name} #{source}"),
       "issuer_dn" => "C=US, O=Let's Encrypt, CN=R11"
@@ -333,6 +333,10 @@ defmodule Mjolnir.Test.CertSim do
       "last_attempt" => s.attempts[name]
     }
   end
+
+  @doc "The entry of a requested name, as a list."
+  def wanted_of(name),
+    do: [entry(%{stored: %{}, states: %{}, attempts: %{}}, name, "http-01", "request")]
 
   defp host(s, name) do
     served = picked(s, name)
