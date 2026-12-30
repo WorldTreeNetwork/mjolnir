@@ -834,6 +834,9 @@ impl Env {
     pub fn write_requests(&self, bytes: &[u8]) -> String {
         let new = self.dir().join("cert-requests.json.new");
         std::fs::write(&new, bytes).expect("write requests");
+        // Whatever the umask of the user who runs the tests.
+        std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o640))
+            .expect("mode of requests");
         std::fs::rename(&new, self.requests_path()).expect("rename requests");
         fingerprint(bytes)
     }

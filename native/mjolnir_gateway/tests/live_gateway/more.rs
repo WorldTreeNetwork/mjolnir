@@ -658,6 +658,8 @@ fn t10_a_store_that_cannot_be_listed_orders_nothing_for_a_new_name() {
     env.finish();
 }
 
+/// The base file still names the issuer, and only `enabled` changed. The
+/// certificate is stored for later.
 #[test]
 fn t10_a_certificate_that_arrives_after_acme_was_turned_off_is_not_served() {
     let env = Env::new();
@@ -674,7 +676,8 @@ fn t10_a_certificate_that_arrives_after_acme_was_turned_off_is_not_served() {
 
     // ACME is turned off while the order is in flight. The static
     // certificate is now the only one.
-    env.write_config(&domain("example.com", "none", Some(false)));
+    let off = on.replace("enabled = true", "enabled = false") + &env.static_tls();
+    env.write_config(&off);
     reload(&gw);
     let fixed = fingerprint(&env.static_cert.der);
     assert_eq!(tls_fp(gw.tls, "a.example.com"), Ok(fixed.clone()));
@@ -697,6 +700,33 @@ fn t10_a_certificate_that_arrives_after_acme_was_turned_off_is_not_served() {
     served(&gw, "a.example.com", &leaf);
     settle(&env);
     assert_eq!(env.world.orders_for("a.example.com"), 1);
+    env.finish();
+}
+
+/// ACME is turned off and the name leaves the configuration with it. Nothing
+/// says any more that this issuer may replace the certificate.
+#[test]
+fn tg46_a_name_that_is_removed_as_acme_goes_off_keeps_its_certificate() {
+    let env = Env::new();
+    let name = "a.example.com";
+    env.world.allow_orders(name, 1);
+    env.world.hold(Stage::Finalize, name);
+    seed_bundle(&env.state(), name, days(-80), days(10));
+    let kept = std::fs::read(bundle_path(&env.state(), name)).unwrap();
+    let plain = domain("example.com", "none", Some(false));
+    env.write_config(&format!("{plain}{}", env.acme(&pinned(&[name]))));
+    let gw = env.start();
+    env.world.wait_held(Stage::Finalize, name);
+    env.write_config(&plain);
+    reload(&gw);
+    env.world.release(Stage::Finalize, name);
+    issued(&env, name, 1);
+    gw.wait_log("superseded");
+    settle(&env);
+    assert_eq!(
+        std::fs::read(bundle_path(&env.state(), name)).unwrap(),
+        kept
+    );
     env.finish();
 }
 

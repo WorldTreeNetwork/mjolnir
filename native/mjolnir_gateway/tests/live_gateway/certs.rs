@@ -465,6 +465,183 @@ fn tg07_a_file_that_is_refused_keeps_the_list_before_it() {
     assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
     expect("not_regular", Value::Null);
     clear();
+    // Somebody else could have written it.
+    let doc = br#"{"version":1,"names":[]}"#;
+    env.write_requests(doc);
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o666)).unwrap();
+    expect("io", Value::Null);
+    clear();
+    // A link that leads nowhere is not a file that is missing.
+    let elsewhere = env.dir().join("elsewhere.json");
+    std::os::unix::fs::symlink(&elsewhere, &path).unwrap();
+    expect("not_regular", Value::Null);
+    std::fs::write(&elsewhere, doc).unwrap();
+    expect("not_regular", Value::Null);
+    clear();
+    env.finish();
+}
+
+/// The file on disk is spoiled while the certificate that was in it is served,
+/// and the CA answers with one that ends sooner.
+#[test]
+fn tg03_a_served_certificate_outlives_its_file_and_a_worse_answer() {
+    for pin in [true, false] {
+        let (env, sock, _dir) = shop();
+        let leaf = |left| Leaf {
+            not_before: days(-1),
+            not_after: days(left),
+            ..Leaf::default()
+        };
+        env.world.allow_orders(S1, 3);
+        env.world.set_leaf(S1, leaf(5));
+        env.world.hold(Stage::CertFetch, S1);
+        let old = seed_due(&env, S1, if pin { "dns-01" } else { "request" });
+        env.write_config(&if pin {
+            site(&env, "none", "", &pinned(&[S1]))
+        } else {
+            only_requests(&env)
+        });
+        env.request(if pin { &[] } else { &[S1] });
+        let gw = start(&env);
+        env.world.wait_held(Stage::CertFetch, S1);
+        // Larger than is read: at a reload, and at the commit.
+        let spoiled = vec![b'\n'; 1024 * 1024 + 1];
+        std::fs::write(bundle_path(&env.state(), S1), &spoiled).unwrap();
+        reload_all(&gw);
+        assert_eq!(tls_fp(gw.tls, S1), Ok(fingerprint(&old.der)));
+        env.world.release(Stage::CertFetch, S1);
+        let last = wait_attempt(&gw, &sock, S1, "failed");
+        assert_eq!(last["kind"], "store");
+        assert_eq!(bundle(&env, S1), spoiled);
+        assert_eq!(tls_fp(gw.tls, S1), Ok(fingerprint(&old.der)));
+        // It is due still, so the name is ordered when its wait is over.
+        env.world.set_leaf(S1, leaf(80));
+        end_wait(&env, S1);
+        reload_all(&gw);
+        let new = issued(&env, S1, 2);
+        served(&gw, S1, &new);
+        wait_state(&gw, &sock, S1, "ok");
+        env.finish();
+    }
+}
+
+/// The record of what produced it cannot be written, and the bundle could be.
+#[test]
+fn tg19_what_is_said_about_a_certificate_is_what_a_restart_says() {
+    let (env, sock, _dir) = shop();
+    env.world.allow_orders(S1, 2);
+    env.world.hold(Stage::CertFetch, S1);
+    let old = seed_due(&env, S1, "request");
+    env.write_config(&only_requests(&env));
+    env.request(&[S1]);
+    let mut gw = start(&env);
+    env.world.wait_held(Stage::CertFetch, S1);
+    let record = name_dir(&env.state(), S1).join("provenance.json");
+    std::fs::create_dir(&record).unwrap();
+    env.world.release(Stage::CertFetch, S1);
+    let last = wait_attempt(&gw, &sock, S1, "failed");
+    assert_eq!(last["kind"], "store");
+    let said = |sock: &Path| {
+        let one = report(sock, Some(S1))["certificates"][0].clone();
+        (one["sha256"].clone(), one["produced_by"].clone())
+    };
+    let before = said(&sock);
+    assert_eq!(before, (json!(fingerprint(&old.der)), json!("unknown")));
+    gw.kill();
+    let mut gw = start(&env);
+    assert_eq!(said(&sock), before);
+    std::fs::remove_dir(&record).unwrap();
+    end_wait(&env, S1);
+    reload_all(&gw);
+    let new = issued(&env, S1, 2);
+    served(&gw, S1, &new);
+    let now = said(&sock);
+    assert_eq!(now, (json!(fingerprint(&new)), json!("request")));
+    gw.kill();
+    let _gw = start(&env);
+    assert_eq!(said(&sock), now);
+    env.finish();
+}
+
+/// The CA's headers arrive and the rest of its answer does not, until the turn
+/// is over.
+#[test]
+fn tg59_a_retry_after_is_kept_when_its_answer_never_ends() {
+    let (mut env, sock, _dir) = shop();
+    env.timing.budget = 3_000;
+    env.timing.http = 60_000;
+    env.world.allow_orders(S1, 1);
+    env.world.set_order_error(S1, 429, Some("10800"));
+    env.world.stall_errors(true);
+    env.write_config(&only_requests(&env));
+    env.request(&[S1]);
+    let gw = start(&env);
+    let last = wait_attempt(&gw, &sock, S1, "failed");
+    assert_eq!(last["kind"], "timeout");
+    let near = |until: u64| {
+        let now = now_unix();
+        (now + 10_700..=now + 10_801).contains(&until)
+    };
+    let (until, _) = attempt(&env, S1).unwrap();
+    assert!(near(until), "{until}, now {}", now_unix());
+    drop(gw);
+
+    env.world.set_account_error(Some((429, Some("10800"))));
+    env.world.allow_accounts(2);
+    std::fs::remove_file(env.state().join("acme/account.json")).unwrap();
+    env.request(&[S2]);
+    let _gw = start(&env);
+    let mut account = Value::Null;
+    assert!(eventually(WAIT, || {
+        account = report(&sock, None)["issuer"]["account"].clone();
+        account["state"] == "waiting"
+    }));
+    assert_eq!(account["kind"], "timeout");
+    assert!(near(account["until_unix"].as_u64().unwrap()), "{account}");
+    env.world.stall_errors(false);
+    env.finish();
+}
+
+/// A turn is prepared for the base configuration, and the order is made for
+/// the request that is left when the base stops declaring the name.
+#[test]
+fn tg72_an_order_is_seen_as_the_request_it_was_made_for() {
+    let (env, sock, _dir) = shop();
+    let name = "example.com";
+    env.world.allow_orders(name, 1);
+    env.world.hold(Stage::Account, "");
+    env.world.hold(Stage::CertFetch, name);
+    seed_due(&env, name, "request");
+    let kept = bundle(&env, name);
+    env.write_config(&site(&env, "http-01", "", ""));
+    env.request(&[name]);
+    let gw = start(&env);
+    env.world.wait_held(Stage::Account, "");
+    assert_eq!(wanted(&sock, name)["declared_by"], "domain");
+    let without = format!(
+        "{}certificates = \"none\"\n{}",
+        domain("other.example", "none", Some(false)),
+        env.acme("")
+    );
+    env.write_config(&without);
+    reload_all(&gw);
+    env.world.release(Stage::Account, "");
+    env.world.wait_held(Stage::CertFetch, name);
+    let open = |when: &str| {
+        let row = wanted(&sock, name);
+        assert_eq!(row["state"], "running", "{when}: {row}");
+        assert_eq!(row["declared_by"], "request", "{when}: {row}");
+    };
+    open("the order is open");
+    let digest = env.request(&[]);
+    reload_all(&gw);
+    let requests = report(&sock, None)["requests"]["in_force"].clone();
+    assert_eq!(requests["sha256"], digest);
+    open("the request is withdrawn");
+    env.world.release(Stage::CertFetch, name);
+    gw.wait_log("superseded");
+    assert!(eventually(WAIT, || wanted(&sock, name) == Value::Null));
+    assert_eq!(bundle(&env, name), kept);
     env.finish();
 }
 
@@ -1290,6 +1467,29 @@ fn tg36_the_operation_keeps_the_rules_of_the_socket() {
     env.finish();
 }
 
+/// Forty thousand names of the longest kind that fits: more than one answer
+/// may hold, and a configuration that loads.
+#[test]
+fn tg36_an_answer_that_would_be_too_long_is_refused_as_the_socket_does_it() {
+    let (env, sock, _dir) = shop();
+    env.world.allow_accounts(0);
+    let names: Vec<String> = (0..45_000)
+        .map(|i| format!("{}{i:05}.example.com", "n".repeat(58)))
+        .collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let config = site(&env, "none", "", &pinned(&names));
+    let off = config.replace("enabled = true", "enabled = false") + &env.static_tls();
+    env.write_config(&off);
+    let _gw = start(&env);
+    let line = "{\"v\":1,\"op\":\"certificates\"}\n";
+    assert_eq!(error_of(&sock, line), "too_large");
+    // One host of them fits, and the socket goes on.
+    let one = report(&sock, Some(names[0]));
+    assert_eq!(one["wanted"].as_array().unwrap().len(), 1);
+    ask(&sock, None);
+    env.finish();
+}
+
 #[test]
 fn linux_tg36_a_third_user_gets_nothing_from_the_operation() {
     let Some((uid, gid)) = root_and_nobody() else {
@@ -1442,13 +1642,34 @@ fn answer_at(gw: &Gw, method: &str, token: &str) -> (u16, String, String) {
     http_path(gw.plain, method, "whatever.test", &path).unwrap()
 }
 
+/// The status for a challenge, asked with any `Host` line or with none.
+fn challenge_status(port: u16, host: Option<&str>, token: &str) -> u16 {
+    use std::io::Read;
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let host = host.map_or(String::new(), |host| format!("Host: {host}\r\n"));
+    let path = format!("/.well-known/acme-challenge/{token}");
+    write!(
+        stream,
+        "GET {path} HTTP/1.1\r\n{host}Connection: close\r\n\r\n"
+    )
+    .unwrap();
+    let mut answer = [0u8; 12];
+    stream.read_exact(&mut answer).unwrap();
+    String::from_utf8_lossy(&answer[9..]).parse().unwrap()
+}
+
 #[test]
 fn tg38_the_answer_is_there_while_its_attempt_runs_and_not_after() {
     let (mut env, sock, _dir) = shop();
     env.timing.budget = 4_000;
     env.world.allow_any_order();
-    let ends = ["ok", "refused", "late", "dropped"];
+    let ends = ["ok", "refused", "late", "dropped", "panic"];
     let name = |end: &str| format!("{end}.example.com");
+    env.extra_env
+        .push(("MJOLNIR_TEST_PANIC_ORDER".into(), name("panic")));
     env.write_config(&only_requests(&env));
     env.request(&[]);
     let gw = start(&env);
@@ -1487,6 +1708,11 @@ fn tg38_the_answer_is_there_while_its_attempt_runs_and_not_after() {
         }
         let gone = eventually(WAIT, || answer_at(&gw, "GET", &token).0 == 404);
         assert!(gone, "{end}: the answer stayed");
+        // Nor for the ordered name, another one, or a request without a host.
+        for host in [Some(name.as_str()), Some("other.example.com"), None] {
+            let status = challenge_status(gw.plain, host, &token);
+            assert_eq!(status, 404, "{end}: {host:?}");
+        }
         assert_eq!(
             std::fs::read_dir(webroot(&env)).unwrap().count(),
             0,
@@ -1499,6 +1725,12 @@ fn tg38_the_answer_is_there_while_its_attempt_runs_and_not_after() {
                 "validation"
             ),
             "late" => assert_eq!(wait_attempt(&gw, &sock, &name, "failed")["kind"], "timeout"),
+            "panic" => {
+                assert_eq!(
+                    wait_attempt(&gw, &sock, &name, "failed")["kind"],
+                    "internal"
+                )
+            }
             _ => gw.wait_log("superseded"),
         }
         env.world.release(Stage::ChallengeReady, &name);
@@ -1636,6 +1868,24 @@ fn tg40_check_and_classify_say_the_issuer() {
     );
     let said: Value = serde_json::from_str(&classify(config, S2, true)).unwrap();
     assert_eq!(said["declared"]["declared_by"], "request");
+    // A candidate file takes the place of the one beside the configuration.
+    write(r#"{"version":1,"names":[{"name":"c1.example.com"}]}"#);
+    for (host, by) in [("c1.example.com", json!("request")), (S2, Value::Null)] {
+        let candidate = file.to_str().unwrap();
+        let out = env.run(&[
+            "config",
+            "classify",
+            host,
+            "--config",
+            config,
+            "--json",
+            "--requests",
+            candidate,
+        ]);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        let said: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(said["declared"]["declared_by"], by, "{host}: {said}");
+    }
     let said: Value = serde_json::from_str(&classify(config, "x.elsewhere.test", true)).unwrap();
     assert_eq!(said["declared"], Value::Null);
     assert_eq!(classify(config, "www.example.com", false), "local\n");
@@ -1787,6 +2037,50 @@ fn tg46_a_reload_waits_for_the_commit_section() {
     issued(&env, "example.com", 2);
     wait_state(&gw, &sock, "example.com", "ok");
     assert_eq!(authority(&env, "example.com").as_deref(), Some("dns-01\n"));
+    env.finish();
+}
+
+/// Everything between a rename and the sync of its directory is still inside
+/// the section: neither a hand-over nor a `set` comes in between.
+#[test]
+fn tg46_a_section_ends_with_its_last_sync() {
+    let (mut env, sock, _dir) = shop();
+    env = env.with_issue_gate();
+    env.world.allow_orders(S1, 1);
+    let steps = ["authority:renamed", "attempt:renamed", "commit:renamed"];
+    for step in steps {
+        env.issue_gate().hold(step);
+    }
+    // The second section comes when the first one's waiters are through.
+    env.world.hold(Stage::CertFetch, S1);
+    env.write_config(&only_requests(&env));
+    env.request(&[S1]);
+    let gw = start(&env);
+    let mut children = Vec::new();
+    for (at, step) in steps.into_iter().enumerate() {
+        env.issue_gate().wait_at(step);
+        let before = handovers(&gw).len();
+        // The same word, so that the order goes on after it.
+        let (mut child, ended) = set_beside(&env, S1, "request");
+        env.request(&[S1, "*.not.a.name"]);
+        gw.hup();
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(!ended(&mut child), "{step}: a set came in between");
+        assert_eq!(handovers(&gw).len(), before, "{step}: a hand-over did");
+        children.push(child);
+        env.issue_gate().pass(step);
+        // The first two are of one section.
+        if at > 0 {
+            for mut child in children.drain(..) {
+                assert!(child.wait().unwrap().success(), "{step}");
+            }
+            assert!(eventually(WAIT, || handovers(&gw).len() > before));
+            env.world.release(Stage::CertFetch, S1);
+        }
+    }
+    let leaf = issued(&env, S1, 1);
+    served(&gw, S1, &leaf);
+    wait_state(&gw, &sock, S1, "ok");
     env.finish();
 }
 

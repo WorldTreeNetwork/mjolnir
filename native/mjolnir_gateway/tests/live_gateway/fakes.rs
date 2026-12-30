@@ -65,11 +65,13 @@ pub enum Reply {
     Send(Response),
     /// Keep the connection open and never answer.
     Hang,
+    /// Send the status and the headers, and never the body.
+    Stall(Response),
 }
 
 impl Reply {
     fn with_header(mut self, name: &str, value: &str) -> Self {
-        if let Reply::Send(response) = &mut self {
+        if let Reply::Send(response) | Reply::Stall(response) = &mut self {
             response.headers.push((name.to_owned(), value.to_owned()));
         }
         self
@@ -145,14 +147,17 @@ where
                     return;
                 };
                 let head_only = request.method == "HEAD";
-                match handler(request) {
-                    Reply::Hang => {
-                        // Hold the socket until the client gives up.
-                        let _ = conn.set_read_timeout(Some(Duration::from_secs(600)));
-                        let mut sink = [0u8; 64];
-                        while matches!(conn.read(&mut sink), Ok(n) if n > 0) {}
-                    }
-                    Reply::Send(response) => {
+                // Hold the socket until the client gives up.
+                let hold = |conn: &mut TcpStream| {
+                    let _ = conn.set_read_timeout(Some(Duration::from_secs(600)));
+                    let mut sink = [0u8; 64];
+                    while matches!(conn.read(&mut sink), Ok(n) if n > 0) {}
+                };
+                let reply = handler(request);
+                let stalls = matches!(reply, Reply::Stall(_));
+                match reply {
+                    Reply::Hang => hold(&mut conn),
+                    Reply::Send(response) | Reply::Stall(response) => {
                         let mut out = format!(
                             "HTTP/1.1 {} X\r\nContent-Length: {}\r\nConnection: close\r\n",
                             response.status,
@@ -163,6 +168,11 @@ where
                         }
                         out.push_str("\r\n");
                         let _ = conn.write_all(out.as_bytes());
+                        if stalls {
+                            let _ = conn.flush();
+                            hold(&mut conn);
+                            return;
+                        }
                         if !head_only {
                             let _ = conn.write_all(&response.body);
                         }
@@ -309,6 +319,8 @@ struct Inner {
 
     // The CA.
     directory_down: bool,
+    /// An error answer stops after its headers.
+    stall_errors: bool,
     /// Status and `Retry-After` for every registration.
     account_error: Option<(u16, Option<String>)>,
     /// Error type and detail of a refused registration.
@@ -469,6 +481,11 @@ impl World {
         self.lock()
             .order_error
             .insert(name.to_owned(), (status, retry_after.map(str::to_owned)));
+    }
+
+    /// The error answers to registrations and orders stop after the headers.
+    pub fn stall_errors(&self, stall: bool) {
+        self.lock().stall_errors = stall;
     }
 
     pub fn set_account_problem(&self, kind: &str, detail: &str) {
@@ -714,6 +731,13 @@ impl World {
         )
     }
 
+    fn cut(reply: Reply, stall: bool) -> Reply {
+        match reply {
+            Reply::Send(response) if stall => Reply::Stall(response),
+            reply => reply,
+        }
+    }
+
     fn problem_of(status: u16, kind: &str, detail: &str, retry_after: Option<&str>) -> Reply {
         let reply = Response::json(
             status,
@@ -789,7 +813,8 @@ impl World {
                 if let Some((kind, detail)) = &inner.account_problem {
                     return Self::problem_of(status, kind, detail, retry.as_deref());
                 }
-                return Self::problem(status, "rateLimited", retry.as_deref());
+                let reply = Self::problem(status, "rateLimited", retry.as_deref());
+                return Self::cut(reply, inner.stall_errors);
             }
             return Response::json(201, serde_json::json!({"status": "valid"}))
                 .with_header("Location", &format!("{base}/acct/1"));
@@ -819,7 +844,8 @@ impl World {
                         500 => "serverInternal",
                         _ => "rateLimited",
                     };
-                    return Self::problem(status, kind, retry.as_deref());
+                    let reply = Self::problem(status, kind, retry.as_deref());
+                    return Self::cut(reply, inner.stall_errors);
                 }
                 let order = Order {
                     name: name.clone(),
