@@ -143,19 +143,19 @@ defmodule Mjolnir.API.CertStoreTest do
     test = self()
     tracer = spawn_link(fn -> collect([]) end)
     pids = [test, Process.whereis(CertRequests)]
-    for pid <- pids, do: :erlang.trace(pid, true, [:call, {:tracer, tracer}])
+    for pid <- pids, do: :erlang.trace(pid, true, [:call, :set_on_spawn, {:tracer, tracer}])
     {:module, :file} = Code.ensure_loaded(:file)
     :erlang.trace_pattern({:file, :_, :_}, true, [])
 
     try do
       fun.()
     after
-      for pid <- pids, do: :erlang.trace(pid, false, [:call])
+      for pid <- pids, do: :erlang.trace(pid, false, [:call, :set_on_spawn])
       :erlang.trace_pattern({:file, :_, :_}, false, [])
     end
 
-    ref = :erlang.trace_delivered(test)
-    assert_receive {:trace_delivered, ^test, ^ref}
+    ref = :erlang.trace_delivered(:all)
+    assert_receive {:trace_delivered, :all, ^ref}
     send(tracer, {:paths, test})
     assert_receive {:paths, paths}
     paths

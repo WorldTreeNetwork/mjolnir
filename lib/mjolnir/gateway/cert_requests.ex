@@ -48,6 +48,9 @@ defmodule Mjolnir.Gateway.CertRequests do
   # The group of the gateway's service user, as in `Mjolnir.Gateway.Certs`.
   @owner {0, 988}
   @withdraw_wait 30_000
+  # How long a read of the file may take, and with it the start of the controller.
+  @read_wait 5_000
+  @reader __MODULE__.Reader
 
   @intervals %{
     # After an agreement is first seen, and from then on.
@@ -224,6 +227,7 @@ defmodule Mjolnir.Gateway.CertRequests do
       allow: allow,
       path: Keyword.get_lazy(opts, :path, &default_path/0),
       rows_max: Keyword.get(opts, :rows_max, @rows_max),
+      read_wait: Keyword.get(opts, :read_wait, @read_wait),
       serving: Keyword.get(opts, :serving, []),
       reload: Keyword.get(opts, :reload, &reload_gateway/0),
       fs: Map.merge(default_fs(), Map.new(Keyword.get(opts, :fs, []))),
@@ -581,7 +585,7 @@ defmodule Mjolnir.Gateway.CertRequests do
       state
       | mode: :fault,
         fault: reason,
-        found: state.found or reason != "io",
+        found: state.found or reason not in ["io", "timeout"],
         settled: [],
         acknowledged: {:unknown, "fault"}
     }
@@ -860,7 +864,48 @@ defmodule Mjolnir.Gateway.CertRequests do
 
   defp sha256(bytes), do: :crypto.hash(:sha256, bytes) |> Base.encode16(case: :lower)
 
-  defp read(%{path: path, rows_max: rows_max, fs: fs}) do
+  # A file system can stop answering, and the controller starts only after the
+  # first read. So another process reads, and this one waits for a bounded time.
+  # A reader that is stuck is not killed, and there is no second one beside it:
+  # either would cost one more of the few threads that the VM has for files, until
+  # the system answers. By its name the next owner of the file finds it too.
+  defp read(state) do
+    until = now() + state.read_wait
+
+    with pid when is_pid(pid) <- Process.whereis(@reader),
+         :timeout <- down(Process.monitor(pid), until) do
+      {:fault, "timeout"}
+    else
+      # What an earlier reader found is too old to be used.
+      _ -> read_until(state, until)
+    end
+  end
+
+  defp read_until(%{path: path, rows_max: rows_max, fs: fs}, until) do
+    {_, ref} =
+      spawn_monitor(fn ->
+        Process.register(self(), @reader)
+        exit({:read, read_file(path, rows_max, fs)})
+      end)
+
+    case down(ref, until) do
+      {:read, result} -> result
+      :timeout -> {:fault, "timeout"}
+      _ -> {:fault, "io"}
+    end
+  end
+
+  defp down(ref, until) do
+    receive do
+      {:DOWN, ^ref, _, _, reason} -> reason
+    after
+      max(until - now(), 0) ->
+        Process.demonitor(ref, [:flush])
+        :timeout
+    end
+  end
+
+  defp read_file(path, rows_max, fs) do
     case fs.stat.(path) do
       {:error, :enoent} -> :missing
       {:error, _} -> {:fault, "io"}
@@ -1016,12 +1061,17 @@ defmodule Mjolnir.Gateway.CertRequests do
 
   defp default_fs do
     %{
-      stat: &File.stat/1,
+      stat: &stat/1,
       sync_file: &sync(&1, [:raw, :read, :write]),
       sync_dir: &sync(&1, [:raw, :read, :directory]),
       rename: &File.rename/2,
       chown: &:file.change_owner/3
     }
+  end
+
+  # Raw, or a call that hangs would hold up the file server and every user of it.
+  defp stat(path) do
+    with {:ok, info} <- :file.read_file_info(path, [:raw]), do: {:ok, File.Stat.from_record(info)}
   end
 
   defp sync(path, modes) do

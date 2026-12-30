@@ -321,6 +321,42 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
       Process.whereis(CertRequests)
     end
 
+    test "starts without an answer of the file system, with one reader for all looks", %{sim: sim} do
+      opts = [fs: [stat: hanging()], read_wait: 30]
+
+      log =
+        capture_log(fn ->
+          {micros, pid} = :timer.tc(fn -> Sim.start_requests!(sim, "", opts) end)
+          assert micros < 2_000_000
+          assert CertRequests.claim(@a) == nil
+          for _ <- 1..5, do: assert(CertRequests.observe().state == {:fault, "timeout"})
+          assert Process.info(pid, :monitors) == {:monitors, []}
+          lost!(pid)
+          assert CertRequests.observe().state == {:fault, "timeout"}
+        end)
+
+      assert log =~ "cannot be used (timeout)"
+      assert_received {:stuck, reader}
+      refute_received {:stuck, _}
+      assert Process.alive?(reader)
+
+      # Its answer is an old one. The next look is made anew.
+      ref = Process.monitor(reader)
+      send(reader, {:returns, {:error, :eio}})
+      assert_receive {:DOWN, ^ref, _, _, _}
+      look = Task.async(fn -> CertRequests.observe() end)
+      assert_receive {:stuck, next}
+      send(next, {:returns, {:error, :enoent}})
+      assert Task.await(look).state == :dormant
+      assert Process.info(Process.whereis(CertRequests), :message_queue_len) |> elem(1) == 0
+      assert Sim.events(sim) == []
+    end
+
+    test "waits five seconds for the file system", %{sim: sim} do
+      Sim.start_requests!(sim, "")
+      assert :sys.get_state(CertRequests).read_wait == 5_000
+    end
+
     test "answers a caller that waits less than the start takes", %{sim: sim} do
       caller =
         Task.async(fn ->
