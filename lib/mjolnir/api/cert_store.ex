@@ -42,12 +42,16 @@ defmodule Mjolnir.API.CertStore do
       {:store, {:app, entry.app_name}}
     else
       case ops.read_alias.(name) do
-        {:ok, {_owner, site}} -> {:store, {:site, site}}
+        {:ok, {_owner, site}} -> if site?(site), do: {:store, {:site, site}}, else: unreadable()
         :not_found -> {:error, :name_not_found}
-        {:error, _} -> {:error, :alias_index_unreadable}
+        {:error, _} -> unreadable()
       end
     end
   end
+
+  # The index is read as it is, and the site becomes part of the request.
+  defp site?(site), do: is_binary(site) and site != "" and String.valid?(site)
+  defp unreadable, do: {:error, :alias_index_unreadable}
 
   # ── Issue ──────────────────────────────────────────────────────────────────
 

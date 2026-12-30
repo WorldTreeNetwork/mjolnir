@@ -12,6 +12,9 @@ defmodule Mjolnir.Test.CertSim do
   keeps the list in force and reports a refused read. `answer:` replaces the
   reply: `:absent`, `:foreign` (a peer outside the unit), `:broken`,
   `:bad_request`, `:slow`, or a function of the reply.
+
+  Its issuer orders a requested name when a load brings it into the list, and
+  notes `{:order, name}`.
   """
 
   use Agent
@@ -55,6 +58,8 @@ defmodule Mjolnir.Test.CertSim do
           directories: [],
           blocks: %{},
           combined: [],
+          # The stored name whose certificate is given for a name nothing covers.
+          default: nil,
           before_answer: nil,
           events: []
         },
@@ -130,12 +135,9 @@ defmodule Mjolnir.Test.CertSim do
 
   @doc "Put `bytes` in force, wherever they come from."
   def hold(sim, bytes) do
-    set(sim,
-      source: "file",
-      sha256: digest(bytes),
-      names: Enum.map(Jason.decode!(bytes)["names"], & &1["name"]),
-      last: {"accepted", nil}
-    )
+    names = Enum.map(Jason.decode!(bytes)["names"], & &1["name"])
+    for name <- names -- get(sim, :names), do: note(sim, {:order, name})
+    set(sim, source: "file", sha256: digest(bytes), names: names, last: {"accepted", nil})
   end
 
   def digest(bytes), do: :crypto.hash(:sha256, bytes) |> Base.encode16(case: :lower)
@@ -171,7 +173,7 @@ defmodule Mjolnir.Test.CertSim do
         serving: serving(sim),
         reload: fn -> signal(sim) end,
         timers: false,
-        fs: Keyword.merge([chown: fn _ -> :ok end], fs)
+        fs: Keyword.merge([chown: fn _, 0, 988 -> :ok end], fs)
       ],
       opts
     )
@@ -268,6 +270,23 @@ defmodule Mjolnir.Test.CertSim do
       )
   end
 
+  # What the listener gives for `name`, and whether that covers it.
+  defp picked(%{tls: false}, _name), do: nil
+
+  defp picked(s, name) do
+    [_label, parent] = String.split(name, ".", parts: 2)
+    wildcard = "*." <> parent
+
+    cond do
+      until = s.blocks[name] -> {name, "cert", until, true}
+      until = s.stored[name] -> {name, "stored", until, true}
+      until = s.stored[wildcard] -> {wildcard, "stored", until, true}
+      Enum.any?(s.combined, &(name in &1)) -> {nil, "combined", @expiry, true}
+      s.default -> {s.default, "stored", s.stored[s.default], false}
+      true -> nil
+    end
+  end
+
   def certificate(name, source, until, selected) do
     record = if source == "stored", do: "request"
 
@@ -314,26 +333,24 @@ defmodule Mjolnir.Test.CertSim do
   end
 
   defp host(s, name) do
-    until = s.blocks[name] || s.stored[name]
-    source = if is_map_key(s.blocks, name), do: "cert", else: "stored"
-    served? = s.tls and until != nil
+    served = picked(s, name)
     entry = Enum.find(wanted(s), &(&1["name"] == name))
 
     %{
       "name" => name,
       "directory" => is_map_key(s.stored, name) or name in s.directories,
       "declared" => entry && Map.take(entry, ~w(issuer declared_by)),
-      "covered" => served?,
-      "exact" => served?,
+      "covered" => match?({_, _, _, true}, served),
+      "exact" => match?({^name, _, _, _}, served),
       "served" =>
-        if(served?,
-          do: %{
-            "host" => name,
+        with {host, source, until, _} <- served do
+          %{
+            "host" => host,
             "source" => source,
             "not_after" => until,
-            "sha256" => digest("#{name} #{source}")
+            "sha256" => digest("#{host} #{source}")
           }
-        )
+        end
     }
   end
 end

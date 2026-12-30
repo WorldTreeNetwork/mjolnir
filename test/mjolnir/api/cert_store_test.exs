@@ -10,8 +10,6 @@ defmodule Mjolnir.API.CertStoreTest do
   import ExUnit.CaptureLog
 
   alias Mjolnir.API.Certs
-  alias Mjolnir.Auth.{JwksCache, JwksStrategy}
-  alias Mjolnir.Deploy.Registry
   alias Mjolnir.Gateway.{CertRequests, Config, Serving}
   alias Mjolnir.Test.CertSim, as: Sim
   alias Mjolnir.Test.{GatewaySim, OldCertPath}
@@ -176,24 +174,54 @@ defmodule Mjolnir.API.CertStoreTest do
   # ── A name that is not on the list ─────────────────────────────────────────
 
   describe "the old path" do
-    test "with an empty list, every answer is that of 980bce60 [TC33, TC45]", %{sim: sim} do
+    # Every use of the gateway's socket is told to the test. What the question
+    # raises stays in the bounded process and would look like no answer.
+    setup do
+      test = self()
+
       Application.put_env(:mjolnir, :gateway_serving, fn what ->
-        flunk("asked: #{inspect(what)}")
+        send(test, {:asked, what})
+        raise "asked"
       end)
 
       on_exit(fn -> Application.delete_env(:mjolnir, :gateway_serving) end)
+    end
+
+    # Each case on its own: its result, and what was asked and read in it.
+    defp each_case(fun) do
+      for {name, recorded} <- OldCertPath.recorded() do
+        run = Map.fetch!(OldCertPath.cases(), name)
+        read = files_of(fn -> send(self(), {:result, OldCertPath.isolated(run)}) end)
+        assert_received {:result, now}
+        assert {name, now} == {name, recorded}
+        refute Enum.any?(read, &(&1 =~ "cert-requests")), name
+        fun.(name, asked([]), read)
+      end
+
+      assert map_size(OldCertPath.cases()) == map_size(OldCertPath.recorded())
+    end
+
+    defp asked(all) do
+      receive do
+        {:asked, what} -> asked([what | all])
+      after
+        0 -> all
+      end
+    end
+
+    test "with an empty list, every answer is that of 980bce60 [TC33, TC45]", %{sim: sim} do
       Sim.start_requests!(sim, "", serving: [])
-
-      # Neither the process nor the file has a part in it.
+      # That the process has no part in it.
       :sys.suspend(CertRequests)
-      now = OldCertPath.run()
+
+      each_case(fn name, asked, read ->
+        assert {name, asked} == {name, []}
+        if name == "list", do: assert(Enum.any?(read, &(&1 =~ "gateway.toml")))
+      end)
+
       :sys.resume(CertRequests)
-
-      for {name, recorded} <- OldCertPath.recorded(),
-          do: assert({name, now[name]} == {name, recorded})
-
-      assert map_size(now) == map_size(OldCertPath.recorded())
       assert CertRequests.observe().state == :dormant
+      assert asked([]) == []
       assert Sim.events(sim) == []
       refute File.exists?(sim.path)
     end
@@ -202,11 +230,11 @@ defmodule Mjolnir.API.CertStoreTest do
       Sim.start_requests!(sim, ["listed.example.com"])
       CertRequests.observe()
       Sim.clear(sim)
+      test = self()
 
       Process.put(:mjolnir_cert_store_ops, %{
         ask: fn questions, _ ->
-          # The one question that a list with names adds to the inventory.
-          assert questions == [names: ["listed.example.com"]]
+          send(test, {:asked, questions})
           {:ok, %{answers: %{names: %{"listed.example.com" => %{stored: nil}}}}}
         end,
         classify: fn _ -> flunk("classified") end,
@@ -214,18 +242,18 @@ defmodule Mjolnir.API.CertStoreTest do
       })
 
       :sys.suspend(CertRequests)
-      now = OldCertPath.run()
+
+      each_case(fn name, asked, _read ->
+        # The one question that a list with names adds, and to the inventory only.
+        expected = if name == "list", do: [[names: ["listed.example.com"]]], else: []
+        assert {name, asked} == {name, expected}
+      end)
+
       :sys.resume(CertRequests)
 
-      for {name, recorded} <- OldCertPath.recorded(),
-          do: assert({name, now[name]} == {name, recorded})
+      assert OldCertPath.recorded()["issue app"]["base"] =~
+               "[[cert]]\nhost = \"shop.example.com\""
 
-      # The old path reads the base file and no requests file.
-      read = files_of(fn -> OldCertPath.run() end)
-      assert Enum.any?(read, &(&1 =~ "gateway.toml"))
-      refute Enum.any?(read, &(&1 =~ "cert-requests"))
-
-      assert now["issue app"]["base"] =~ "[[cert]]\nhost = \"shop.example.com\""
       assert Sim.events(sim) == []
       refute File.exists?(sim.path)
     end
@@ -346,6 +374,27 @@ defmodule Mjolnir.API.CertStoreTest do
         assert capture_log(fn -> assert Certs.renew_due(now: now) == {:ok, :none} end) =~ @shop
         withdraw!(@shop)
         assert {:ok, %{fqdn: @shop}} = Certs.renew_due(now: now)
+      end)
+    end
+
+    test "outranked and withdrawn, its next call follows the declaration [TC57]", %{sim: sim} do
+      stand(sim, [@shop], fn _ ->
+        {:ok, :added} = CertRequests.request(@shop, info())
+        Sim.set(sim, base: %{@shop => {"http-01", "domain"}}, directories: [@shop])
+        assert CertRequests.observe().outranked == [@shop]
+        withdraw!(@shop)
+        assert %{outranked: [], claimed: []} = CertRequests.status()
+        before = File.read!(sim.path)
+        Sim.clear(sim)
+
+        # Not `name_has_stored_directory`: nothing is admitted for it.
+        assert {202, %{"status" => "pending"}} = issue(@shop)
+        Sim.store(sim, @shop)
+        assert {200, %{"status" => "unchanged"}} = issue(@shop)
+        assert File.read!(sim.path) == before
+        assert CertRequests.list() == []
+        assert Sim.count(sim, :reload) == 0
+        assert calls() == []
       end)
     end
 
@@ -582,17 +631,121 @@ defmodule Mjolnir.API.CertStoreTest do
         assert our_app()["cert_state"] == "absent"
 
         # A wildcard covers it, and the default certificate does not.
-        for change <- [%{"exact" => false}, %{"covered" => false, "exact" => false}] do
-          Sim.set(sim,
-            tls: true,
-            answer: fn
-              %{"host" => host} = reply -> %{reply | "host" => Map.merge(host, change)}
-              reply -> reply
-            end
-          )
+        until = Sim.expiry()
 
+        for {change, state} <- [
+              {[stored: %{"*.example.com" => until}], "served"},
+              {[stored: %{}, combined: [[@shop]]], "served"},
+              {[stored: %{@other => until}, combined: [], default: @other], "absent"}
+            ] do
+          Sim.set(sim, [tls: true] ++ change)
           assert {202, _} = issue(@shop)
+          assert {200, %{"cert_state" => ^state}} = set_domain(@shop)
         end
+      end)
+    end
+
+    # What is said of the host in an answer that cannot be right. The other
+    # answers of the simulated gateway are left alone.
+    @unusable [
+      {"static, and exact", %{"source" => "static", "host" => nil}, %{}},
+      {"of another name", %{"host" => "blog.example.com"}, %{}},
+      {"another expiry", %{"not_after" => 1_900_000_000}, %{}},
+      {"another certificate", %{"sha256" => String.duplicate("0", 64)}, %{}},
+      {"without a listener", %{}, %{"tls" => false}},
+      {"without the counts", %{}, %{"in_force" => %{"source" => "missing", "sha256" => nil}}},
+      {"with an error word", %{}, %{"error" => "bad_request"}}
+    ]
+
+    defp unusable(sim, served, more) do
+      Sim.set(sim,
+        answer: fn
+          %{"host" => host} = reply ->
+            right = %{
+              "host" => @shop,
+              "source" => "stored",
+              "not_after" => Sim.expiry(),
+              "sha256" => Sim.digest("#{@shop} stored")
+            }
+
+            exact? = not is_map_key(more, "tls")
+            served = Map.merge(right, served)
+            host = %{host | "served" => served, "covered" => exact?, "exact" => exact?}
+
+            reply
+            |> Map.put("host", host)
+            |> Map.merge(Map.take(more, ["error"]))
+            |> put_in(["listeners", "tls"], exact?)
+            |> update_in(["requests", "in_force"], &(more["in_force"] || &1))
+
+          reply ->
+            reply
+        end
+      )
+    end
+
+    test "an answer that contradicts itself admits nothing [TC55]", %{sim: sim} do
+      stand(sim, [@shop], fn _ ->
+        for {what, served, more} <- @unusable do
+          unusable(sim, served, more)
+
+          capture_log(fn ->
+            assert {^what, {503, %{"error" => "certificate_store_unobserved"}}} =
+                     {what, issue(@shop)}
+          end)
+
+          refute File.exists?(sim.path)
+        end
+      end)
+    end
+
+    test "nor is a certificate served on its word [TC13, TC14]", %{sim: sim} do
+      stand(sim, [@shop], fn _ ->
+        {:ok, :added} = CertRequests.request(@shop, info())
+        Sim.store(sim, @shop)
+        assert {200, _} = issue(@shop)
+
+        for {what, served, more} <- @unusable do
+          unusable(sim, served, more)
+
+          capture_log(fn ->
+            assert {^what, {202, %{"status" => "pending"}}} = {what, issue(@shop)}
+
+            assert {200, %{"cert_present" => false, "cert_state" => "unknown"}} =
+                     set_domain(@shop)
+          end)
+        end
+      end)
+    end
+
+    test "an alias index that names no site is unreadable, and nothing is written", %{sim: sim} do
+      stand(sim, [@shop, @blog], fn _ ->
+        {:ok, :added} = CertRequests.request(@shop, info())
+        CertRequests.observe()
+        {before, pid} = {File.read!(sim.path), Process.whereis(CertRequests)}
+
+        for text <- [
+              ~s({"fp":"abc","site":7}),
+              ~s({"fp":"abc","site":null}),
+              ~s({"fp":"abc","site":["blog"]}),
+              ~s({"fp":"abc","site":""}),
+              "abc:" <> <<0xFF, 0xFE>>,
+              "abc:"
+            ] do
+          File.write!(OldCertPath.alias_path(@blog), text)
+          assert issue(@blog) == {503, %{"error" => "alias_index_unreadable"}}
+          assert File.read!(sim.path) == before
+        end
+
+        assert Process.whereis(CertRequests) == pid
+        refute_received {:classified, _}
+
+        assert %{state: :active, claimed: [{@shop, :requested}], acknowledged: {:yes, _}} =
+                 CertRequests.observe()
+
+        # A site by the index's older form is one.
+        File.write!(OldCertPath.alias_path(@blog), "abc:blog")
+        assert {202, _} = issue(@blog)
       end)
     end
 
@@ -708,72 +861,46 @@ defmodule Mjolnir.API.CertStoreTest do
 
     test "another person's app is refused before anything else [TC24]", %{sim: sim} do
       stand(sim, [@shop, @blog], fn dir ->
-        {owner, other} = {person(7), person(8)}
-        {:ok, entry} = Registry.get("oldpath-app")
-        fields = Map.take(entry, ~w(release_snapshot service_vm_id url port custom_domain)a)
-        {:ok, _} = Registry.put("oldpath-app", Map.put(fields, :owner_id, owner))
-        sign_in!(dir)
+        {owner, other} = {OldCertPath.person(7), OldCertPath.person(8)}
+        OldCertPath.own!(owner)
 
-        # An alias of the same name opens no other way in.
-        File.write!(OldCertPath.alias_path(@shop), ~s({"fp":"abc","site":"theirs"}))
-        on_exit(fn -> File.rm(OldCertPath.alias_path(@shop)) end)
-        assert %{status: 404} = issue_as(other, @shop)
-        refute File.exists?(sim.path)
-        refute_received {:classified, _}
+        OldCertPath.signed_in(dir, fn ->
+          # An alias of the same name opens no other way in.
+          File.write!(OldCertPath.alias_path(@shop), ~s({"fp":"abc","site":"theirs"}))
+          on_exit(fn -> File.rm(OldCertPath.alias_path(@shop)) end)
+          assert %{status: 404} = issue_as(other, @shop)
+          refute File.exists?(sim.path)
+          refute_received {:classified, _}
 
-        # A live alias has no owner here, as on the old path.
-        assert %{status: 202} = issue_as(owner, @shop)
-        assert %{status: 202} = issue_as(other, @blog)
+          # A live alias has no owner here, as on the old path.
+          assert %{status: 202} = issue_as(owner, @shop)
+          assert %{status: 202} = issue_as(other, @blog)
 
-        assert [%{"requested_by" => ^owner}, %{"requested_by" => ^other}] = CertRequests.list()
+          assert [%{"requested_by" => ^owner}, %{"requested_by" => ^other}] = CertRequests.list()
+        end)
       end)
     end
 
-    defp person(n), do: Mjolnir.Deploy.Owner.encode(<<n, n>> <> :binary.copy(<<9>>, 30))
+    defp issue_as(user, host), do: OldCertPath.issue_as(OldCertPath.user_token(user), host)
 
-    # Tokens of an issuer whose keys are in `dir`.
-    defp sign_in!(dir) do
-      issuer = "https://certs.example"
-      Application.put_env(:mjolnir, :auth, issuer: issuer, bypass_localhost: false)
-      operator = Application.get_env(:mjolnir, :test_operator)
-      Application.put_env(:mjolnir, :test_operator, false)
-      auth_dir = Path.join(dir, "auth")
-      File.mkdir_p!(auth_dir)
-      File.chmod!(auth_dir, 0o700)
+    test "a token for sites requests nothing, for a listed name either [TC24]", %{sim: sim} do
+      stand(sim, [@shop, @blog], fn dir ->
+        OldCertPath.signed_in(dir, fn ->
+          token = OldCertPath.sites_token(dir)
 
-      private = JOSE.JWK.generate_key({:ec, "P-256"})
-      {_, public} = private |> JOSE.JWK.to_public() |> JOSE.JWK.to_map()
-      public = Map.merge(public, %{"kid" => "A", "alg" => "ES256", "use" => "sig"})
-      opts = JwksStrategy.init_opts(issuer: issuer, auth_dir: auth_dir)
-      {:ok, _} = JwksCache.persist(%{"keys" => [public]}, opts)
+          for name <- [@shop, @blog] do
+            conn = OldCertPath.issue_as(token, name)
+            assert conn.status == 403
+            assert %{"error" => "insufficient_scope"} = Jason.decode!(conn.resp_body)
+            assert conn.assigns.claims["scope"] == "sites:publish"
+          end
 
-      if Process.whereis(JwksStrategy),
-        do: Supervisor.terminate_child(Mjolnir.Supervisor, JwksStrategy)
-
-      offline = [time_interval: 60_000, http_adapter: fn _ -> {:error, :econnrefused} end]
-      start_supervised!({JwksStrategy, Keyword.merge(opts, offline)})
-
-      on_exit(fn ->
-        Application.put_env(:mjolnir, :test_operator, operator)
-        Supervisor.restart_child(Mjolnir.Supervisor, JwksStrategy)
+          refute File.exists?(sim.path)
+          refute_received {:classified, _}
+          assert Sim.events(sim) == []
+          assert calls() == []
+        end)
       end)
-
-      Process.put(:signer, {issuer, elem(JOSE.JWK.to_map(private), 1)})
-    end
-
-    defp issue_as(user, host) do
-      {issuer, key} = Process.get(:signer)
-      claims = %{"iss" => issuer, "sub" => user, "exp" => Joken.current_time() + 600}
-      signer = Joken.Signer.create("ES256", key, %{"kid" => "A"})
-
-      Plug.Test.conn(:post, "/api/certs/issue", Jason.encode!(%{fqdn: host}))
-      |> Map.put(:remote_ip, {203, 0, 113, 9})
-      |> Plug.Conn.put_req_header("content-type", "application/json")
-      |> Plug.Conn.put_req_header(
-        "authorization",
-        "Bearer " <> Joken.generate_and_sign!(%{}, claims, signer)
-      )
-      |> Mjolnir.API.Router.call(Mjolnir.API.Router.init([]))
     end
 
     test "a one-shot that outlives a restart keeps its name out [TC54]", %{sim: sim} do

@@ -202,6 +202,71 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
     end
   end
 
+  # The nightly renewal is a call into the node and may come at any time.
+  describe "before the first publication [TC45]" do
+    setup %{sim: sim} do
+      before = for key <- [:cert_requests_path, :cert_store_names], do: {key, env!(key)}
+      on_exit(fn -> for {key, value} <- before, do: Application.put_env(:mjolnir, key, value) end)
+      Application.put_env(:mjolnir, :cert_requests_path, sim.path)
+      Application.put_env(:mjolnir, :cert_store_names, "#{@a}")
+    end
+
+    defp env!(key), do: Application.fetch_env!(:mjolnir, key)
+
+    test "the claims are those of the file", %{sim: sim} do
+      assert CertRequests.claim(@b) == nil
+      File.write!(sim.path, file([@b], [@c]))
+      assert {CertRequests.claim(@b), CertRequests.claim(@c)} == {:requested, :withdrawing}
+      assert CertRequests.claim("other.example.com") == nil
+      assert CertRequests.allow_list() == [@a]
+      # In a file that says nothing, the names of the list.
+      File.write!(sim.path, "broken")
+      assert {CertRequests.claim(@a), CertRequests.claim(@b)} == {:requested, nil}
+      assert Sim.events(sim) == []
+    end
+
+    test "the renewal leaves a claimed block out and takes the next", %{sim: sim} do
+      File.write!(sim.path, file([@b]))
+      test = self()
+
+      ops = %{
+        list_certs: fn ->
+          {:ok,
+           [
+             %{host: @b, not_after: "Mar  2 12:00:00 2027 GMT"},
+             %{host: @c, not_after: "Mar  5 12:00:00 2027 GMT"}
+           ]}
+        end,
+        issue_cmd: fn host ->
+          send(test, {:issued, host})
+          {:ok, %{cert: "C", key: "K", not_after: "2027-06-01T00:00:00Z"}}
+        end,
+        ensure: fn _, _, _, _ -> {:ok, :installed} end
+      }
+
+      log =
+        capture_log(fn ->
+          assert {:ok, %{fqdn: @c}} =
+                   Mjolnir.API.Certs.renew_due(now: ~U[2027-03-01 00:00:00Z], ops: ops)
+
+          assert {:error, {:name_has_certificate_request, :requested}} =
+                   Mjolnir.API.Certs.issue(@b, ops: ops)
+        end)
+
+      assert log =~ "#{@b} has a certificate request"
+      assert_received {:issued, @c}
+      refute_received {:issued, _}
+    end
+
+    test "once it is published, no file is read, also while the process restarts", %{sim: sim} do
+      Sim.start_requests!(sim, [@a])
+      {:ok, :added} = request(@a)
+      stop_supervised!(CertRequests)
+      File.write!(sim.path, file([@b]))
+      assert {CertRequests.claim(@a), CertRequests.claim(@b)} == {:requested, nil}
+    end
+  end
+
   describe "a request" do
     test "writes one row and the next answer acknowledges it [TC1]", %{sim: sim} do
       settled!(sim, [@a])
@@ -279,7 +344,81 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
     end
   end
 
+  test "another binding keeps the name in the list, so nothing is ordered [TC27]", %{sim: sim} do
+    settled!(sim, [@a], reload_now())
+    {:ok, :added} = request(@a)
+    CertRequests.observe()
+    assert Sim.count(sim, :order) == 1
+    {:ok, :updated} = request(@a, %{binding: "site", binding_ref: "blog", requested_by: "x"})
+    assert {:yes, _} = CertRequests.observe().acknowledged
+    assert Sim.get(sim, :sha256) == Sim.digest(bytes(sim))
+    assert Sim.count(sim, :order) == 1
+  end
+
+  test "a binding that is no text is not written, and the process goes on", %{sim: sim} do
+    settled!(sim, [@a, @b])
+    {:ok, :added} = request(@a)
+    CertRequests.observe()
+    {before, pid} = {bytes(sim), Process.whereis(CertRequests)}
+
+    for ref <- [7, %{"x" => 1}, <<0xFF, "x">>, {:a, 1}], name <- [@a, @b] do
+      log =
+        capture_log(fn ->
+          assert request(name, %{@info | binding_ref: ref}) == {:error, :unwritable}
+        end)
+
+      assert log =~ "could not be read back"
+      assert bytes(sim) == before
+      assert CertRequests.status().claimed == [{@a, :requested}]
+      assert %{state: :active, acknowledged: {:yes, _}} = CertRequests.observe()
+    end
+
+    assert Process.whereis(CertRequests) == pid
+  end
+
+  test "the gateway's group gets the file [TC1]", %{sim: sim} do
+    test = self()
+
+    chown = fn tmp, uid, gid ->
+      send(test, {:chown, Path.dirname(tmp), uid, gid})
+      :ok
+    end
+
+    settled!(sim, [@a], fs: [chown: chown])
+    {:ok, :added} = request(@a)
+    dir = sim.dir
+    assert_received {:chown, ^dir, 0, 988}
+    assert Bitwise.band(File.stat!(sim.path).mode, 0o777) == 0o640
+
+    # What stands there when no test does.
+    {:ok, state, _} = CertRequests.init(path: sim.path, allow: [@a])
+    assert state.fs.chown == (&:file.change_owner/3)
+  end
+
   describe "a full file [TC4, TC22, TC52]" do
+    test "found with more rows than may be written, it is a fault [TC22]", %{sim: sim} do
+      over = file(names(9), for(i <- 1..8, do: "w#{i}.example.com"))
+      exact = file(names(9), for(i <- 1..7, do: "w#{i}.example.com"))
+
+      # At the start.
+      File.write!(sim.path, over)
+      log = capture_log(fn -> Sim.start_requests!(sim, [@a]) end)
+      assert log =~ "more than 16 rows"
+      assert request(@a) == {:error, :unreadable}
+      assert CertRequests.withdraw("n1.example.com") == {:error, :unreadable}
+      assert bytes(sim) == over
+
+      # In the place of the file of a running process.
+      File.write!(sim.path, exact)
+      Sim.restart_requests!(sim, [@a])
+      assert %{state: :active, requested_count: 9} = CertRequests.status()
+      File.write!(sim.path, over)
+      capture_log(fn -> assert {:fault, "more than 16 rows"} = CertRequests.observe().state end)
+      assert bytes(sim) == over
+      # The claims of before stand.
+      assert length(CertRequests.status().claimed) == 17
+    end
+
     test "row 17 is refused and the bytes stay", %{sim: sim} do
       settled!(sim, names(16))
       for name <- names(16), do: {:ok, :added} = request(name)
@@ -385,6 +524,91 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
   end
 
   describe "the reload" do
+    test "the process is killed between the rename and the reload [TC5]", %{sim: sim} do
+      {test, armed} = {self(), :atomics.new(1, [])}
+
+      rename = fn from, to ->
+        result = File.rename(from, to)
+
+        if :atomics.exchange(armed, 1, 0) == 1 do
+          send(test, :renamed)
+          Process.sleep(:infinity)
+        end
+
+        result
+      end
+
+      Sim.start_requests!(sim, [@a], timers: true, intervals: [poll: 10], fs: [rename: rename])
+      wait_until(fn -> match?({:yes, _}, CertRequests.status().acknowledged) end)
+      Sim.clear(sim)
+      :atomics.put(armed, 1, 1)
+      caller = Task.async(fn -> request(@a) end)
+      assert_receive :renamed
+      assert Sim.on_disk(sim) == [@a]
+      assert Sim.count(sim, :reload) == 0
+
+      writer = Process.whereis(CertRequests)
+      Process.exit(writer, :kill)
+      assert Task.await(caller) == {:error, :uncertain}
+
+      # Nobody calls it.
+      wait_until(fn -> Sim.get(sim, :names) == [@a] end)
+      wait_until(fn -> Process.whereis(CertRequests) not in [nil, writer] end)
+
+      assert %{claimed: [{@a, :requested}], durability: :ok} = CertRequests.status()
+      wait_until(fn -> match?({:yes, _}, CertRequests.status().acknowledged) end)
+      assert Sim.count(sim, :reload) == 1
+    end
+
+    test "the interval counts the reads and the reload in it", %{sim: sim} do
+      {clock, advance} = clocked()
+
+      # A read takes a second and a reload three.
+      Sim.set(sim, before_answer: fn _ -> advance.(1_000) end)
+
+      reload = fn ->
+        advance.(3_000)
+        Sim.signal(sim)
+      end
+
+      Sim.start_requests!(sim, [@a], clock ++ [reload: reload])
+      [clock: read] = clock
+      next = fn -> :sys.get_state(CertRequests).next end
+      CertRequests.observe()
+
+      at = read.()
+      CertRequests.observe()
+      assert read.() == at + 1_000
+      assert next.() == at + 60_000
+
+      # After a reload that took longer than the pause, at once.
+      advance.(60_000)
+      Sim.hold(sim, file([]))
+      Sim.clear(sim)
+      CertRequests.observe()
+      assert Sim.count(sim, :reload) == 1
+      assert next.() == read.()
+
+      # An owed one comes when its ten seconds end, whatever the read took.
+      Sim.set(sim, reloads: :dropped)
+      Sim.hold(sim, file([]))
+      :sys.replace_state(CertRequests, &%{&1 | intervals: %{&1.intervals | poll: 60_000}})
+      reloaded = :sys.get_state(CertRequests).reloaded_at
+      CertRequests.observe()
+      assert next.() == reloaded + 10_000
+    end
+
+    test "a timer that comes late does not move the ones after it", %{sim: sim} do
+      {clock, advance} = clocked()
+      Sim.start_requests!(sim, [@a], clock ++ [timers: true])
+      CertRequests.observe()
+      CertRequests.observe()
+      %{next: next, timer: {_, ref}} = :sys.get_state(CertRequests)
+      advance.(next + 700)
+      send(CertRequests, {:observe, ref})
+      assert :sys.get_state(CertRequests).next == next + 60_000
+    end
+
     test "a process that died before it reloads at its next start [TC5]", %{sim: sim} do
       File.write!(sim.path, file([@a]))
       Sim.start_requests!(sim, [@a])
@@ -581,7 +805,7 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
 
       [
         fs: [
-          chown: fn _ -> :ok end,
+          chown: fn _, 0, 988 -> :ok end,
           sync_file: check.(:sync_file, sync),
           sync_dir: check.(:sync_dir, sync)
         ]
@@ -658,6 +882,50 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
       break(broken, [])
       CertRequests.observe()
       assert %{claimed: [], durability: :ok} = CertRequests.status()
+    end
+
+    test "a write between the last rewrite and its sync ends the withdrawal [TC36, TC48]", %{
+      sim: sim
+    } do
+      log_info!()
+      broken = broken()
+      settled!(sim, [@a, @b], breaking(broken, sim) ++ reload_now())
+      {:ok, :added} = request(@a)
+      CertRequests.observe()
+      Sim.set(sim, running: [@a])
+      waiting = Task.async(fn -> CertRequests.withdraw(@a, 5_000) end)
+      wait_until(fn -> CertRequests.claim(@a) == :withdrawing end)
+      CertRequests.observe()
+
+      # The name goes out of the file, and the directory is not synced.
+      break(broken, :sync_dir)
+      Sim.set(sim, running: [])
+      capture_log(fn -> CertRequests.observe() end)
+      assert doc(sim)["withdrawing"] == []
+      assert %{durability: :owed, claimed: [{@a, :withdrawing}]} = CertRequests.status()
+
+      # The next writer call syncs it, before any observation.
+      break(broken, [])
+      log = capture_log(fn -> assert request(@b) == {:ok, :added} end)
+      assert length(String.split(log, "withdrawal of #{@a} is complete")) == 2
+      assert Task.await(waiting) == :complete
+      assert %{durability: :ok, claimed: [{@b, :requested}]} = CertRequests.status()
+
+      again = capture_log(fn -> for _ <- 1..3, do: CertRequests.observe() end)
+      refute again =~ "is complete"
+      assert request(@a) == {:ok, :added}
+    end
+
+    test "a withdrawn name that an edit puts back is not released", %{sim: sim} do
+      broken = broken()
+      put_file!(sim, file([], [@a]))
+      Sim.start_requests!(sim, "", breaking(broken, sim))
+      :sys.replace_state(CertRequests, &%{&1 | releasing: [@a], durability: :owed})
+      File.write!(sim.path, file([@a]))
+      log_info!()
+      log = capture_log(fn -> CertRequests.observe() end)
+      refute log =~ "is complete"
+      assert CertRequests.claim(@a) == :requested
     end
 
     test "the last rewrite of a withdrawal fails, and the claim stays [TC48]", %{sim: sim} do
@@ -964,6 +1232,121 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
       Sim.hold(sim, written)
       CertRequests.observe()
       assert CertRequests.claim(@a) == nil
+    end
+
+    test "an answer that is not whole does not complete it [TC48]", %{sim: sim} do
+      settled!(sim, [@a, @b], reload_now())
+      {:ok, :added} = request(@a)
+      {:ok, :added} = request(@b)
+      CertRequests.observe()
+      Sim.set(sim, running: [@a])
+      assert CertRequests.withdraw(@a, 1) == :pending
+      assert CertRequests.observe().withdrawing == [{@a, :turn_running}]
+
+      # Each has the digest of the file, and A's order is still open.
+      without_a = fn reply ->
+        Map.update!(reply, "wanted", &Enum.reject(&1, fn w -> w["name"] == @a end))
+      end
+
+      renamed = fn reply ->
+        update_in(without_a.(reply), ["wanted", Access.all(), "name"], fn _ -> @c end)
+      end
+
+      counted = fn key, n -> &put_in(without_a.(&1), ["requests", "in_force", key], n) end
+
+      for {answer, word} <- [
+            {fn _ -> Sim.reply(sim, @b) end, "host"},
+            {fn _ -> Sim.reply(sim, @a) end, "host"},
+            {&Map.put(&1, "error", "bad_request"), "error"},
+            {fn _ -> %{"v" => 1, "error" => "bad_request", "host" => nil} end, "error"},
+            {&%{&1 | "wanted" => []}, "contradiction"},
+            {renamed, "contradiction"},
+            {counted.("count", 0), "contradiction"},
+            {counted.("skipped", 1), "contradiction"},
+            {counted.("over_limit", 1), "contradiction"}
+          ] do
+        Sim.set(sim, answer: answer)
+        capture_log(fn -> CertRequests.observe() end)
+        assert CertRequests.status().withdrawing == [{@a, {:answer, word}}]
+        assert CertRequests.status().acknowledged == {:unknown, word}
+        assert doc(sim)["withdrawing"] == [@a]
+      end
+
+      Sim.set(sim, answer: nil)
+      assert CertRequests.observe().withdrawing == [{@a, :turn_running}]
+    end
+
+    test "is pending at the deadline, whatever the process does then, and goes on", %{sim: sim} do
+      Sim.start_requests!(sim, [@a],
+        timers: true,
+        intervals: [reload_gap: 0, poll: 10, again: 10, period: 10]
+      )
+
+      {:ok, :added} = request(@a)
+      wait_until(fn -> match?({:yes, _}, CertRequests.status().acknowledged) end)
+      Sim.set(sim, before_answer: fn _ -> Process.sleep(400) end)
+      {micros, answer} = :timer.tc(fn -> CertRequests.withdraw(@a, 100) end)
+      assert answer == :pending
+      assert micros < 390_000
+
+      # The evidence comes later, and nobody asks for it.
+      wait_until(fn -> CertRequests.claim(@a) == nil end)
+      assert doc(sim)["withdrawing"] == []
+    end
+
+    test "does not say `complete` to one who waited until the deadline", %{sim: sim} do
+      Sim.start_requests!(sim, [@a],
+        timers: true,
+        intervals: [reload_gap: 0, poll: 10, again: 10, period: 10]
+      )
+
+      {:ok, :added} = request(@a)
+      wait_until(fn -> match?({:yes, _}, CertRequests.status().acknowledged) end)
+      Sim.set(sim, before_answer: fn _ -> Process.sleep(300) end)
+      # Both reads that it takes are longer than this together.
+      deadline = System.monotonic_time(:millisecond) + 450
+      waited = GenServer.call(CertRequests, {:withdraw, @a, deadline}, 5_000)
+      assert waited == :pending
+      wait_until(fn -> CertRequests.claim(@a) == nil end)
+    end
+
+    test "that the process does not get to is uncertain, and is still made", %{sim: sim} do
+      settled!(sim, [@a], reload_now())
+      {:ok, :added} = request(@a)
+      CertRequests.observe()
+      :sys.suspend(CertRequests)
+      {micros, answer} = :timer.tc(fn -> CertRequests.withdraw(@a, 20) end)
+      assert answer == {:error, :uncertain}
+      assert micros < 1_000_000
+      :sys.resume(CertRequests)
+      for _ <- 1..3, do: CertRequests.observe()
+      assert CertRequests.claim(@a) == nil
+    end
+
+    test "waits thirty seconds, and ends by itself after a restart [TC47]", %{sim: sim} do
+      settled!(sim, [@a], reload_now())
+      {:ok, :added} = request(@a)
+      CertRequests.observe()
+      Sim.set(sim, reloads: :dropped)
+      before = System.monotonic_time(:millisecond)
+      waiting = Task.async(fn -> CertRequests.withdraw(@a) end)
+      wait_until(fn -> CertRequests.claim(@a) == :withdrawing end)
+      [{_, @a, deadline}] = :sys.get_state(CertRequests).waiters
+      assert (deadline - before) in 30_000..31_000
+
+      Sim.restart_requests!(sim, [@a],
+        timers: true,
+        intervals: [reload_gap: 60_000, poll: 10, period: 10]
+      )
+
+      # The one who waited lost the process, and the withdrawal goes on.
+      assert Task.await(waiting) in [:pending, {:error, :uncertain}]
+      Process.sleep(100)
+      assert CertRequests.claim(@a) == :withdrawing
+      # The delayed evidence, and no call.
+      Sim.load(sim)
+      wait_until(fn -> CertRequests.claim(@a) == nil end)
+      assert doc(sim)["withdrawing"] == []
     end
 
     test "what does not complete it, for an hour, and what is missing [TC48]", %{sim: sim} do

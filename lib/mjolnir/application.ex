@@ -116,7 +116,8 @@ defmodule Mjolnir.Application do
         maybe_gateway_routes_children() ++
         [
           # Before the HTTP API: it publishes the names that the old certificate
-          # path refuses. Dormant without an allow-list and a requests file.
+          # path refuses. A call that comes earlier, as the nightly renewal can,
+          # reads them from the file. Dormant without an allow-list and a file.
           Mjolnir.Gateway.CertRequests
         ] ++
         maybe_syslog_children() ++

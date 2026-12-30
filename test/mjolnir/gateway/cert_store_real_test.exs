@@ -18,6 +18,7 @@ defmodule Mjolnir.Gateway.CertStoreRealTest do
   alias Mjolnir.Gateway.{CertRequests, Config, Serving}
   alias Mjolnir.Test.CertSim
   alias Mjolnir.Test.GatewayBinary, as: Binary
+  alias Mjolnir.Test.OldCertPath
 
   @moduletag :gateway_binary
   @moduletag timeout: 120_000
@@ -58,7 +59,7 @@ defmodule Mjolnir.Gateway.CertStoreRealTest do
        path: Path.join(gw.dir, "cert-requests.json"),
        serving: Binary.asking(gw),
        reload: fn -> Binary.hangup(gw) end,
-       fs: [chown: fn _ -> :ok end],
+       fs: [chown: fn _, _, _ -> :ok end],
        intervals: [poll: 50, again: 50, period: 200, reload_gap: 100]}
     )
   end
@@ -129,7 +130,34 @@ defmodule Mjolnir.Gateway.CertStoreRealTest do
     )
   end
 
-  test "the loader's answer for a host [TC20, TC21]", %{dir: dir} do
+  test "a live alias through the router, with a drop-in that does not parse [TC20]", %{dir: dir} do
+    blog = "blog.example.com"
+    File.write!(Path.join(dir, "gateway.d/broken.toml"), "[[route")
+    sim = CertSim.start!()
+    CertSim.start_requests!(sim, [blog])
+    CertRequests.observe()
+    post = fn -> OldCertPath.request(:post, "/api/certs/issue", %{fqdn: blog}) end
+
+    OldCertPath.isolated(fn _ ->
+      Process.put(:mjolnir_cert_store_ops, %{
+        classify: &classify(dir, &1),
+        ask: &Serving.ask(&1, &2 ++ CertSim.serving(sim)),
+        sleep: fn _ -> CertSim.store(sim, blog) end
+      })
+
+      conn = post.()
+      assert {200, %{"status" => "installed"}} = {conn.status, Jason.decode!(conn.resp_body)}
+
+      assert [%{"name" => ^blog, "binding" => "site", "binding_ref" => "blog"}] =
+               CertRequests.list()
+
+      # It is the alias that lets it in.
+      File.rm!(OldCertPath.alias_path(blog))
+      assert post.().status == 404
+    end)
+  end
+
+  test "the loader's answer for a host [TC21]", %{dir: dir} do
     assert {:ok, %{class: "parked", http01: true, declared: nil}} = classify(dir, @shop)
 
     # A drop-in that does not parse stops nothing.

@@ -166,6 +166,18 @@
     ],
     "status": 200
   },
+  "issue app of somebody else": {
+    "base": "[[domain]]\nsuffix = \"example.com\"\nfallthrough = \"parked\"\n",
+    "body": {
+      "app": "oldpath-app",
+      "error": "app_not_found"
+    },
+    "calls": [],
+    "files": [
+      "gateway.toml"
+    ],
+    "status": 404
+  },
   "issue app, written otherwise": {
     "base": "[[domain]]\nsuffix = \"example.com\"\nfallthrough = \"parked\"\n\n[[cert]]\nhost = \"shop.example.com\"\ncert = \"<dir>/certs/shop.example.com/fullchain.pem\"\nkey = \"<dir>/certs/shop.example.com/privkey.pem\"\n",
     "body": {
@@ -236,6 +248,18 @@
       "gateway.toml"
     ],
     "status": 400
+  },
+  "issue with a token for sites": {
+    "base": "[[domain]]\nsuffix = \"example.com\"\nfallthrough = \"parked\"\n",
+    "body": {
+      "error": "insufficient_scope",
+      "required": "vms:spawn"
+    },
+    "calls": [],
+    "files": [
+      "gateway.toml"
+    ],
+    "status": 403
   },
   "issue without a name": {
     "base": "[[domain]]\nsuffix = \"example.com\"\nfallthrough = \"parked\"\n",

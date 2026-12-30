@@ -14,6 +14,12 @@ defmodule Mjolnir.Gateway.Serving.Certificates do
     * `names: names` — for each, its stored certificate, its declaration, the
       state of an entry that a request declares, and whether it is served
     * `outranked: names` — those that something else than a request declares
+    * `missing: names` — those the issuer has no word on
+
+  An answer about one host is no answer about the others, and one that says two
+  things that cannot both hold says nothing. The gateway takes the catalog part
+  from one snapshot and the issuer's part from another, so each part has to agree
+  with itself. The two are not compared.
   """
 
   import Mjolnir.Gateway.Serving,
@@ -65,7 +71,11 @@ defmodule Mjolnir.Gateway.Serving.Certificates do
          :ok <- one_selected(certificates),
          {:ok, wanted} <- list(reply, "wanted", @wanted_max, &wanted/1),
          :ok <- one_entry(wanted),
-         {:ok, asked} <- host(reply, host, tls) do
+         :ok <- numbered(wanted, seq),
+         :ok <- scope(reply, host, certificates, wanted, requests),
+         {:ok, asked} <- host(reply, host, tls),
+         :ok <- same_selection(asked, tls, certificates),
+         :ok <- same_declaration(asked, wanted) do
       {:ok,
        %{
          instance: instance,
@@ -79,7 +89,9 @@ defmodule Mjolnir.Gateway.Serving.Certificates do
     end
   end
 
-  defp no_error(%{"v" => 1, "error" => "bad_request"}), do: :bad_request
+  # The whole of what a gateway without the operation says. With anything beside
+  # it, it is no such gateway.
+  defp no_error(reply) when reply == %{"v" => 1, "error" => "bad_request"}, do: :bad_request
   defp no_error(%{"error" => "too_large"}), do: {:unavailable, "too_large"}
   defp no_error(%{"error" => _}), do: {:unavailable, "error"}
   defp no_error(_), do: :ok
@@ -96,24 +108,32 @@ defmodule Mjolnir.Gateway.Serving.Certificates do
          {:ok, in_force} <- fetch_object(report, "in_force"),
          {:ok, source} <- word(in_force, "source", ~w(file missing none)),
          {:ok, sha256} <- digest_when(in_force, source == "file"),
-         :ok <- counts(in_force, source),
+         {:ok, counts} <- counts(in_force, source),
          {:ok, last} <- fetch_object(report, "last_read"),
          {:ok, result} <- word(last, "result", ~w(accepted missing refused)),
          {:ok, kind} <- word_when(last, "kind", @read_kinds, result == "refused"),
          {:ok, _} <- digest_when(last, kind in ~w(parse version)) do
-      {:ok, %{source: source, sha256: sha256, last_read: result, last_kind: kind}}
+      {:ok,
+       Map.merge(counts, %{source: source, sha256: sha256, last_read: result, last_kind: kind})}
     end
   end
 
-  # A list that came from no file has no rows to count.
   defp counts(in_force, source) do
-    all(~w(count skipped over_limit), fn key ->
-      case {source, in_force[key]} do
-        {"file", _} -> count(in_force, key)
-        {_, nil} -> {:ok, nil}
-        _ -> count(in_force, key)
-      end
-    end)
+    with {:ok, count} <- rows(in_force, "count", source),
+         {:ok, skipped} <- rows(in_force, "skipped", source),
+         {:ok, over_limit} <- rows(in_force, "over_limit", source),
+         do: {:ok, %{count: count, skipped: skipped, over_limit: over_limit}}
+  end
+
+  defp rows(in_force, key, "file"), do: count(in_force, key)
+
+  # A list that came from no file has no rows.
+  defp rows(in_force, key, _source) do
+    case count_or_nil(in_force, key) do
+      {:ok, n} when n in [nil, 0] -> {:ok, 0}
+      {:ok, _} -> {:unavailable, "contradiction"}
+      unavailable -> unavailable
+    end
   end
 
   defp issuer(reply) do
@@ -135,22 +155,24 @@ defmodule Mjolnir.Gateway.Serving.Certificates do
          {:ok, source} <- word(entry, "source", @sources),
          {:ok, host} <- host_of(entry, source in ~w(cert stored)),
          {:ok, names} <- names(entry),
-         {:ok, _} <- bool(entry, "more_names"),
+         {:ok, more} <- bool(entry, "more_names"),
          {:ok, selected} <- selected(entry, host),
          stored? = source == "stored",
          {:ok, _} <- record(entry, "authority", @authorities, stored?),
          {:ok, _} <- record(entry, "produced_by", @producers, stored?),
          {:ok, _} <- date(entry, "not_before"),
          {:ok, not_after} <- date(entry, "not_after"),
-         {:ok, _} <- hex(entry, "sha256", 64, "digest"),
+         {:ok, sha256} <- hex(entry, "sha256", 64, "digest"),
          {:ok, dn} <- issuer_dn(entry) do
       {:ok,
        %{
          host: host,
          names: names,
+         more_names: more,
          source: source,
          selected: selected,
          not_after: not_after,
+         sha256: sha256,
          issuer_dn: dn
        }}
     end
@@ -197,14 +219,44 @@ defmodule Mjolnir.Gateway.Serving.Certificates do
     end
   end
 
+  # The catalog holds one certificate for a host and a source.
   defp one_selected(certificates) do
     hosts = for %{selected: true, host: host} <- certificates, do: host
-    if Enum.uniq(hosts) == hosts, do: :ok, else: {:unavailable, "selected"}
+    places = Enum.map(certificates, &{&1.host, &1.source})
+
+    cond do
+      Enum.uniq(hosts) != hosts -> {:unavailable, "selected"}
+      Enum.uniq(places) != places -> {:unavailable, "duplicate"}
+      true -> :ok
+    end
   end
 
   defp one_entry(wanted) do
     names = Enum.map(wanted, & &1.name)
     if Enum.uniq(names) == names, do: :ok, else: {:unavailable, "duplicate"}
+  end
+
+  # The issuer numbers its attempts by that counter.
+  defp numbered(wanted, attempt_seq) do
+    if Enum.any?(wanted, &(&1.attempt != nil and (&1.attempt.seq || 0) > attempt_seq)),
+      do: {:unavailable, "contradiction"},
+      else: :ok
+  end
+
+  # For the whole catalog no host was named, and every name in force has its
+  # entry. For one host, both lists are about that host.
+  defp scope(reply, nil, _certificates, wanted, requests) do
+    cond do
+      is_map_key(reply, "host") -> {:unavailable, "host"}
+      length(wanted) < requests.count -> {:unavailable, "contradiction"}
+      true -> :ok
+    end
+  end
+
+  defp scope(_reply, host, certificates, wanted, _requests) do
+    if Enum.all?(certificates, &(&1.host == host)) and Enum.all?(wanted, &(&1.name == host)),
+      do: :ok,
+      else: {:unavailable, "host"}
   end
 
   defp wanted(value) do
@@ -216,7 +268,9 @@ defmodule Mjolnir.Gateway.Serving.Certificates do
          {:ok, _} <- count_or_nil(entry, "next_permitted_unix"),
          {:ok, attempt} <- fetch(entry, "last_attempt"),
          {:ok, attempt} <- attempt(attempt) do
-      {:ok, %{name: name, declared: declared, state: state, attempt: attempt}}
+      if match?(%{state: "running"}, attempt) and state != "running",
+        do: {:unavailable, "contradiction"},
+        else: {:ok, %{name: name, declared: declared, state: state, attempt: attempt}}
     end
   end
 
@@ -253,7 +307,7 @@ defmodule Mjolnir.Gateway.Serving.Certificates do
          {:ok, exact} <- bool(host, "exact"),
          {:ok, served} <- fetch(host, "served"),
          {:ok, served} <- served(served) do
-      if (covered or exact) and (served == nil or not tls) do
+      if {covered, exact} != selection(asked, served, tls, covered) do
         {:unavailable, "contradiction"}
       else
         {:ok,
@@ -272,6 +326,47 @@ defmodule Mjolnir.Gateway.Serving.Certificates do
     end
   end
 
+  # What `covered` and `exact` have to be for what is served: nothing without a
+  # listener; the name's own certificate; one that covers it by another name; or
+  # the default for a name that nothing covers.
+  defp selection(_asked, nil, _tls, _covered), do: {false, false}
+  defp selection(_asked, _served, false, _covered), do: :nothing_is_served
+  defp selection(asked, %{host: asked}, true, _covered), do: {true, true}
+
+  defp selection(asked, %{host: host, source: source}, true, covered) do
+    by_another? = source == "combined" or (source == "stored" and host == wildcard(asked))
+    {covered and by_another?, false}
+  end
+
+  # The certificate served for its exact name is the one the catalog marks as
+  # selected for that name, and there is no such mark when another is served.
+  defp same_selection(nil, _tls, _certificates), do: :ok
+  defp same_selection(_asked, false, _certificates), do: :ok
+
+  defp same_selection(%{name: name, exact: exact, served: served}, true, certificates) do
+    selected = Enum.find(certificates, &(&1.selected == true))
+    place = &Map.take(&1, [:host, :source, :not_after, :sha256])
+
+    same? =
+      if exact,
+        do: selected != nil and place.(selected) == place.(served) and may_cover?(selected, name),
+        else: selected == nil
+
+    if same?, do: :ok, else: {:unavailable, "contradiction"}
+  end
+
+  # The entry of a running turn keeps the declaration the turn began under.
+  defp same_declaration(nil, _wanted), do: :ok
+
+  defp same_declaration(%{declared: declared}, wanted) do
+    case wanted do
+      [%{state: "running"}] -> :ok
+      [%{declared: ^declared}] -> :ok
+      [] when declared == nil -> :ok
+      _ -> {:unavailable, "contradiction"}
+    end
+  end
+
   defp declared(nil), do: {:ok, nil}
   defp declared(value), do: with({:ok, entry} <- object(value, "type"), do: declaration(entry))
 
@@ -280,10 +375,10 @@ defmodule Mjolnir.Gateway.Serving.Certificates do
   defp served(value) do
     with {:ok, served} <- object(value, "type"),
          {:ok, source} <- word(served, "source", @sources),
-         {:ok, _} <- host_of(served, source in ~w(cert stored)),
+         {:ok, host} <- host_of(served, source in ~w(cert stored)),
          {:ok, not_after} <- date(served, "not_after"),
          {:ok, sha256} <- hex(served, "sha256", 64, "digest"),
-         do: {:ok, %{not_after: not_after, sha256: sha256}}
+         do: {:ok, %{host: host, source: source, not_after: not_after, sha256: sha256}}
   end
 
   # ── Fields ─────────────────────────────────────────────────────────────────
@@ -295,12 +390,6 @@ defmodule Mjolnir.Gateway.Serving.Certificates do
       {:ok, _} -> {:unavailable, "type"}
       unavailable -> unavailable
     end
-  end
-
-  defp all(keys, fun) do
-    Enum.find_value(keys, :ok, fn key ->
-      with {:ok, _} <- fun.(key), do: nil
-    end)
   end
 
   defp bool(map, key) do
@@ -410,43 +499,55 @@ defmodule Mjolnir.Gateway.Serving.Certificates do
         do: :binary.copy(name)
   end
 
+  def answer(view, :missing, names) do
+    for name <- names, not is_map_key(view.wanted, name), do: :binary.copy(name)
+  end
+
   defp by_request?(%{declared: %{declared_by: "request"}}), do: true
   defp by_request?(_), do: false
 
   # The listener's order: the exact entries of the name, then a stored wildcard
   # over it, then the previous combined certificate. Whether that last one is
-  # usable is not in an answer that names no host.
+  # usable is not in an answer that names no host, and neither are the names of a
+  # certificate beyond its hundredth.
   defp cert_state(false, _name, _by_host), do: "absent"
 
   defp cert_state(true, name, by_host) do
     wildcard = wildcard(name)
 
-    selected? = fn host, sources ->
-      Enum.any?(Map.get(by_host, host, []), &(&1.selected == true and &1.source in sources))
+    selected = fn host, sources ->
+      Enum.find(Map.get(by_host, host, []), &(&1.selected == true and &1.source in sources))
     end
 
+    found = selected.(name, ~w(cert stored)) || (wildcard && selected.(wildcard, ~w(stored)))
+
+    combined? =
+      Enum.any?(Map.get(by_host, nil, []), &(&1.source == "combined" and may_cover?(&1, name)))
+
     cond do
-      selected?.(name, ~w(cert stored)) ->
-        "served"
-
-      selected?.(wildcard, ~w(stored)) ->
-        "served"
-
-      Enum.any?(Map.get(by_host, nil, []), fn c ->
-        c.source == "combined" and (name in c.names or wildcard in c.names)
-      end) ->
-        "unknown"
-
-      true ->
-        "absent"
+      found && may_cover?(found, name) -> "served"
+      found || combined? -> "unknown"
+      true -> "absent"
     end
   end
 
+  # A stored wildcard is looked up for one label under a parent with a dot.
   defp wildcard(name) do
     case String.split(name, ".", parts: 2) do
-      [_label, parent] -> "*." <> parent
-      _ -> "*." <> name
+      [_label, parent] -> if(String.contains?(parent, "."), do: "*." <> parent)
+      _ -> nil
     end
+  end
+
+  # Whether one of its names is `name`, as far as they are listed.
+  defp may_cover?(%{more_names: true}, _name), do: true
+
+  defp may_cover?(%{names: names}, name) do
+    name in names or
+      case String.split(name, ".", parts: 2) do
+        [_label, parent] -> ("*." <> parent) in names
+        _ -> false
+      end
   end
 
   # The strings of a decoded reply are references into the frame.

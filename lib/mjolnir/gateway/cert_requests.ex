@@ -18,7 +18,9 @@ defmodule Mjolnir.Gateway.CertRequests do
 
   `allow_list/0`, `listed?/1` and `claim/1` read a published value and call no
   process. A *claimed* name is requested or being withdrawn, and the one-shot
-  issue in `Mjolnir.API.Certs` refuses it.
+  issue in `Mjolnir.API.Certs` refuses it. Until the process has published for
+  the first time they read the setting and the file themselves: the nightly
+  renewal is a call into the node and does not wait for the HTTP API.
 
   Editing the file by hand is not supported. What happens then is defined so that
   the process keeps running, and it is no evidence of a withdrawal.
@@ -33,12 +35,13 @@ defmodule Mjolnir.Gateway.CertRequests do
   @file_name "cert-requests.json"
   @published {__MODULE__, :published}
   @bytes_max 1024 * 1024
-  @read_names_max 1_000
   @rows_max 16
   @allow_max 16
   # The group of the gateway's service user, as in `Mjolnir.Gateway.Certs`.
   @owner {0, 988}
   @withdraw_wait 30_000
+  # The process answers at the deadline. A caller waits this much longer for it.
+  @reply_grace 100
 
   @intervals %{
     # After an agreement is first seen, and from then on.
@@ -86,7 +89,21 @@ defmodule Mjolnir.Gateway.CertRequests do
     end
   end
 
-  defp published, do: :persistent_term.get(@published, %{allow: [], claims: %{}})
+  defp published, do: :persistent_term.get(@published, nil) || unpublished()
+
+  # Not kept: what the process publishes meanwhile must not be replaced by it.
+  defp unpublished do
+    {allow, _} = parse_allow_list(env(:cert_store_names, nil))
+
+    claims =
+      case read(default_path(), @rows_max) do
+        :missing -> %{}
+        {:ok, _bytes, doc} -> claims(doc.names, doc.withdrawing)
+        {:fault, _} -> Map.new(allow, &{&1, :requested})
+      end
+
+    %{allow: allow, claims: claims}
+  end
 
   @doc false
   def forget, do: :persistent_term.erase(@published)
@@ -116,18 +133,31 @@ defmodule Mjolnir.Gateway.CertRequests do
   it holds the list without the name and that no order for it is open, and
   `:pending` when that took longer than `wait` milliseconds. A pending withdrawal
   goes on by itself, across restarts of the controller.
+
+  `{:error, :uncertain}` also when the process did not get to the call in that
+  time. It may still do so; `status/0` and the same call again tell.
   """
   @spec withdraw(String.t(), pos_integer()) ::
           :complete | :pending | {:error, :not_requested | refusal()}
-  def withdraw(fqdn, wait \\ @withdraw_wait), do: call({:withdraw, normalize(fqdn), wait})
+  def withdraw(fqdn, wait \\ @withdraw_wait) do
+    name = normalize(fqdn)
+
+    # The process can be busy with the gateway for longer than the wait.
+    case call({:withdraw, name, now() + wait}, wait + @reply_grace) do
+      {:error, :uncertain} = error -> if claim(name) == :withdrawing, do: :pending, else: error
+      answer -> answer
+    end
+  end
 
   # A call that died may have written.
-  defp call(message) do
-    GenServer.call(__MODULE__, message, :infinity)
+  defp call(message, timeout \\ :infinity) do
+    GenServer.call(__MODULE__, message, timeout)
   catch
     :exit, {:noproc, _} -> {:error, :unreadable}
     :exit, _ -> {:error, :uncertain}
   end
+
+  defp now, do: System.monotonic_time(:millisecond)
 
   @doc "The rows of the file as this process holds them, in the order of admission."
   @spec list() :: [map()]
@@ -214,7 +244,9 @@ defmodule Mjolnir.Gateway.CertRequests do
       tries: 0,
       waiters: [],
       timer: nil,
-      next: nil
+      # When the next observation is meant to be, and when the last one was.
+      next: nil,
+      observed: nil
     }
 
     state = state |> load() |> publish()
@@ -235,7 +267,7 @@ defmodule Mjolnir.Gateway.CertRequests do
 
   # A file that is here may be one whose directory was not synced.
   defp load(state) do
-    case read(state.path) do
+    case read(state.path, state.rows_max) do
       :missing when state.allow == [] -> %{state | mode: :dormant}
       :missing -> state
       {:ok, bytes, doc} -> %{hold(state, bytes, doc) | durability: :owed}
@@ -247,11 +279,12 @@ defmodule Mjolnir.Gateway.CertRequests do
   def handle_continue(:observe, state), do: {:noreply, run(state)}
 
   @impl true
-  def handle_info({:observe, ref}, %{timer: {_, ref}} = state), do: {:noreply, run(state)}
+  def handle_info({:observe, ref}, %{timer: {_, ref}} = state),
+    do: {:noreply, run(state, state.next)}
 
   def handle_info({:waited, from}, state) do
     {over, waiters} = Enum.split_with(state.waiters, &(elem(&1, 0) == from))
-    for {from, _} <- over, do: GenServer.reply(from, :pending)
+    for {from, _, _} <- over, do: GenServer.reply(from, :pending)
     {:noreply, %{state | waiters: waiters}}
   end
 
@@ -275,7 +308,7 @@ defmodule Mjolnir.Gateway.CertRequests do
       else: {:reply, reply, state, {:continue, :observe}}
   end
 
-  def handle_call({:withdraw, name, wait}, from, state) do
+  def handle_call({:withdraw, name, deadline}, from, state) do
     state = if state.mode == :dormant, do: state, else: look_at_file(state)
 
     cond do
@@ -283,7 +316,7 @@ defmodule Mjolnir.Gateway.CertRequests do
         {:reply, {:error, :unreadable}, state}
 
       name in state.doc.withdrawing or name in state.releasing ->
-        {:noreply, wait_for(state, name, from, wait), {:continue, :observe}}
+        {:noreply, wait_for(state, name, from, deadline), {:continue, :observe}}
 
       row(state, name) == nil ->
         {:reply, {:error, :not_requested}, state}
@@ -298,7 +331,7 @@ defmodule Mjolnir.Gateway.CertRequests do
         case write(state, doc) do
           {:ok, state} ->
             Logger.info("Gateway.CertRequests: withdrawing #{name}")
-            {:noreply, wait_for(state, name, from, wait), {:continue, :observe}}
+            {:noreply, wait_for(state, name, from, deadline), {:continue, :observe}}
 
           {:uncertain, state} ->
             {:reply, {:error, :uncertain}, state, {:continue, :observe}}
@@ -309,9 +342,9 @@ defmodule Mjolnir.Gateway.CertRequests do
     end
   end
 
-  defp wait_for(state, name, from, wait) do
-    Process.send_after(self(), {:waited, from}, wait)
-    %{state | waiters: [{from, name} | state.waiters]}
+  defp wait_for(state, name, from, deadline) do
+    Process.send_after(self(), {:waited, from}, max(deadline - now(), 0))
+    %{state | waiters: [{from, name, deadline} | state.waiters]}
   end
 
   # ── Admission ──────────────────────────────────────────────────────────────
@@ -421,8 +454,12 @@ defmodule Mjolnir.Gateway.CertRequests do
   # ── Observation ────────────────────────────────────────────────────────────
 
   # This process is a child of the controller's top supervisor. A defect here
-  # must not count towards the restarts that stop the controller.
-  defp run(state) do
+  # must not count towards the restarts that stop the controller. `at` is when
+  # this observation was meant to be: the next one is counted from there, and not
+  # from the end of the reads and the reload that this one takes.
+  defp run(state, at \\ nil), do: look(%{state | observed: at || state.clock.()})
+
+  defp look(state) do
     turn(state)
   rescue
     error ->
@@ -448,7 +485,7 @@ defmodule Mjolnir.Gateway.CertRequests do
   defp look_at_file(%{mode: :dormant} = state), do: state
 
   defp look_at_file(state) do
-    case read(state.path) do
+    case read(state.path, state.rows_max) do
       {:ok, bytes, _doc} when bytes == state.bytes and state.mode == :active ->
         if state.rewrite, do: write_again(state, state.doc), else: state
 
@@ -507,7 +544,8 @@ defmodule Mjolnir.Gateway.CertRequests do
     [
       requests: true,
       names: state.doc.withdrawing,
-      outranked: Enum.map(state.doc.names, & &1["name"])
+      outranked: Enum.map(state.doc.names, & &1["name"]),
+      missing: Enum.map(state.doc.names, & &1["name"])
     ]
   end
 
@@ -521,6 +559,37 @@ defmodule Mjolnir.Gateway.CertRequests do
 
   defp judge(state, {:ok, %{answers: answers}}) do
     agree? = agree?(state, answers.requests)
+
+    if agree? and not whole?(state, answers),
+      do: judge(state, {:unavailable, "contradiction"}),
+      else: decide(state, answers, agree?)
+  end
+
+  # Nothing can be compared. A checked peer that lacks the operation reads no
+  # requests file, so it orders no requested name.
+  defp judge(state, no_answer) do
+    reason = word(no_answer)
+
+    if state.acknowledged != {:unknown, reason},
+      do: Logger.warning("Gateway.CertRequests: the list in force is unknown: #{reason}")
+
+    lack = if no_answer == :bad_request, do: :durability, else: {:answer, reason}
+
+    state = %{
+      state
+      | acknowledged: {:unknown, reason},
+        agreed: nil,
+        lacks: Map.new(state.doc.withdrawing, &{&1, lack})
+    }
+
+    state = if no_answer == :bad_request, do: finish(state, state.doc.withdrawing), else: state
+
+    if state.change_pending,
+      do: reload(state, state.intervals.period),
+      else: schedule(state, state.intervals.period)
+  end
+
+  defp decide(state, answers, agree?) do
     state = %{state | outranked: answers.outranked}
 
     lacks =
@@ -568,30 +637,6 @@ defmodule Mjolnir.Gateway.CertRequests do
     end
   end
 
-  # Nothing can be compared. A checked peer that lacks the operation reads no
-  # requests file, so it orders no requested name.
-  defp judge(state, no_answer) do
-    reason = word(no_answer)
-
-    if state.acknowledged != {:unknown, reason},
-      do: Logger.warning("Gateway.CertRequests: the list in force is unknown: #{reason}")
-
-    lack = if no_answer == :bad_request, do: :durability, else: {:answer, reason}
-
-    state = %{
-      state
-      | acknowledged: {:unknown, reason},
-        agreed: nil,
-        lacks: Map.new(state.doc.withdrawing, &{&1, lack})
-    }
-
-    state = if no_answer == :bad_request, do: finish(state, state.doc.withdrawing), else: state
-
-    if state.change_pending,
-      do: reload(state, state.intervals.period),
-      else: schedule(state, state.intervals.period)
-  end
-
   defp agree?(%{rewrite: true}, _), do: false
 
   defp agree?(%{bytes: nil}, report),
@@ -599,6 +644,15 @@ defmodule Mjolnir.Gateway.CertRequests do
 
   defp agree?(state, report) do
     report.source == "file" and report.sha256 == state.sha256 and report.last_read == "accepted"
+  end
+
+  # The gateway took every row of these bytes, and has a word on each name. An
+  # answer in which some are missing is not about the list it says it is.
+  defp whole?(%{bytes: nil}, _answers), do: true
+
+  defp whole?(state, %{requests: report, missing: missing}) do
+    missing == [] and report.skipped == 0 and report.over_limit == 0 and
+      report.count == length(state.doc.names)
   end
 
   # ── The end of a withdrawal ────────────────────────────────────────────────
@@ -610,10 +664,9 @@ defmodule Mjolnir.Gateway.CertRequests do
       doc = %{state.doc | withdrawing: state.doc.withdrawing -- names}
 
       case write(%{state | releasing: state.releasing ++ names}, doc) do
-        {:ok, state} -> release(state)
-        {:uncertain, state} -> state
         # The names stay in the list and the next observation tries again.
         {:error, _} -> state
+        {_, state} -> state
       end
     else
       state
@@ -622,12 +675,19 @@ defmodule Mjolnir.Gateway.CertRequests do
 
   defp release(%{releasing: []} = state), do: state
 
+  # The file without these names lasts, whichever write made it so. A name that
+  # an edit by hand put back is not released.
   defp release(state) do
-    for name <- state.releasing,
+    names = state.releasing -- (state.doc.withdrawing ++ Enum.map(state.doc.names, & &1["name"]))
+
+    for name <- names,
         do: Logger.info("Gateway.CertRequests: the withdrawal of #{name} is complete")
 
-    {done, waiters} = Enum.split_with(state.waiters, &(elem(&1, 1) in state.releasing))
-    for {from, _} <- done, do: GenServer.reply(from, :complete)
+    {done, waiters} = Enum.split_with(state.waiters, &(elem(&1, 1) in names))
+
+    for {from, _, deadline} <- done,
+        do: GenServer.reply(from, if(now() < deadline, do: :complete, else: :pending))
+
     publish(%{state | releasing: [], waiters: waiters})
   end
 
@@ -636,10 +696,9 @@ defmodule Mjolnir.Gateway.CertRequests do
   defp reload(state, next) do
     slow? = state.tries >= state.intervals.tries
     gap = if slow?, do: state.intervals.slow_gap, else: state.intervals.reload_gap
-    now = state.clock.()
-    due = if state.reloaded_at, do: state.reloaded_at + gap - now, else: 0
+    due = state.reloaded_at && state.reloaded_at + gap
 
-    if due <= 0 do
+    if due == nil or due <= state.clock.() do
       state.reload.()
 
       schedule(
@@ -647,21 +706,24 @@ defmodule Mjolnir.Gateway.CertRequests do
         next
       )
     else
-      schedule(state, min(next, due))
+      schedule(state, min(next, due - state.observed))
     end
   end
 
+  # `after_ms` counts from the time this observation was meant for.
   defp schedule(state, after_ms) do
     after_ms = if state.waiters == [], do: after_ms, else: min(after_ms, state.intervals.poll)
+    now = state.clock.()
+    at = max(state.observed + after_ms, now)
     with {timer, _} <- state.timer, do: Process.cancel_timer(timer)
 
     timer =
       if state.timers do
         ref = make_ref()
-        {Process.send_after(self(), {:observe, ref}, after_ms), ref}
+        {Process.send_after(self(), {:observe, ref}, at - now), ref}
       end
 
-    %{state | timer: timer, next: state.clock.() + after_ms}
+    %{state | timer: timer, next: at}
   end
 
   defp reload_gateway do
@@ -680,10 +742,14 @@ defmodule Mjolnir.Gateway.CertRequests do
     put(state, claims)
   end
 
-  defp publish(state) do
-    requested = Map.new(state.doc.names, &{&1["name"], :requested})
-    leaving = Map.new(state.doc.withdrawing ++ state.releasing, &{&1, :withdrawing})
-    put(state, Map.merge(requested, leaving))
+  defp publish(state),
+    do: put(state, claims(state.doc.names, state.doc.withdrawing ++ state.releasing))
+
+  defp claims(rows, leaving) do
+    Map.merge(
+      Map.new(rows, &{&1["name"], :requested}),
+      Map.new(leaving, &{&1, :withdrawing})
+    )
   end
 
   defp put(state, claims) do
@@ -721,19 +787,19 @@ defmodule Mjolnir.Gateway.CertRequests do
 
   defp sha256(bytes), do: :crypto.hash(:sha256, bytes) |> Base.encode16(case: :lower)
 
-  defp read(path) do
+  defp read(path, rows_max) do
     case File.stat(path) do
       {:error, :enoent} -> :missing
       {:error, _} -> {:fault, "io"}
-      {:ok, %{type: :regular}} -> read_bounded(path)
+      {:ok, %{type: :regular}} -> read_bounded(path, rows_max)
       {:ok, _} -> {:fault, "not a regular file"}
     end
   end
 
-  defp read_bounded(path) do
+  defp read_bounded(path, rows_max) do
     case File.open(path, [:read, :raw, :binary], &:file.read(&1, @bytes_max + 1)) do
       {:ok, {:ok, bytes}} when byte_size(bytes) > @bytes_max -> {:fault, "too large"}
-      {:ok, {:ok, bytes}} -> parse(bytes)
+      {:ok, {:ok, bytes}} -> parse(bytes, rows_max)
       {:ok, :eof} -> {:fault, "not JSON"}
       {:error, :enoent} -> :missing
       _ -> {:fault, "io"}
@@ -741,13 +807,14 @@ defmodule Mjolnir.Gateway.CertRequests do
   end
 
   # A row that the gateway would skip is one this process does not understand:
-  # the two must agree on what a digest stands for.
-  defp parse(bytes) do
+  # the two must agree on what a digest stands for. More rows than this process
+  # may write are not taken either, or its next write would hold them.
+  defp parse(bytes, rows_max) do
     with {:ok, decoded} <- Serving.decode(bytes),
          :ok <- Serving.unique_keys(decoded),
          {:ok, %{"version" => 1, "names" => names} = file} when is_list(names) <- plain(decoded),
          withdrawing when is_list(withdrawing) <- Map.get(file, "withdrawing", []),
-         true <- length(names) <= @read_names_max,
+         {:rows, true} <- {:rows, length(names) + length(withdrawing) <= rows_max},
          true <- Enum.all?(names, &row?/1),
          true <- Enum.all?(withdrawing, &Serving.hostname?(&1, 253)),
          all = Enum.map(names, & &1["name"]) ++ withdrawing,
@@ -756,6 +823,7 @@ defmodule Mjolnir.Gateway.CertRequests do
       {:ok, bytes, %{rest: rest, names: names, withdrawing: withdrawing}}
     else
       {:unavailable, "json"} -> {:fault, "not JSON"}
+      {:rows, false} -> {:fault, "more than #{rows_max} rows"}
       {:ok, %{"version" => version}} when version != 1 -> {:fault, "unsupported version"}
       _ -> {:fault, "not understood"}
     end
@@ -778,20 +846,36 @@ defmodule Mjolnir.Gateway.CertRequests do
   defp unwrap(value), do: value
 
   defp write(state, doc) do
-    bytes =
-      Jason.encode!(
-        Map.merge(doc.rest, %{
-          "version" => 1,
-          "write" => Base.encode16(:crypto.strong_rand_bytes(16), case: :lower),
-          "names" => doc.names,
-          "withdrawing" => doc.withdrawing
-        })
-      ) <> "\n"
+    with {:ok, bytes} <- encode(state, doc) do
+      if replace(state, bytes) == :ok,
+        do: written(state, bytes, doc),
+        else: {:error, :unwritable}
+    end
+  end
 
-    cond do
-      byte_size(bytes) > @bytes_max -> {:error, :full}
-      replace(state, bytes) != :ok -> {:error, :unwritable}
-      true -> written(state, bytes, doc)
+  # Only bytes that this process would take back are written. A value from
+  # elsewhere that is no text must not turn the file into one it refuses.
+  defp encode(state, doc) do
+    file =
+      Map.merge(doc.rest, %{
+        "version" => 1,
+        "write" => Base.encode16(:crypto.strong_rand_bytes(16), case: :lower),
+        "names" => doc.names,
+        "withdrawing" => doc.withdrawing
+      })
+
+    with {:ok, json} <- Jason.encode(file),
+         bytes = json <> "\n",
+         {:size, true} <- {:size, byte_size(bytes) <= @bytes_max},
+         {:ok, _, ^doc} <- parse(bytes, state.rows_max) do
+      {:ok, bytes}
+    else
+      {:size, false} ->
+        {:error, :full}
+
+      _ ->
+        Logger.error("Gateway.CertRequests: a list that could not be read back is not written")
+        {:error, :unwritable}
     end
   end
 
@@ -810,7 +894,7 @@ defmodule Mjolnir.Gateway.CertRequests do
       })
 
     if synced == :ok do
-      {:ok, state}
+      {:ok, release(state)}
     else
       Logger.error("Gateway.CertRequests: #{state.path} is written and its directory not synced")
       {:uncertain, state}
@@ -822,7 +906,8 @@ defmodule Mjolnir.Gateway.CertRequests do
     tmp = "#{path}.#{Base.encode16(:crypto.strong_rand_bytes(8), case: :lower)}.tmp"
 
     with :ok <- create(tmp, bytes),
-         :ok <- fs.chown.(tmp),
+         # The gateway's user has to read it.
+         :ok <- fs.chown.(tmp, elem(@owner, 0), elem(@owner, 1)),
          :ok <- File.chmod(tmp, 0o640),
          :ok <- fs.sync_file.(tmp),
          :ok <- fs.rename.(tmp, path) do
@@ -849,7 +934,7 @@ defmodule Mjolnir.Gateway.CertRequests do
       sync_file: &sync(&1, [:raw, :read, :write]),
       sync_dir: &sync(&1, [:raw, :read, :directory]),
       rename: &File.rename/2,
-      chown: &chown/1
+      chown: &:file.change_owner/3
     }
   end
 
@@ -859,11 +944,5 @@ defmodule Mjolnir.Gateway.CertRequests do
       _ = :file.close(io)
       result
     end
-  end
-
-  # The gateway's user has to read it.
-  defp chown(tmp) do
-    {uid, gid} = @owner
-    with :ok <- File.chown(tmp, uid), do: File.chgrp(tmp, gid)
   end
 end

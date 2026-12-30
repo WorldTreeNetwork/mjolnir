@@ -133,6 +133,110 @@ defmodule Mjolnir.Gateway.ServingCertificatesTest do
   defp paths([first | _], at) when is_map(first), do: paths(first, at ++ [0])
   defp paths(_, _), do: []
 
+  # The answers of the review: each has every field with a right type.
+  @contradictions [
+    {"static, covered and exact",
+     [
+       {["host", "served", "host"], nil},
+       {["host", "served", "source"], "static"}
+     ]},
+    {"another name", [{["host", "served", "host"], "b.example.com"}]},
+    {"another source", [{["host", "served", "source"], "cert"}]},
+    {"another expiry", [{["host", "served", "not_after"], 1_805_776_001}]},
+    {"another certificate", [{["host", "served", "sha256"], String.duplicate("0", 64)}]},
+    {"passed over", [{["certificates", 0, "selected"], false}]},
+    {"for another name only", [{["certificates", 0, "names"], ["b.example.com"]}]},
+    {"not listed", [{["certificates"], []}]},
+    {"exact and not covered", [{["host", "covered"], false}]},
+    {"its own and not exact", [{["host", "exact"], false}]},
+    {"served without a listener",
+     [{["listeners", "tls"], false}, {["host", "covered"], false}, {["host", "exact"], false}]},
+    {"covered by a stranger",
+     [
+       {["host", "served", "host"], "*.other.com"},
+       {["host", "exact"], false},
+       {["certificates", 0, "selected"], false}
+     ]},
+    {"declared and not wanted", [{["wanted"], []}]},
+    {"wanted otherwise", [{["host", "declared", "issuer"], "dns-01"}]},
+    {"an attempt from the future", [{["wanted", 0, "last_attempt", "seq"], 2}]},
+    {"an attempt without its turn", [{["wanted", 0, "last_attempt", "state"], "running"}]}
+  ]
+
+  test "an answer that contradicts itself is no answer [TC29]", %{sim: sim} do
+    for {what, changes} <- @contradictions do
+      change = &Enum.reduce(changes, &1, fn {path, value}, reply -> put(reply, path, value) end)
+      assert ask_with(sim, change) == {:unavailable, "contradiction"}, what
+    end
+  end
+
+  test "an answer about another host, or about one when all were asked [TC29]", %{sim: sim} do
+    other = Sim.certificate(@b, "stored", 1, true)
+    combined = Sim.certificate(nil, "combined", 1, nil)
+
+    for entry <- [other, combined] do
+      more = &Map.update!(&1, "certificates", fn list -> list ++ [entry] end)
+      assert ask_with(sim, more) == {:unavailable, "host"}
+    end
+
+    [entry] = Sim.reply(sim, @a)["wanted"]
+    more = &Map.update!(&1, "wanted", fn list -> list ++ [%{entry | "name" => @b}] end)
+    assert ask_with(sim, more) == {:unavailable, "host"}
+
+    for host <- [@a, @b] do
+      Sim.set(sim, answer: fn _ -> Sim.reply(sim, host) end)
+      assert ask(sim, requests: true) == {:unavailable, "host"}
+    end
+
+    # The list in force has a name on which there is no word.
+    Sim.set(sim, answer: &%{&1 | "wanted" => []})
+    assert ask(sim, requests: true) == {:unavailable, "contradiction"}
+  end
+
+  test "a list from no file has its counts, and they are none [TC29]", %{sim: sim} do
+    File.rm!(sim.path)
+    Sim.load(sim)
+
+    for key <- ~w(count skipped over_limit), path = ["requests", "in_force", key] do
+      assert {:ok, _} = ask_with(sim, &put(&1, path, nil))
+      assert {:ok, _} = ask_with(sim, &put(&1, path, 0))
+      assert ask_with(sim, &drop(&1, path)) == {:unavailable, "field"}
+      assert ask_with(sim, &put(&1, path, 1)) == {:unavailable, "contradiction"}
+    end
+  end
+
+  test "`bad_request` with anything beside it is another error [TC29]", %{sim: sim} do
+    bad = %{"v" => 1, "error" => "bad_request"}
+
+    for {reply, answer} <- [
+          {bad, :bad_request},
+          {Map.put(bad, "op", "serving"), {:unavailable, "error"}},
+          {Map.delete(bad, "v"), {:unavailable, "error"}},
+          {%{bad | "v" => 2}, {:unavailable, "error"}},
+          {Map.merge(Sim.reply(sim, nil), bad), {:unavailable, "error"}}
+        ] do
+      Sim.set(sim, answer: fn _ -> reply end)
+      assert ask(sim, requests: true) == answer
+    end
+  end
+
+  test "a wildcard, the combined and the default certificate are not exact ones", %{sim: sim} do
+    host = fn ->
+      {:ok, %{answers: %{host: host}}} = ask(sim, [host: @a], host: @a)
+      {host.covered, host.exact, host.served && host.served.source}
+    end
+
+    assert host.() == {true, true, "stored"}
+    Sim.set(sim, stored: %{"*.example.com" => 5, "z.example.com" => 5})
+    assert host.() == {true, false, "stored"}
+    Sim.set(sim, stored: %{"z.example.com" => 5}, combined: [[@a]])
+    assert host.() == {true, false, "combined"}
+    Sim.set(sim, combined: [], default: "z.example.com")
+    assert host.() == {false, false, "stored"}
+    Sim.set(sim, default: nil)
+    assert host.() == {false, false, nil}
+  end
+
   test "two of one thing make the reply no answer [TC29]", %{sim: sim} do
     twice = fn key -> &Map.update!(&1, key, fn [first] -> [first, first] end) end
     assert ask_with(sim, twice.("certificates")) == {:unavailable, "selected"}
@@ -158,7 +262,8 @@ defmodule Mjolnir.Gateway.ServingCertificatesTest do
     many = fn key, n, entry -> &Map.put(&1, key, for(i <- 1..n, do: entry.(i))) end
     cert = &Sim.certificate("n#{&1}.example.com", "stored", 1, true)
 
-    assert {:ok, _} = ask_with(sim, many.("certificates", 4096, cert))
+    Sim.set(sim, answer: many.("certificates", 4096, cert))
+    assert {:ok, _} = ask(sim, @everything)
     assert ask_with(sim, many.("certificates", 4097, cert)) == {:unavailable, "count"}
     [entry] = Sim.reply(sim, @a)["wanted"]
     wanted = &%{entry | "name" => "n#{&1}.example.com"}
@@ -243,6 +348,29 @@ defmodule Mjolnir.Gateway.ServingCertificatesTest do
     assert state.(@b) == "served"
     Sim.set(sim, tls: false)
     assert state.(@b) == "absent"
+  end
+
+  test "what cannot be excluded is unknown, and the wildcard rule is the gateway's", %{sim: sim} do
+    state = fn name, change ->
+      Sim.set(sim, answer: change)
+      {:ok, %{answers: %{names: names}}} = ask(sim, names: [name])
+      names[name].cert_state
+    end
+
+    more = fn n -> &put(&1, ["certificates", n, "more_names"], true) end
+    Sim.set(sim, combined: [["z.example.com"]])
+    assert state.(@b, nil) == "absent"
+    # The name may be one of those that are not listed.
+    assert state.(@b, more.(1)) == "unknown"
+    assert state.(@a, more.(1)) == "served"
+
+    # A stored wildcard is looked up under a parent with a dot, and a name in a
+    # certificate has no such rule.
+    Sim.set(sim, stored: %{"*.com" => 5}, combined: [], names: [])
+    assert state.("a.com", nil) == "absent"
+    Sim.set(sim, stored: %{}, combined: [["*.com"]])
+    assert state.("a.com", nil) == "unknown"
+    assert state.("a.b.com", nil) == "absent"
   end
 
   test "a thousand names are answered inside the bounded process (Watch 6)", %{sim: sim} do
@@ -370,6 +498,22 @@ defmodule Mjolnir.Gateway.ServingCertificatesTest do
     refute "lib/mjolnir/gateway/serving/certificates.ex" in modules_with(
              ~r/gen_tcp|:socket\b|File\./
            )
+
+    # Who asks for the path, whatever it is called there: the one that names it
+    # in a log line, and that one opens no socket.
+    askers =
+      for module <- Application.spec(:mjolnir, :modules),
+          imports = imports(module),
+          Enum.any?(imports, &match?({Serving, :socket_path, _}, &1)),
+          do: {module, imports}
+
+    assert [{Mjolnir.Gateway.Publisher, imports}] = askers
+    refute Enum.any?(imports, &(elem(&1, 0) in [:gen_tcp, :socket, :gen_unix, :inet]))
+  end
+
+  defp imports(module) do
+    {:ok, {_, imports: imports}} = module |> :code.which() |> :beam_lib.chunks([:imports])
+    imports
   end
 
   test "one module knows the requests file (Steer 26)" do

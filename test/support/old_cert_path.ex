@@ -15,6 +15,7 @@ defmodule Mjolnir.Test.OldCertPath do
   import Plug.Test
 
   alias Mjolnir.API.{Certs, Router}
+  alias Mjolnir.Auth.{JwksCache, JwksStrategy}
   alias Mjolnir.Deploy.Registry
   alias Mjolnir.Gateway.Certs, as: GatewayCerts
 
@@ -60,6 +61,13 @@ defmodule Mjolnir.Test.OldCertPath do
         File.mkdir!(toml(dir))
         issue.(@alias_name).(dir)
       end,
+      "issue app of somebody else" => fn dir ->
+        own!(person(7))
+        signed_in(dir, fn -> seen(dir, answer(issue_as(user_token(person(8)), @domain))) end)
+      end,
+      "issue with a token for sites" => fn dir ->
+        signed_in(dir, fn -> seen(dir, answer(issue_as(sites_token(dir), @domain))) end)
+      end,
       "issue fails" => fn dir ->
         ops(dir, %{issue_cmd: fn _ -> {:error, {:issue_failed, 1, "the CA said"}} end})
         issue.(@domain).(dir)
@@ -98,9 +106,10 @@ defmodule Mjolnir.Test.OldCertPath do
   end
 
   defp http(dir, method, path, body \\ nil) do
-    conn = request(method, path, body)
-    seen(dir, %{"status" => conn.status, "body" => conn.resp_body})
+    seen(dir, answer(request(method, path, body)))
   end
+
+  defp answer(conn), do: %{"status" => conn.status, "body" => conn.resp_body}
 
   defp seen(dir, result) do
     base =
@@ -126,6 +135,84 @@ defmodule Mjolnir.Test.OldCertPath do
       %{"apps" => apps} -> %{"apps" => Enum.filter(apps, &(&1["app_name"] == @app))}
       decoded -> decoded
     end
+  end
+
+  # ── Callers from elsewhere ─────────────────────────────────────────────────
+
+  def person(n), do: Mjolnir.Deploy.Owner.encode(<<n, n>> <> :binary.copy(<<9>>, 30))
+
+  @doc "Make `owner` the owner of the app."
+  def own!(owner) do
+    {:ok, entry} = Registry.get(@app)
+    fields = Map.take(entry, ~w(release_snapshot service_vm_id url port custom_domain)a)
+    {:ok, _} = Registry.put(@app, Map.put(fields, :owner_id, owner))
+  end
+
+  @doc "Run `fun` with an issuer of its own, and no bypass."
+  def signed_in(dir, fun) do
+    issuer = "https://certs.example"
+    auth = Application.get_env(:mjolnir, :auth)
+    operator = Application.get_env(:mjolnir, :test_operator)
+    Application.put_env(:mjolnir, :auth, issuer: issuer, bypass_localhost: false)
+    Application.put_env(:mjolnir, :test_operator, false)
+    auth_dir = auth_dir(dir)
+    File.mkdir_p!(auth_dir)
+    File.chmod!(auth_dir, 0o700)
+
+    private = JOSE.JWK.generate_key({:ec, "P-256"})
+    {_, public} = private |> JOSE.JWK.to_public() |> JOSE.JWK.to_map()
+    public = Map.merge(public, %{"kid" => "A", "alg" => "ES256", "use" => "sig"})
+    opts = JwksStrategy.init_opts(issuer: issuer, auth_dir: auth_dir)
+    {:ok, _} = JwksCache.persist(%{"keys" => [public]}, opts)
+
+    if Process.whereis(JwksStrategy),
+      do: Supervisor.terminate_child(Mjolnir.Supervisor, JwksStrategy)
+
+    offline = [time_interval: 60_000, http_adapter: fn _ -> {:error, :econnrefused} end]
+    {:ok, keys} = JwksStrategy.start_link(Keyword.merge(opts, offline))
+    Process.put(:old_path_signer, {issuer, elem(JOSE.JWK.to_map(private), 1)})
+
+    try do
+      fun.()
+    after
+      Process.unlink(keys)
+      GenServer.stop(keys)
+      File.rm_rf!(auth_dir)
+      Application.put_env(:mjolnir, :auth, auth)
+      Application.put_env(:mjolnir, :test_operator, operator)
+      Supervisor.restart_child(Mjolnir.Supervisor, JwksStrategy)
+    end
+  end
+
+  # Beside `dir`, so that no key is among the files a case has written.
+  defp auth_dir(dir), do: dir <> "-auth"
+
+  def user_token(user) do
+    {issuer, key} = Process.get(:old_path_signer)
+    claims = %{"iss" => issuer, "sub" => user, "exp" => Joken.current_time() + 600}
+    Joken.generate_and_sign!(%{}, claims, Joken.Signer.create("ES256", key, %{"kid" => "A"}))
+  end
+
+  @doc "A credential that publishes sites and has no other scope."
+  def sites_token(dir) do
+    before = Application.get_env(:mjolnir, :sites_token_dir)
+    Application.put_env(:mjolnir, :sites_token_dir, auth_dir(dir))
+
+    try do
+      fp = Mjolnir.Sites.IdentiKey.fingerprint(Mjolnir.Sites.IdentiKey.gen_keypair())
+      {:ok, _, text} = Mjolnir.Sites.TokenStore.create(fp)
+      text
+    after
+      Application.put_env(:mjolnir, :sites_token_dir, before)
+    end
+  end
+
+  def issue_as(token, host) do
+    conn(:post, "/api/certs/issue", Jason.encode!(%{fqdn: host}))
+    |> Map.put(:remote_ip, {203, 0, 113, 9})
+    |> put_req_header("content-type", "application/json")
+    |> put_req_header("authorization", "Bearer " <> token)
+    |> Router.call(Router.init([]))
   end
 
   # ── What each case stands on ───────────────────────────────────────────────
