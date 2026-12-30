@@ -64,7 +64,7 @@ The nightly unit, started by hand at 19:22 (no certificate is inside 30 days; th
 
 ## Way back from here
 
-Zero claims, no requests file, so D10's plain order holds: the saved controller release first (`cutover-release.sh /opt/mjolnir-releases/980bce60b4e0-20261229T231638Z-61439`; to drop only the renewal fix, `…/b88df5b24f54-20261230T173831Z-39313`), then the saved gateway binary and unit, then compare with `fingerprints.txt`.
+Zero claims and no requests file, so step 3a of D10 holds without a withdrawal. D10's order ("restore both"): check `status/0` (resolved, durable, no claimed name); then the saved gateway binary and unit from the rollback set; then the saved controller release (`cutover-release.sh /opt/mjolnir-releases/980bce60b4e0-20261229T231638Z-61439`; to drop only the renewal fix, `…/b88df5b24f54-20261230T173831Z-39313`, with the gateway left as it is); then compare with `fingerprints.txt`. The procedure is in `docs/runbooks/application-releases.md`, "Roll back the certificate store". (An earlier text of this section gave the controller first; that was the orchestrator's error, found by the documentation task.)
 
 ## Not done
 
