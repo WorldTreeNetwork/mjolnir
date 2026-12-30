@@ -47,7 +47,15 @@ Checks:
 - `/etc/mjolnir/cert-requests.json` does not exist
 - `GET /api/certs` is byte-identical to `api-certs.json`; all 33 fingerprints equal; hash of `gateway.toml` unchanged; gateway not restarted
 - Reconcile attached the VMs; 26 listed; call page answers 200; `mj doctor` clean; the only `[error]` lines are the old release's Postgres stopping at 17:53:15
-- `mjolnir-cert-renew.timer` next runs 2026-12-31 00:25. **Open:** its run is to be read the next day (exit 0, value still `dormant`; neither release prints a "none due" line, rehearsal note F2).
+- `mjolnir-cert-renew.timer` next runs 2026-12-31 00:25; see "The renewal fix" for a run by hand.
+
+## The renewal fix (active 19:19:40)
+
+Rehearsal finding F1 (`mjolnir-08hs.18`): fixed in `dd7daa8e`, `67998f5a`, `7912a951`; review `reviews/2026-12-30-code-controller-10.md` accepts; Linux OTP 27 run at `7912a951` fails no test of this change. Deployed with `deploy.sh --app-only` from `d0e5289b`: release `/opt/mjolnir-releases/d0e5289b62df-20261230T191515Z-45687`, evidence `/var/lib/mjolnir/releases/1798658298121187223-3460052`. The test VM was killed first.
+
+Checks after it: `status/0` `value: :dormant`, empty `allow_list`, nothing requested, claimed or withdrawing; no requests file; `GET /api/certs` byte-identical to `api-certs.json`; all 33 fingerprints equal; 26 VMs attached; call page 200.
+
+The nightly unit, started by hand at 19:22 (no certificate is inside 30 days; the earliest expiry is 2027-02-02): `Result=success`, exit 0, and `cert renew: none due` in the journal of `mjolnir.service`. That is the line neither release printed before (rehearsal note F2), so the logging rule of steer point 49 works on production. This closes A2. The unresolved case was not provoked on production; it rests on the tests, the review and the local two-node runs.
 
 ## Found during the rollout
 
@@ -56,8 +64,8 @@ Checks:
 
 ## Way back from here
 
-Zero claims, no requests file, so D10's plain order holds: the saved controller release first (`cutover-release.sh /opt/mjolnir-releases/980bce60b4e0-20261229T231638Z-61439`), then the saved gateway binary and unit, then compare with `fingerprints.txt`.
+Zero claims, no requests file, so D10's plain order holds: the saved controller release first (`cutover-release.sh /opt/mjolnir-releases/980bce60b4e0-20261229T231638Z-61439`; to drop only the renewal fix, `…/b88df5b24f54-20261230T173831Z-39313`), then the saved gateway binary and unit, then compare with `fingerprints.txt`.
 
 ## Not done
 
-A3 (proof with a real Let's Encrypt order), A4, A5: the owner's, and A3 waits on `mjolnir-08hs.18`. A6: documentation.
+A3 (proof with a real Let's Encrypt order), A4, A5: the owner's, and A3 no longer waits on `mjolnir-08hs.18`; it waits on the runbook (A6), which must give the working `rpc` form and say that a renewal run's lines are in the journal of `mjolnir.service`.
