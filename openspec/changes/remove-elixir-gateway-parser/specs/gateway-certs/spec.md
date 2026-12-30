@@ -31,8 +31,8 @@ rule is stated in [`design.md`](../../design.md) and cited here by number.
 - WHEN it publishes a route with this gateway installed
 - THEN the publication is confirmed as before
 
-### Requirement: The controller holds no reader of the gateway's configuration
-The controller SHALL take every class, apex, address, port and socket path it uses from the gateway binary or the running gateway, and SHALL NOT read any of them out of configuration text or out of a backend as written, its own route file included (design D1, D4).
+### Requirement: The controller holds no parser of the gateway's configuration
+The controller SHALL NOT parse the gateway's configuration language, and every class, apex, address, port and socket path that it derives from gateway configuration SHALL come from the gateway binary or the running gateway; what counts as parsing, and what does not, is design D1, and the apex list of a controller without a gateway is design D7. (Second text, 2026-12-30.)
 
 #### Scenario: A route under a nested apex
 - GIVEN the apexes `example.com` and `team.example.com` and a route `shop.team` under `example.com`
@@ -41,8 +41,8 @@ The controller SHALL take every class, apex, address, port and socket path it us
 
 #### Scenario: A second declaration under another spelling
 - GIVEN the controller's route for `app.example.com` at `10.0.0.2:3000`
-- AND a hand-written route for the same name whose backend is `[::ffff:10.0.0.2]:3000`
-- WHEN the controller publishes
+- AND a hand-written route for the same name whose backend is `[::ffff:10.0.0.2]:3000`, saved after the publication's first check of the files
+- WHEN the controller checks its candidate
 - THEN the name is not contested, because the gateway gives both the same endpoint
 
 #### Scenario: An earlier gateway binary
@@ -52,17 +52,18 @@ The controller SHALL take every class, apex, address, port and socket path it us
 - AND the previous VM keeps running, and the log says the check was untyped (design D6)
 
 #### Scenario: A body that is half typed
-- GIVEN a check body in which one route has an endpoint and another has none
+- GIVEN a check of the candidate, before it is put in place, in which one route has an endpoint and another has none
 - WHEN the controller reads it
-- THEN the body is refused as unreadable and nothing is published
+- THEN the body is refused as unreadable and the published file is unchanged
 
 ### Requirement: Without an answer there is no class
 When the gateway binary gives no answer for a hostname, the controller SHALL refuse the operation that asked, and SHALL NOT assume any class (design D6, D7).
 
 #### Scenario: A controller without a gateway
 - GIVEN route publication is disabled and no gateway binary is configured
-- WHEN a certificate is requested for a site alias
+- WHEN a certificate is requested for a site alias on the path without the certificate store
 - THEN the answer is `503 gateway_config_unreadable` and no process is started
+- AND admission of an app domain still uses the controller's configured apexes
 
 #### Scenario: The binary times out
 - GIVEN a gateway binary that does not answer within its limit
