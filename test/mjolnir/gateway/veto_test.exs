@@ -3,8 +3,8 @@ defmodule Mjolnir.Gateway.VetoTest do
   D9. The veto only keeps a VM. The byte comparison allows the added
   `finish_routed` clause, the one conjunct in `maybe_stop`, the
   `publish_route` clause that keeps the term, and the veto helpers.
-  Everything else in the stop files matches 87eec25f. The router matches it
-  outside the four hunks of `add-one-certificate-store`.
+  Everything else in the stop files matches 87eec25f. The router is that of
+  87eec25f with the four hunks of `add-one-certificate-store` in their places.
   """
 
   use ExUnit.Case, async: false
@@ -56,17 +56,46 @@ defmodule Mjolnir.Gateway.VetoTest do
     assert stripped == old
   end
 
-  test "the router matches 87eec25f outside the hunks of the certificate store" do
+  # The permitted router is built from 87eec25f, each hunk at the one place that
+  # its surrounding lines name, and is compared whole.
+  test "the router is 87eec25f with the hunks of the certificate store in their places" do
     {old, 0} = System.cmd("git", ["show", "87eec25f:lib/mjolnir/api/router.ex"])
     new = File.read!("lib/mjolnir/api/router.ex")
+    permitted = permitted_router(old)
+    assert new == permitted
 
-    stripped =
-      Enum.reduce(router_hunks(), new, fn {added, before}, text ->
-        assert length(String.split(text, added)) == 2, "not there exactly once:\n#{added}"
-        String.replace(text, added, before)
-      end)
+    # The app list of the store, asked before the filter of the readable apps.
+    apps = "        |> Mjolnir.API.CertStore.apps()\n"
+    filter = "        |> Mjolnir.Policy.App.filter_readable(user)\n"
 
-    assert stripped == old
+    moved = new |> String.replace(apps, "") |> String.replace(filter, apps <> filter)
+
+    # The clause that issues for an app, without its authorization.
+    unguarded =
+      String.replace(
+        new,
+        "{:store, {:app, app} = subject} ->",
+        "{:store, {:app, _} = subject} ->"
+      )
+
+    for {what, other} <- [
+          moved: moved,
+          repeated: String.replace(new, apps, apps <> apps),
+          changed: unguarded,
+          elsewhere: String.replace(new, "wildcard_not_supported", "wildcards_not_supported"),
+          longer: new <> "\n"
+        ] do
+      assert other != new, "#{what}: nothing was changed"
+      refute other == permitted, "#{what}"
+    end
+  end
+
+  defp permitted_router(old) do
+    Enum.reduce(router_hunks(), old, fn {before, lines, later, removed}, text ->
+      place = before <> removed <> later
+      assert length(String.split(text, place)) == 2, "not one place:\n#{place}"
+      String.replace(text, place, before <> lines <> later)
+    end)
   end
 
   test "a clean table stops the previous VM and a live route keeps it" do
@@ -405,25 +434,41 @@ defmodule Mjolnir.Gateway.VetoTest do
     }
   end
 
-  # Each added text, once in the router, and what stood there.
+  # The lines before the place, the text there now, the lines after it, and what
+  # stood there. Every line but the second text's is of 87eec25f.
   defp router_hunks do
     [
       {"""
+                   case Mjolnir.API.Domains.set_domain(app, fqdn) do
+                     {:ok, result} ->
+       """,
+       """
                        json(conn, 200, Mjolnir.API.CertStore.domain(result))
+       """,
+       """
+
+                     {:error, :not_found} ->
        """,
        """
                        json(conn, 200, result)
        """},
       {"""
-               |> Mjolnir.API.CertStore.apps()
-       """, ""},
-      {"""
-                 case Mjolnir.API.CertStore.subject(fqdn) || Mjolnir.API.Certs.resolve(fqdn) do
+               |> Mjolnir.Policy.App.filter_readable(user)
+               |> Enum.map(&Map.delete(&1, :owner_id))
        """,
        """
-                 case Mjolnir.API.Certs.resolve(fqdn) do
-       """},
+               |> Mjolnir.API.CertStore.apps()
+       """,
+       """
+
+             json(conn, 200, %{apps: apps})
+       """, ""},
       {"""
+             case conn.body_params["fqdn"] do
+               fqdn when is_binary(fqdn) and fqdn != "" ->
+       """,
+       """
+                 case Mjolnir.API.CertStore.subject(fqdn) || Mjolnir.API.Certs.resolve(fqdn) do
                    {:store, {:app, app} = subject} ->
                      authorize_app(conn, app, :issue_cert, fn _entry ->
                        issue_stored(conn, fqdn, subject)
@@ -432,24 +477,61 @@ defmodule Mjolnir.Gateway.VetoTest do
                    {:store, subject} ->
                      issue_stored(conn, fqdn, subject)
 
-       """, ""},
+       """,
+       """
+                   {:app, entry} ->
+                     authorize_app(conn, entry.app_name, :issue_cert, fn _entry ->
+       """,
+       """
+                 case Mjolnir.API.Certs.resolve(fqdn) do
+       """},
       {"""
+             case Mjolnir.API.Certs.list() do
+               {:ok, certs} ->
+       """,
+       """
                  {certs, partial} = Mjolnir.API.CertStore.extend(certs)
 
+       """,
+       """
+                 visible =
+                   Enum.filter(certs, fn cert ->
        """, ""},
       {"""
+                     Mjolnir.API.Certs.include_cert?(cert, user, owned_hosts)
+                   end)
+
+       """,
+       """
                  json(conn, 200, Map.merge(%{certs: visible}, partial))
+       """,
+       """
+
+               {:error, reason} ->
+                 Logger.error("Cert list failed: \#{inspect(reason)}")
        """,
        """
                  json(conn, 200, %{certs: visible})
        """},
       {"""
+           json(conn, 500, %{error: "secrets_failed"})
+         end
+
+       """,
+       """
          defp issue_stored(conn, fqdn, subject) do
            issue_json(conn, fqdn, Mjolnir.API.CertStore.issue(fqdn, subject, conn.assigns[:user_id]))
          end
 
+       """,
+       """
+         defp issue_json(conn, fqdn, result) do
        """, ""},
       {"""
+         defp issue_json(conn, fqdn, result) do
+           case result do
+       """,
+       """
              {:ok, %{status: :pending} = body} ->
                json(conn, 202, body)
 
@@ -459,6 +541,12 @@ defmodule Mjolnir.Gateway.VetoTest do
              {:error, {:name_has_certificate_request, state}} ->
                json(conn, 409, Mjolnir.API.CertStore.claimed(fqdn, state))
 
+       """,
+       """
+             {:ok, body} ->
+               json(conn, 200, body)
+
+             {:error, :wildcard_not_supported} ->
        """, ""}
     ]
   end
