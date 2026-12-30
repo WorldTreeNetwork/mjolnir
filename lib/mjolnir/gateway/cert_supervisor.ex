@@ -21,7 +21,8 @@ defmodule Mjolnir.Gateway.CertSupervisor do
   returns, and a task under this supervisor starts the requests process when that
   look is over. The look is linked to nothing and ends by itself at its bound. So
   it publishes also when this supervisor does not start or is lost, and nobody has
-  to look twice. When the requests process does not start, this supervisor ends.
+  to look twice. When the requests process does not start, this supervisor ends. A
+  task that is lost before that is started again.
 
   A restart of the process, by this supervisor, looks in this supervisor.
   """
@@ -47,7 +48,9 @@ defmodule Mjolnir.Gateway.CertSupervisor do
   def init({look, opts}) do
     own = self()
 
-    Supervisor.init([{Task, fn -> start_requests(own, look, opts) end}],
+    starter = {Task, fn -> start_requests(own, look, opts) end}
+
+    Supervisor.init([Supervisor.child_spec(starter, restart: :transient)],
       strategy: :one_for_one,
       max_restarts: 3,
       max_seconds: 5
@@ -60,7 +63,9 @@ defmodule Mjolnir.Gateway.CertSupervisor do
       receive do: ({:DOWN, ^ref, _, _, _} -> :ok)
     end
 
-    with {:error, reason} <- Supervisor.start_child(own, {CertRequests, opts}) do
+    # The one before this task can have been lost with its work done.
+    with {:error, reason} <- Supervisor.start_child(own, {CertRequests, opts}),
+         false <- List.keymember?(Supervisor.which_children(own), CertRequests, 0) do
       not_started(reason)
       # It would stand in the way of the next start by hand.
       Supervisor.stop(own, :shutdown)

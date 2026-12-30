@@ -47,11 +47,56 @@ defmodule Mjolnir.Gateway.CertStartTest do
   defp call(peer, m, f, a), do: :peer.call(peer, m, f, a, 60_000)
   defp value(peer), do: call(peer, :persistent_term, :get, [{CertRequests, :published}, nil])
 
-  # A reader that is there already is waited for, so this one holds the look.
+  # A reader that is there already is waited for, so this one holds the look. The
+  # look is suspended when it begins, so that its bound says nothing about how
+  # fast this machine is. `let_go/2` ends that.
   defp hold(peer) do
-    pid = call(peer, :erlang, :spawn, [:timer, :sleep, [:infinity]])
-    true = call(peer, :erlang, :register, [CertRequests.Reader, pid])
-    pid
+    reader = call(peer, :erlang, :spawn, [:timer, :sleep, [:infinity]])
+    true = call(peer, :erlang, :register, [CertRequests.Reader, reader])
+
+    held = """
+    spawn(fn ->
+      look = fn look ->
+        case Process.info(reader, :monitored_by) do
+          {:monitored_by, [pid]} -> pid
+          _ -> Process.sleep(1) && look.(look)
+        end
+      end
+
+      look = look.(look)
+      :erlang.suspend_process(look)
+      receive do: ({:look, from} -> send(from, {:look, look}))
+      receive do: (:go -> :erlang.resume_process(look))
+    end)
+    """
+
+    {holder, _} = call(peer, Code, :eval_string, [held, [reader: reader]])
+    {reader, holder}
+  end
+
+  # The look, once it is held.
+  defp held(peer, holder) do
+    ask = """
+    send(holder, {:look, self()})
+    receive do: ({:look, look} -> look)
+    """
+
+    {look, _} = call(peer, Code, :eval_string, [ask, [holder: holder]])
+    look
+  end
+
+  defp let_go(peer, holder), do: call(peer, :erlang, :send, [holder, :go])
+
+  defp dormant!(peer), do: wait_until(fn -> match?(%{state: :dormant}, value(peer)) end)
+
+  defp wait_until(fun, left \\ 1_200)
+  defp wait_until(_, 0), do: flunk("it did not happen")
+
+  defp wait_until(fun, left) do
+    unless fun.() do
+      Process.sleep(25)
+      wait_until(fun, left - 1)
+    end
   end
 
   defp post(port, name) do
@@ -62,16 +107,12 @@ defmodule Mjolnir.Gateway.CertStartTest do
 
   test "the registry and the API are up while the look is held [TC45]", context do
     %{peer: peer, port: port} = context
-    reader = hold(peer)
-
-    {micros, result} =
-      :timer.tc(fn -> call(peer, :application, :ensure_all_started, [:mjolnir]) end)
-
-    assert {:ok, _} = result
-    # The look has its five seconds, and is still out.
+    {reader, holder} = hold(peer)
+    # It returns, and the look is still out.
+    assert {:ok, _} = call(peer, :application, :ensure_all_started, [:mjolnir])
+    held(peer, holder)
     assert value(peer) == nil
     assert call(peer, :erlang, :whereis, [CertRequests.Reader]) == reader
-    assert micros < 5_000_000
 
     app = %{release_snapshot: "s", service_vm_id: "v", url: "u", port: 1}
     app = Map.put(app, :custom_domain, "shop.example.com")
@@ -88,7 +129,31 @@ defmodule Mjolnir.Gateway.CertStartTest do
     assert value(peer) == nil
 
     call(peer, :erlang, :exit, [reader, :kill])
-    assert call(peer, CertRequests, :claims, [5_000]) == %{}
-    assert value(peer).state == :dormant
+    let_go(peer, holder)
+    dormant!(peer)
+  end
+
+  # What the application leaves behind when it is stopped is ended with it. This
+  # look is not, and it still waits for its reader when the next one is over.
+  test "a look of a run that was stopped says nothing to the next [TC62]", %{peer: peer} do
+    {_, holder} = hold(peer)
+    assert {:ok, _} = call(peer, :application, :ensure_all_started, [:mjolnir])
+    look = held(peer, holder)
+    call(peer, :erlang, :group_leader, [call(peer, :erlang, :whereis, [:init]), look])
+    :ok = call(peer, :application, :stop, [:mjolnir])
+    assert value(peer) == nil
+    # The next look does not wait for the same one.
+    true = call(peer, :erlang, :unregister, [CertRequests.Reader])
+    assert {:ok, _} = call(peer, :application, :ensure_all_started, [:mjolnir])
+    dormant!(peer)
+    wait_until(fn -> call(peer, :erlang, :whereis, [CertRequests]) != :undefined end)
+    assert %{state: :dormant, value: :dormant} = call(peer, CertRequests, :status, [])
+
+    assert call(peer, :erlang, :is_process_alive, [look])
+    # Its reader never answers, and its time is over: unresolved.
+    let_go(peer, holder)
+    wait_until(fn -> not call(peer, :erlang, :is_process_alive, [look]) end)
+    assert %{state: :dormant, value: :dormant} = call(peer, CertRequests, :status, [])
+    assert call(peer, CertRequests, :unresolved, []) == nil
   end
 end

@@ -20,6 +20,11 @@ defmodule Mjolnir.API.CertStoreTest do
   @march ~U[2027-03-01 00:00:00Z]
 
   setup do
+    # How long a message may take, which is no part of any test.
+    patience = Application.fetch_env!(:ex_unit, :assert_receive_timeout)
+    Application.put_env(:ex_unit, :assert_receive_timeout, 15_000)
+    on_exit(fn -> Application.put_env(:ex_unit, :assert_receive_timeout, patience) end)
+
     Sim.take_over!()
     sim = Sim.start!()
     issued = Application.fetch_env(:mjolnir, :cert_issue_out_dir)
@@ -306,7 +311,7 @@ defmodule Mjolnir.API.CertStoreTest do
 
       shut.(false)
       send(held, :go)
-      assert CertRequests.claims(5_000) == %{}
+      assert CertRequests.claims(60_000) == %{}
       each_case(fn name, asked, _read -> assert {name, asked} == {name, []} end)
       assert Sim.events(sim) == []
     end
@@ -799,6 +804,8 @@ defmodule Mjolnir.API.CertStoreTest do
           shut.(true)
           Sim.start_requests!(sim, "", fs: [stat: stat], read_wait: 50)
           assert_receive {:stat, held}
+          # Its own first look has logged its error.
+          assert CertRequests.status().state == {:fault, "timeout"}
           nothing_issued!(:not_read)
           shut.(false)
           send(held, {:go, {:error, :eio}})

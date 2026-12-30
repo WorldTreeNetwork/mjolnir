@@ -32,6 +32,12 @@ defmodule Mjolnir.Gateway.CertRequests do
   The process resolves the value after one pass in which it read the path and
   synced what is there.
 
+  One start can overlap another, as when the supervisor is lost during its look and
+  started again. So each look takes a number when it begins, and so does the process
+  when it comes up. Under one lock, a value is published only with the number that
+  was taken last, and no look begins while the process is there. An answer that
+  comes late is dropped, and the value is always that of the process there is.
+
   What is published outlives the process, but not the controller. A process that
   takes the place of a lost one goes on with the withdrawals whose last write is
   not known to be durable.
@@ -48,6 +54,7 @@ defmodule Mjolnir.Gateway.CertRequests do
 
   @file_name "cert-requests.json"
   @published {__MODULE__, :published}
+  @newest {__MODULE__, :newest}
   @bytes_max 1024 * 1024
   # What the gateway's JSON reader takes: objects and lists in each other, and
   # numbers that fit a float.
@@ -139,12 +146,13 @@ defmodule Mjolnir.Gateway.CertRequests do
   Where this VM has published no value yet, it waits for one, for up to `wait`
   milliseconds. Only the value itself is looked at. That is for the renewal,
   which can be called while the application starts and has no second try. After
-  the first publication there is always a value, and nothing waits.
+  the first publication there is always a value, and nothing waits. `clock` is as
+  `clock/0` returns it.
   """
-  @spec claims(non_neg_integer()) ::
+  @spec claims(non_neg_integer(), {(-> integer()), (non_neg_integer() -> term())}) ::
           %{String.t() => :requested | :withdrawing} | {:unresolved, reason()}
-  def claims(wait) do
-    await_first(now() + wait)
+  def claims(wait, {now, _} = clock \\ clock()) do
+    await_first(now.() + wait, clock)
 
     case last() do
       %{state: {:unresolved, _} = unresolved} -> unresolved
@@ -156,12 +164,16 @@ defmodule Mjolnir.Gateway.CertRequests do
   @spec first_wait() :: pos_integer()
   def first_wait, do: @first_wait
 
-  defp await_first(until) do
-    left = until - now()
+  @doc "The clock of the machine: what it says in milliseconds, and how to let time pass."
+  @spec clock() :: {(-> integer()), (non_neg_integer() -> term())}
+  def clock, do: {&now/0, &Process.sleep/1}
+
+  defp await_first(until, {now, sleep} = clock) do
+    left = until - now.()
 
     if left > 0 and not published?() do
-      Process.sleep(min(left, 50))
-      await_first(until)
+      sleep.(min(left, 10))
+      await_first(until, clock)
     end
   end
 
@@ -195,7 +207,10 @@ defmodule Mjolnir.Gateway.CertRequests do
   # ── Calls ──────────────────────────────────────────────────────────────────
 
   def start_link(opts \\ []) do
-    unless looked?(opts[:looked]), do: look_ahead(opts)
+    with false <- looked?(opts[:looked]), number when number != nil <- begin_look() do
+      look_ahead(number, opts)
+    end
+
     GenServer.start_link(__MODULE__, opts, name: __MODULE__)
   end
 
@@ -206,38 +221,63 @@ defmodule Mjolnir.Gateway.CertRequests do
   """
   @spec look_first(keyword()) :: {pid() | nil, keyword()}
   def look_first(opts) do
-    if published?(),
-      do: {nil, opts},
-      else: {spawn(fn -> look_ahead(opts) end), [looked: :atomics.new(1, [])] ++ opts}
+    with false <- published?(), number when number != nil <- begin_look() do
+      {spawn(fn -> look_ahead(number, opts) end), Keyword.put(opts, :looked, number)}
+    else
+      _ -> {nil, opts}
+    end
   end
 
-  # True once. The options are the same at each restart.
-  defp looked?(nil), do: false
-  defp looked?(looked), do: published?() and :atomics.exchange(looked, 1, 1) == 0
+  # Whether the look with this number has published and nothing has begun since.
+  # The options are the same at each restart, and the process has a number itself.
+  defp looked?(number),
+    do: exclusively(fn -> number != nil and newest() == number and published?() end)
+
+  # The process has the word while it is there.
+  defp begin_look,
+    do: exclusively(fn -> if Process.whereis(__MODULE__) == nil, do: take_number() end)
+
+  defp newest, do: :persistent_term.get(@newest, nil)
+
+  defp take_number do
+    number = System.unique_integer([:monotonic])
+    :persistent_term.put(@newest, number)
+    number
+  end
+
+  # Nothing in here waits for the file system or for another process.
+  defp exclusively(fun), do: :global.trans({__MODULE__, self()}, fun, [node()])
+
+  # `fun` makes the value from the one before it.
+  defp publish_as(number, fun) do
+    exclusively(fn ->
+      if newest() == number,
+        do: :persistent_term.put(@published, fun.(:persistent_term.get(@published, @none)))
+    end)
+  end
 
   # Before every start of the process.
-  defp look_ahead(opts) do
-    publish_look(opts)
+  defp look_ahead(number, opts) do
+    look_at_path(number, opts)
   catch
     kind, _ ->
       Logger.error("Gateway.CertRequests: the look before the start failed: #{kind}")
-      before = :persistent_term.get(@published, @none)
-      :persistent_term.put(@published, %{before | state: {:unresolved, :not_read}})
+      publish_as(number, &%{&1 | state: {:unresolved, :not_read}})
   end
 
   # Only an answer that there is no file confirms that. The claims of a process
   # before this one stay, and a file that they came from cannot be told to be gone
   # for good.
-  defp publish_look(opts) do
-    %{allow: allow, path: path, fs: fs} = state = settings(opts)
-    before = last()
+  defp look_at_path(number, opts) do
+    %{allow: allow, path: path, fs: fs} = settings = settings(opts)
 
     absent? =
-      bounded(state.read_wait, fn -> fs.stat.(path) end) == {:done, {:error, :enoent}}
+      bounded(settings.read_wait, fn -> fs.stat.(path) end) == {:done, {:error, :enoent}}
 
-    dormant? = absent? and allow == [] and before.claims == %{}
-    state = if dormant?, do: :dormant, else: {:unresolved, :not_read}
-    :persistent_term.put(@published, %{before | state: state, allow: allow})
+    publish_as(number, fn before ->
+      dormant? = absent? and allow == [] and before.claims == %{}
+      %{before | state: if(dormant?, do: :dormant, else: {:unresolved, :not_read}), allow: allow}
+    end)
   end
 
   defp settings(opts) do
@@ -373,7 +413,11 @@ defmodule Mjolnir.Gateway.CertRequests do
       )
     end
 
+    # From here on no look publishes, and the value is the one this begins with.
+    {number, before} = exclusively(fn -> {take_number(), last()} end)
+
     state = %{
+      number: number,
       allow: allow,
       path: settings.path,
       rows_max: Keyword.get(opts, :rows_max, @rows_max),
@@ -385,12 +429,12 @@ defmodule Mjolnir.Gateway.CertRequests do
       clock: Keyword.get(opts, :clock, fn -> System.monotonic_time(:millisecond) end),
       # Tests that own the clock observe by hand.
       timers: Keyword.get(opts, :timers, true),
-      mode: if(last().state == :dormant, do: :dormant, else: :active),
+      mode: if(before.state == :dormant, do: :dormant, else: :active),
       fault: nil,
       # Whether the published value has been resolved by this process.
       resolved: false,
       # There was a file, for this process or for the one before it.
-      found: last().claims != %{},
+      found: before.claims != %{},
       # The file was there and was no list. Bytes that come after it are not taken
       # for ones that no earlier load can have read.
       damaged: false,
@@ -405,7 +449,7 @@ defmodule Mjolnir.Gateway.CertRequests do
       settled: [],
       # Out of the file, and the write that took them out is not durable yet. The
       # process before this one can have been lost at that point.
-      releasing: last().releasing,
+      releasing: before.releasing,
       outranked: [],
       lacks: %{},
       acknowledged: {:unknown, "not asked yet"},
@@ -1010,7 +1054,7 @@ defmodule Mjolnir.Gateway.CertRequests do
   # value. Until then every claim that was published before stays in it.
   defp publish(state) do
     state = %{state | resolved: state.resolved or (state.mode == :active and durable?(state))}
-    ours = claims(state.doc.names, state.doc.withdrawing ++ state.releasing)
+    ours = claims_of(state.doc.names, state.doc.withdrawing ++ state.releasing)
 
     cond do
       state.mode == :dormant ->
@@ -1036,7 +1080,7 @@ defmodule Mjolnir.Gateway.CertRequests do
 
   defp listed(state), do: Map.new(state.allow, &{&1, :requested})
 
-  defp claims(rows, leaving) do
+  defp claims_of(rows, leaving) do
     Map.merge(
       Map.new(rows, &{&1["name"], :requested}),
       Map.new(leaving, &{&1, :withdrawing})
@@ -1052,7 +1096,7 @@ defmodule Mjolnir.Gateway.CertRequests do
       releasing: state.releasing
     }
 
-    :persistent_term.put(@published, value)
+    publish_as(state.number, fn _ -> value end)
     state
   end
 

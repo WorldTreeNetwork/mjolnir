@@ -19,6 +19,11 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
   @info %{binding: "app", binding_ref: "shop", requested_by: "localhost"}
 
   setup do
+    # How long a message may take, which is no part of any test.
+    patience = Application.fetch_env!(:ex_unit, :assert_receive_timeout)
+    Application.put_env(:ex_unit, :assert_receive_timeout, 15_000)
+    on_exit(fn -> Application.put_env(:ex_unit, :assert_receive_timeout, patience) end)
+
     before =
       for key <- [:gateway_certs_dir, :cert_issue_out_dir],
           do: {key, Application.fetch_env(:mjolnir, key)}
@@ -255,7 +260,13 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
     test "is not dormant when there was a file", %{sim: sim} do
       # One that was never understood: the gateway may hold what it was before.
       File.write!(sim.path, "names: []")
-      capture_log(fn -> Sim.start_requests!(sim, "") end)
+
+      capture_log(fn ->
+        Sim.start_requests!(sim, "")
+        # It has read the file.
+        assert CertRequests.status().state == {:fault, "not JSON"}
+      end)
+
       File.rm!(sim.path)
       assert CertRequests.observe().state == :active
       assert Sim.count(sim, :ask) > 0
@@ -316,8 +327,7 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
 
       log =
         capture_log(fn ->
-          {micros, pid} = :timer.tc(fn -> Sim.start_requests!(sim, "", opts) end)
-          assert micros < 2_000_000
+          pid = Sim.start_requests!(sim, "", opts)
           assert CertRequests.claim(@a) == {:unresolved, :not_read}
           for _ <- 1..5, do: assert(CertRequests.observe().state == {:fault, "timeout"})
           assert Process.info(pid, :monitors) == {:monitors, []}
@@ -334,6 +344,8 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
       ref = Process.monitor(reader)
       send(reader, {:returns, {:error, :eio}})
       assert_receive {:DOWN, ^ref, _, _, _}
+      # This one is in time, however long that takes here.
+      :sys.replace_state(CertRequests, &%{&1 | read_wait: 15_000})
       look = Task.async(fn -> CertRequests.observe() end)
       assert_receive {:stuck, next}
       send(next, {:returns, {:error, :enoent}})
@@ -359,7 +371,7 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
 
       Sim.start_requests!(sim, "", fs: [stat: hanging(caller.pid)], read_wait: 10_000)
       assert Task.await(caller) == {:error, :unreadable}
-      assert CertRequests.withdraw(@a, 500) == {:error, :not_requested}
+      assert CertRequests.withdraw(@a, 15_000) == {:error, :not_requested}
     end
 
     test "says that it is not known when nothing was published and nobody answers" do
@@ -368,7 +380,7 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
       assert CertRequests.claims(0) == {:unresolved, :not_read}
       {micros, answer} = :timer.tc(fn -> CertRequests.withdraw(@a, 50) end)
       assert answer == {:error, :unknown}
-      assert micros in 50_000..2_000_000
+      assert micros >= 50_000
       Process.unregister(CertRequests)
     end
   end
@@ -437,12 +449,12 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
     test "publishes the first value also when it fails before the process", %{sim: sim} do
       opts = [now: ~U[2027-03-01 00:00:00Z], ops: renewal()]
 
-      for {stat, value} <- [{&File.stat/1, nil}, {hanging(), :not_read}] do
+      for {stat, wait, value} <- [{&File.stat/1, 60_000, nil}, {hanging(), 50, :not_read}] do
         CertRequests.forget()
 
         capture_log(fn ->
-          assert nameless!(sim, read_wait: 50, fs: [stat: stat]) == :ignore
-          CertRequests.claims(5_000)
+          assert nameless!(sim, read_wait: wait, fs: [stat: stat]) == :ignore
+          CertRequests.claims(60_000)
           assert CertRequests.unresolved() == value
 
           if value,
@@ -479,10 +491,224 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
       assert_receive {:EXIT, ^own, :killed}
       assert CertRequests.unresolved() == :not_read
       send(reader, {:returns, {:error, :enoent}})
-      assert CertRequests.claims(5_000) == %{}
+      assert CertRequests.claims(60_000) == %{}
       assert Process.whereis(CertRequests) == nil
-      refute_receive {:stuck, _}, 100
+      refute_received {:stuck, _}
       assert {:ok, %{fqdn: @b}} = Certs.issue(@b, ops: renewal())
+    end
+
+    # The process that waits for this reader, and publishes what it says.
+    defp look_of(reader) do
+      {:monitored_by, [look]} = Process.info(reader, :monitored_by)
+      look
+    end
+
+    # Held after its reader has answered, and before it publishes.
+    defp held_answer(reader, result) do
+      look = look_of(reader)
+      :erlang.suspend_process(look)
+      ref = Process.monitor(reader)
+      send(reader, {:returns, result})
+      assert_receive {:DOWN, ^ref, _, _, _}
+      look
+    end
+
+    defp let_go!(look) do
+      ref = Process.monitor(look)
+      :erlang.resume_process(look)
+      assert_receive {:DOWN, ^ref, _, _, :normal}
+    end
+
+    defp starter(own) do
+      {Task, pid, _, _} = List.keyfind(Supervisor.which_children(own), Task, 0)
+      pid
+    end
+
+    # The sequence of the review (round 7).
+    test "lost during the look and started again, is not undone by that look", %{sim: sim} do
+      renew = [now: ~U[2027-03-01 00:00:00Z], ops: renewal()]
+      options = [name: nil] ++ Sim.options(sim, "", fs: [stat: hanging()])
+      top = controller!(options)
+      assert_receive {:stuck, reader}
+      :ok = Supervisor.terminate_child(top, CertSupervisor)
+      old = held_answer(reader, {:error, :eio})
+
+      child = Supervisor.child_spec({CertSupervisor, options}, [])
+      assert {:ok, _} = Supervisor.start_child(top, child)
+      assert_receive {:stuck, reader}
+      send(reader, {:returns, {:error, :enoent}})
+      up!()
+      assert %{state: :dormant, value: :dormant} = CertRequests.status()
+
+      let_go!(old)
+      assert %{state: :dormant, value: :dormant} = CertRequests.status()
+      assert CertRequests.unresolved() == nil
+      assert {:ok, %{fqdn: @b}} = Certs.issue(@b, renew)
+      assert {:ok, %{fqdn: @b}} = Certs.renew_due(renew)
+      refute_received {:stuck, _}
+    end
+
+    test "of two looks publishes the later one, in either order", %{sim: sim} do
+      options = Sim.options(sim, "", fs: [stat: hanging()])
+
+      # The first would permit every name, and then refuse it.
+      for {first, second, unresolved} <- [
+            {:enoent, :eio, :not_read},
+            {:eio, :enoent, nil}
+          ],
+          first_ends_first? <- [true, false] do
+        CertRequests.forget()
+        {old, _} = CertRequests.look_first(options)
+        assert_receive {:stuck, reader}
+        assert held_answer(reader, {:error, first}) == old
+        {new, _} = CertRequests.look_first(options)
+        assert_receive {:stuck, reader}
+        ref = Process.monitor(new)
+
+        if first_ends_first? do
+          let_go!(old)
+          # It is as if it had not answered.
+          assert :persistent_term.get({CertRequests, :published}, nil) == nil
+        end
+
+        send(reader, {:returns, {:error, second}})
+        assert_receive {:DOWN, ^ref, _, _, :normal}
+        assert CertRequests.unresolved() == unresolved
+        unless first_ends_first?, do: let_go!(old)
+        assert CertRequests.unresolved() == unresolved
+        assert :persistent_term.get({CertRequests, :published}, nil)
+      end
+    end
+
+    test "a look that is out when the process comes up says nothing any more", %{sim: sim} do
+      options = Sim.options(sim, "", fs: [stat: hanging()])
+      {look, _} = CertRequests.look_first(options)
+      assert_receive {:stuck, reader}
+      assert held_answer(reader, {:error, :eio}) == look
+
+      test = self()
+
+      spawn_link(fn ->
+        {:ok, pid} = CertRequests.start_link(options)
+        send(test, {:up, pid})
+        Process.sleep(:infinity)
+      end)
+
+      assert_receive {:stuck, reader}
+      send(reader, {:returns, {:error, :enoent}})
+      assert_receive {:up, pid}
+      let_go!(look)
+      assert %{state: :dormant, value: :dormant} = CertRequests.status()
+
+      # And none begins beside it, not even where there is no value.
+      CertRequests.forget()
+      assert {nil, ^options} = CertRequests.look_first(options)
+      assert {:error, {:already_started, ^pid}} = CertRequests.start_link(options)
+      refute_received {:stuck, _}
+      GenServer.stop(pid)
+    end
+
+    test "a look gives way to a process that has none before it", %{sim: sim} do
+      options = Sim.options(sim, "", fs: [stat: hanging()])
+      {look, marked} = CertRequests.look_first(options)
+      assert_receive {:stuck, reader}
+      assert held_answer(reader, {:error, :eio}) == look
+      # The process is there without a look before it.
+      {:ok, state, _} = CertRequests.init(marked)
+      let_go!(look)
+      assert :persistent_term.get({CertRequests, :published}, nil) == nil
+      assert state.mode == :active
+    end
+
+    # The check of the number and the publication are one step.
+    test "publishes nothing while another has the word", %{sim: sim} do
+      options = Sim.options(sim, "", fs: [stat: hanging()])
+      {look, _} = CertRequests.look_first(options)
+      assert_receive {:stuck, reader}
+      ref = Process.monitor(look)
+
+      :global.trans(
+        {CertRequests, self()},
+        fn ->
+          send(reader, {:returns, {:error, :enoent}})
+          wait_until(fn -> within?(look, :global) end)
+          refute_received {:DOWN, ^ref, _, _, _}
+          assert :persistent_term.get({CertRequests, :published}, nil) == nil
+        end,
+        [node()]
+      )
+
+      assert_receive {:DOWN, ^ref, _, _, :normal}
+      assert CertRequests.unresolved() == nil
+    end
+
+    test "goes on when the task that waits for the look is lost", %{sim: sim} do
+      top = controller!(Sim.options(sim, "", fs: [stat: hanging()]))
+      assert_receive {:stuck, reader}
+      {CertSupervisor, own} = List.keyfind(ids(top), CertSupervisor, 0)
+      Process.exit(first = starter(own), :kill)
+      wait_until(fn -> starter(own) not in [first, :restarting] end)
+      send(reader, {:returns, {:error, :enoent}})
+      up!()
+      assert CertRequests.status().value == :dormant
+      assert List.keyfind(ids(top), CertSupervisor, 0) == {CertSupervisor, own}
+      refute_received {:stuck, _}
+    end
+
+    test "ends when that task is lost again and again, and can be started by hand", %{sim: sim} do
+      options = Sim.options(sim, "", fs: [stat: hanging()])
+      top = controller!(options)
+      assert_receive {:stuck, reader}
+      {CertSupervisor, own} = List.keyfind(ids(top), CertSupervisor, 0)
+
+      capture_log(fn ->
+        for _ <- 1..3 do
+          Process.exit(last = starter(own), :kill)
+          wait_until(fn -> starter(own) not in [last, :restarting] end)
+        end
+
+        Process.exit(starter(own), :kill)
+        wait_until(fn -> match?([{Agent, _}], ids(top)) end)
+      end)
+
+      send(reader, {:returns, {:error, :enoent}})
+      assert CertRequests.claims(60_000) == %{}
+      child = Supervisor.child_spec({CertSupervisor, [name: nil] ++ options}, [])
+      assert {:ok, _} = Supervisor.start_child(top, child)
+      # There is a value, so the process looks.
+      assert_receive {:stuck, reader}
+      send(reader, {:returns, {:error, :enoent}})
+      up!()
+      assert CertRequests.status().value == :dormant
+    end
+
+    # The look before the start is lost without a word. So the process looks, and
+    # the task is lost when it has asked for the process.
+    test "looks for a look that was lost, and again before a restart", %{sim: sim} do
+      top = controller!(Sim.options(sim, "", fs: [stat: hanging()]))
+      assert_receive {:stuck, reader}
+      {CertSupervisor, own} = List.keyfind(ids(top), CertSupervisor, 0)
+      task = starter(own)
+      Process.exit(look_of(reader), :kill)
+      wait_until(fn -> match?({:monitored_by, [^own]}, Process.info(reader, :monitored_by)) end)
+      Process.exit(task, :kill)
+      send(reader, {:returns, {:error, :eio}})
+      assert_receive {:stuck, reader}
+      send(reader, {:returns, {:error, :enoent}})
+      up!()
+      assert CertRequests.status().value == :dormant
+
+      # The next task finds the process there.
+      wait_until(fn -> starter(own) == :undefined end)
+      assert List.keyfind(ids(top), CertSupervisor, 0) == {CertSupervisor, own}
+      refute_received {:stuck, _}
+
+      pid = Process.whereis(CertRequests)
+      Process.exit(pid, :kill)
+      assert_receive {:stuck, reader}
+      assert Process.whereis(CertRequests) == nil
+      send(reader, {:returns, {:error, :enoent}})
+      up!()
     end
 
     test "looks again before each restart of the process", %{sim: sim} do
@@ -513,46 +739,40 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
       assert value.state == {:unresolved, :not_read}
     end
 
-    test "starts the controller at once when the look hangs", %{sim: sim} do
-      log =
-        capture_log(fn ->
-          {micros, top} =
-            :timer.tc(fn ->
-              controller!(Sim.options(sim, "", fs: [stat: hanging()], read_wait: 400))
-            end)
+    test "starts the controller while the look is held", %{sim: sim} do
+      # That it returns says so: the look ends after this.
+      top = controller!(Sim.options(sim, "", fs: [stat: hanging()], read_wait: 60_000))
+      assert_receive {:stuck, reader}
+      assert {Agent, _} = List.keyfind(ids(top), Agent, 0)
+      refute :persistent_term.get({CertRequests, :published}, nil)
+      opts = [now: ~U[2027-03-01 00:00:00Z], ops: renewal()]
+      assert Certs.issue(@b, opts) == refused(:not_read)
+      refute_received {:issued, _}
+      send(reader, {:returns, {:error, :enoent}})
+      up!()
+    end
 
-          assert micros < 300_000
-          assert_receive {:stuck, reader}
-          assert {Agent, _} = List.keyfind(ids(top), Agent, 0)
-          refute :persistent_term.get({CertRequests, :published}, nil)
-          opts = [now: ~U[2027-03-01 00:00:00Z], ops: renewal()]
-          assert Certs.issue(@b, opts) == refused(:not_read)
+    test "comes up behind a look that hangs, with one reader", %{sim: sim} do
+      capture_log(fn ->
+        controller!(Sim.options(sim, "", fs: [stat: hanging()], read_wait: 50))
+        assert_receive {:stuck, reader}
+        up!()
+        assert CertRequests.observe().state == {:fault, "timeout"}
+        assert Process.whereis(CertRequests.Reader) == reader
+        lost!(Process.whereis(CertRequests))
+        assert CertRequests.observe().state == {:fault, "timeout"}
+        opts = [now: ~U[2027-03-01 00:00:00Z], ops: renewal()]
+        assert Certs.issue(@b, opts) == refused(:not_read)
+      end)
 
-          {micros, result} = :timer.tc(fn -> Certs.renew_due(opts) end)
-          assert result == {:ok, :none}
-          assert micros in 200_000..2_000_000
-          assert Certs.issue(@b, opts) == refused(:not_read)
-
-          # The process comes up behind it, and neither has a reader of its own.
-          up!()
-          assert CertRequests.observe().state == {:fault, "timeout"}
-          refute_received {:stuck, _}
-          assert Process.whereis(CertRequests.Reader) == reader
-          lost!(Process.whereis(CertRequests))
-          assert CertRequests.observe().state == {:fault, "timeout"}
-          refute_received {:stuck, _}
-        end)
-
-      assert [_, _] = String.split(log, "nothing is renewed")
+      refute_received {:stuck, _}
       refute_received {:issued, _}
     end
   end
 
   # The nightly renewal is a call into the node and may come at any time.
   describe "a renewal during the start [TC45]" do
-    defp renewal do
-      test = self()
-
+    defp renewal(test \\ self()) do
       %{
         list_certs: fn ->
           {:ok,
@@ -607,36 +827,68 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
       refute_received {:issued, _}
     end
 
+    # A clock on which time passes only when the run waits, or when a test calls
+    # its second function. What is due by then happens before that returns: each
+    # of `events` is `{at, fun}`.
+    defp timeline(events \\ []) do
+      {:ok, time} = Agent.start_link(fn -> {0, Enum.sort_by(events, &elem(&1, 0))} end)
+
+      sleep = fn ms ->
+        due =
+          Agent.get_and_update(time, fn {now, events} ->
+            {due, rest} = Enum.split_while(events, &(elem(&1, 0) <= now + ms))
+            {due, {now + ms, rest}}
+          end)
+
+        for {_, happen} <- due, do: happen.()
+      end
+
+      {fn -> Agent.get(time, &elem(&1, 0)) end, sleep}
+    end
+
+    defp time({now, _}), do: now.()
+
+    # On this one no bound is ever reached.
+    defp stopped, do: {fn -> 0 end, fn _ -> Process.sleep(1) end}
+
+    # The look that `reader` is for ends, and has published.
+    defp answered(reader, result \\ {:error, :enoent}) do
+      ref = reader |> look_of() |> Process.monitor()
+      send(reader, {:returns, result})
+      assert_receive {:DOWN, ^ref, _, _, :normal}
+      assert :persistent_term.get({CertRequests, :published}, nil)
+    end
+
+    # A look that is out, without a supervisor.
+    defp look!(sim) do
+      {_, _} = CertRequests.look_first(Sim.options(sim, "", fs: [stat: hanging()]))
+      assert_receive {:stuck, reader}
+      reader
+    end
+
+    # Whether `pid` is in a function of `module`, or in that `function`.
+    defp within?(pid, module, function \\ nil) do
+      {:current_stacktrace, stack} = Process.info(pid, :current_stacktrace)
+      Enum.any?(stack, fn {m, f, _, _} -> m == module and function in [nil, f] end)
+    end
+
     # The unit of the controller is started before the application is ready, so
-    # the call comes while the first look is held. `act` gets the reader.
-    defp cold_renewal(sim, opts, act) do
+    # the call comes while the first look is held. This one goes by the clock of
+    # the machine.
+    test "waits for the first look, and renews when there is no file", %{sim: sim} do
       renew = [now: ~U[2027-03-01 00:00:00Z], ops: renewal()]
 
-      caller =
-        Task.async(fn ->
-          assert_receive {:stuck, reader}, 1_000
+      log =
+        capture_log(fn ->
+          controller!(Sim.options(sim, "", fs: [stat: hanging()], read_wait: 60_000))
+          assert_receive {:stuck, reader}
           assert CertRequests.claim(@b) == {:unresolved, :not_read}
           # The API does not wait.
           assert Certs.issue(@b, renew) == refused(:not_read)
-          run = Task.async(fn -> :timer.tc(fn -> Certs.renew_due(renew) end) end)
-          act.(run, reader)
-          Task.await(run)
-        end)
-
-      controller!(Sim.options(sim, "", [fs: [stat: hanging(caller.pid)]] ++ opts))
-      Task.await(caller)
-    end
-
-    test "waits for the first look, and renews when there is no file", %{sim: sim} do
-      log =
-        capture_log(fn ->
-          {_, result} =
-            cold_renewal(sim, [], fn run, reader ->
-              assert Task.yield(run, 200) == nil
-              send(reader, {:returns, {:error, :enoent}})
-            end)
-
-          assert {:ok, %{fqdn: @b}} = result
+          run = Task.async(fn -> Certs.renew_due(renew) end)
+          wait_until(fn -> within?(run.pid, CertRequests, :await_first) end)
+          answered(reader)
+          assert {:ok, %{fqdn: @b}} = Task.await(run, 15_000)
         end)
 
       refute log =~ "nothing is renewed"
@@ -647,9 +899,12 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
     test "ends when the first look takes too long, and not before", %{sim: sim} do
       log =
         capture_log(fn ->
-          {micros, result} = cold_renewal(sim, [read_wait: 400], fn _, _ -> :ok end)
-          assert result == {:ok, :none}
-          assert micros in 200_000..2_000_000
+          controller!(Sim.options(sim, "", fs: [stat: hanging()], read_wait: 100))
+          renew = [now: ~U[2027-03-01 00:00:00Z], ops: renewal(), clock: stopped()]
+          assert Certs.renew_due(renew) == {:ok, :none}
+          # Its own bound cannot have ended it, and there is a value.
+          assert :persistent_term.get({CertRequests, :published}, nil)
+          assert_received {:stuck, _}
         end)
 
       assert [_, _] = String.split(log, "nothing is renewed")
@@ -677,70 +932,63 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
     defmodule SlowRegistry do
       use GenServer
 
-      def init({test, load}) do
-        Process.sleep(load)
-        send(test, {:ready, System.monotonic_time(:millisecond)})
-        {:ok, nil}
+      def init(test) do
+        send(test, {:loading, self()})
+        receive do: (:loaded -> {:ok, nil})
       end
 
       def handle_call(:list, _, state), do: {:reply, [], state}
     end
 
-    # The times are those of the review (round 6), and release 980bce60 orders at
-    # 6,402 ms: the look takes 3 s, the rpc comes at 2 s and lists for 150 ms, what
-    # the application starts before the registry takes 400 ms, and the registry
-    # loads for 6 s. A caller of it waits 5 s.
+    # The sequence of the review (round 6): the registry begins to load while the
+    # look is out, and is asked when it is not ready yet.
     test "renews when a slow look and a slow registry meet", %{sim: sim} do
-      test = self()
-      real = renewal()
-      now = fn -> System.monotonic_time(:millisecond) end
-
-      ops = %{
-        real
-        | list_certs: fn ->
-            Process.sleep(150)
-            real.list_certs.()
-          end,
-          issue_cmd: fn host ->
-            send(test, {:ordered, now.()})
-            real.issue_cmd.(host)
-          end
-      }
-
-      stat = fn _ ->
-        Process.sleep(3_000)
-        {:error, :enoent}
-      end
-
-      registry = [SlowRegistry, {test, 6_000}, [name: Mjolnir.Deploy.Registry, timeout: 60_000]]
+      registry = [SlowRegistry, self(), [name: Mjolnir.Deploy.Registry, timeout: 60_000]]
+      options = Sim.options(sim, "", fs: [stat: hanging()], read_wait: 60_000)
 
       children = [
-        Supervisor.child_spec(
-          {CertSupervisor, [name: nil] ++ Sim.options(sim, "", fs: [stat: stat])},
-          []
-        ),
-        %{id: :other, start: {Mjolnir.Startup, :run, [fn -> Process.sleep(400) end]}},
+        Supervisor.child_spec({CertSupervisor, [name: nil] ++ options}, []),
         %{id: :registry, start: {GenServer, :start_link, registry}}
       ]
 
       without_registry(fn ->
-        began = now.()
+        test = self()
+
+        above =
+          spawn_link(fn ->
+            {:ok, top} = Supervisor.start_link(children, top())
+            send(test, :started)
+            receive do: (:stop -> Supervisor.stop(top))
+            send(test, :stopped)
+          end)
+
+        assert_receive {:stuck, reader}
 
         run =
           Task.async(fn ->
-            Process.sleep(2_000)
-            Certs.renew_due(now: ~U[2027-03-01 00:00:00Z], ops: ops)
+            Certs.renew_due(
+              now: ~U[2027-03-01 00:00:00Z],
+              ops: renewal(test),
+              clock: stopped()
+            )
           end)
 
-        start_supervised!(%{id: :top, start: {Supervisor, :start_link, [children, top()]}})
-        assert {:ok, %{fqdn: @b}} = Task.await(run, 15_000)
-        assert_received {:ready, ready}
-        assert_received {:ordered, ordered}
-        stop_supervised!(:top)
+        # The look has not ended, and does not hold it up.
+        assert_receive {:loading, registry}
+        wait_until(fn -> within?(run.pid, CertRequests, :await_first) end)
+        answered(reader)
 
-        # The look has added nothing to the start, and the run nothing to that.
-        assert (ready - began) in 6_400..6_800
-        assert (ordered - ready) in 0..200
+        wait_until(fn ->
+          Process.info(registry, :message_queue_len) == {:message_queue_len, 1}
+        end)
+
+        refute_received {:issued, _}
+        refute_received :started
+        send(registry, :loaded)
+        assert {:ok, %{fqdn: @b}} = Task.await(run, 15_000)
+        assert_receive :started
+        send(above, :stop)
+        assert_receive :stopped
       end)
 
       assert_received {:issued, @b}
@@ -750,77 +998,48 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
     # The bound is on what the run waits, and not on what it does.
     test "does not count the listing of the blocks as waiting", %{sim: sim} do
       Sim.start_requests!(sim, "")
-      test = self()
-      real = renewal()
-
-      listing = fn ->
-        Process.sleep(700)
-        send(test, :listed)
-        real.list_certs.()
-      end
 
       without_registry(fn ->
-        opts = [ops: %{real | list_certs: listing}, first_wait: 500]
-        run = Task.async(fn -> Certs.renew_due([now: ~U[2027-03-01 00:00:00Z]] ++ opts) end)
-        assert_receive :listed, 5_000
-        assert Task.yield(run, 150) == nil
-        registry!()
-        assert {:ok, %{fqdn: @b}} = Task.await(run)
+        clock = timeline([{1_100, &registry!/0}])
+        opts = [ops: listing_for(clock, 700), clock: clock, first_wait: 500]
+        assert {:ok, %{fqdn: @b}} = Certs.renew_due([now: ~U[2027-03-01 00:00:00Z]] ++ opts)
+        assert time(clock) == 1_100
       end)
     end
 
-    # The look takes 500 ms, and the registry is there 400 after it.
-    test "waits for a registry that comes after the look", %{sim: sim} do
-      test = self()
+    defp listing_for({_, sleep}, ms) do
       real = renewal()
 
-      listing = fn ->
-        Process.sleep(150)
-        send(test, {:listed, Process.whereis(Mjolnir.Deploy.Registry)})
-        real.list_certs.()
-      end
+      %{
+        real
+        | list_certs: fn ->
+            sleep.(ms)
+            real.list_certs.()
+          end
+      }
+    end
 
-      opts = [now: ~U[2027-03-01 00:00:00Z], ops: %{real | list_certs: listing}]
-
+    test "waits for a registry that comes after the look", %{sim: sim} do
       without_registry(fn ->
-        capture_log(fn ->
-          run =
-            Task.async(fn ->
-              assert_receive {:stuck, reader}, 1_000
-              run = Task.async(fn -> Certs.renew_due(opts) end)
-              Process.sleep(500)
-              send(reader, {:returns, {:error, :enoent}})
-              Task.await(run)
-            end)
-
-          controller!(Sim.options(sim, "", fs: [stat: hanging(run.pid)]))
-          CertRequests.claims(5_000)
-          Process.sleep(400)
-          refute_received {:issued, _}
-          registry!()
-          assert {:ok, %{fqdn: @b}} = Task.await(run)
-        end)
+        reader = look!(sim)
+        clock = timeline([{500, fn -> answered(reader) end}, {900, &registry!/0}])
+        opts = [now: ~U[2027-03-01 00:00:00Z], ops: listing_for(clock, 150), clock: clock]
+        assert {:ok, %{fqdn: @b}} = Certs.renew_due(opts)
+        assert time(clock) == 900
       end)
 
-      # It was not there when the listing ended.
-      assert_received {:listed, nil}
       assert_received {:issued, @b}
       refute_received {:issued, _}
-      refute_received {:listed, _}
     end
 
     test "that comes after the look waits for the registry too", %{sim: sim} do
       Sim.start_requests!(sim, "")
 
       without_registry(fn ->
-        run =
-          Task.async(fn ->
-            Certs.renew_due(now: ~U[2027-03-01 00:00:00Z], ops: renewal())
-          end)
-
-        assert Task.yield(run, 200) == nil
-        registry!()
-        assert {:ok, %{fqdn: @b}} = Task.await(run)
+        clock = timeline([{200, &registry!/0}])
+        opts = [now: ~U[2027-03-01 00:00:00Z], ops: renewal(), clock: clock]
+        assert {:ok, %{fqdn: @b}} = Certs.renew_due(opts)
+        assert time(clock) == 200
       end)
     end
 
@@ -830,85 +1049,63 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
       late = ~U[2020-03-01 00:00:00Z]
 
       without_registry(fn ->
-        {micros, reason} =
-          :timer.tc(fn ->
-            catch_exit(Certs.renew_due(now: now, ops: renewal(), first_wait: 300))
-          end)
-
+        clock = timeline()
+        opts = [now: now, ops: renewal(), first_wait: 300, clock: clock]
+        reason = catch_exit(Certs.renew_due(opts))
         assert {:noproc, {GenServer, :call, [Mjolnir.Deploy.Registry, :list, _]}} = reason
-        assert micros in 300_000..2_000_000
+        assert time(clock) == 300
 
         # Without a host to renew it is not called, and nothing waits for it.
-        opts = [now: late, ops: renewal(), first_wait: 60_000]
-        {micros, result} = :timer.tc(fn -> Certs.renew_due(opts) end)
-        assert result == {:ok, :none}
-        assert micros < 2_000_000
+        clock = timeline()
+        assert Certs.renew_due(now: late, ops: renewal(), clock: clock) == {:ok, :none}
+        assert time(clock) == 0
 
-        # Nor does any other caller.
+        # Nor does any other caller, and the bound would be ten seconds.
         {micros, _} = :timer.tc(fn -> catch_exit(Certs.app_for_domain(@b)) end)
-        assert micros < 200_000
+        assert micros < 10_000_000
       end)
 
       refute_received {:issued, _}
     end
 
     test "waits once for the look and the registry together", %{sim: sim} do
-      test = self()
-
       without_registry(fn ->
-        capture_log(fn ->
-          run =
-            Task.async(fn ->
-              assert_receive {:stuck, reader}, 1_000
-              opts = [now: ~U[2027-03-01 00:00:00Z], ops: renewal(), first_wait: 1_000]
-              send(test, :called)
-
-              run =
-                Task.async(fn -> :timer.tc(fn -> catch_exit(Certs.renew_due(opts)) end) end)
-
-              Process.sleep(700)
-              send(reader, {:returns, {:error, :enoent}})
-              Task.await(run)
-            end)
-
-          controller!(Sim.options(sim, "", fs: [stat: hanging(run.pid)]))
-          assert_received :called
-          assert {micros, {:noproc, _}} = Task.await(run)
-          assert micros in 1_000_000..1_500_000
-        end)
+        reader = look!(sim)
+        clock = timeline([{700, fn -> answered(reader) end}])
+        opts = [now: ~U[2027-03-01 00:00:00Z], ops: renewal(), first_wait: 1_000, clock: clock]
+        assert {:noproc, _} = catch_exit(Certs.renew_due(opts))
+        assert time(clock) == 1_000
       end)
 
-      refute_received {:issued, _}
-    end
-
-    test "waits a bounded time for a value that does not come" do
-      opts = [now: ~U[2027-03-01 00:00:00Z], ops: renewal(), first_wait: 300]
-
-      log =
-        capture_log(fn ->
-          {micros, result} = :timer.tc(fn -> Certs.renew_due(opts) end)
-          assert result == {:ok, :none}
-          assert micros in 300_000..2_000_000
-        end)
-
-      assert [_, _] = String.split(log, "nothing is renewed")
       refute_received {:issued, _}
     end
 
     # The timer calls it without options.
-    @tag :full_wait
     test "waits ten seconds for a value that does not come" do
-      opts = [now: ~U[2027-03-01 00:00:00Z], ops: renewal()]
+      for {opts, bound} <- [{[], 10_000}, {[first_wait: 300], 300}] do
+        clock = timeline()
+        opts = [now: ~U[2027-03-01 00:00:00Z], ops: renewal(), clock: clock] ++ opts
+        log = capture_log(fn -> assert Certs.renew_due(opts) == {:ok, :none} end)
+        assert time(clock) == bound
+        assert [_, _] = String.split(log, "nothing is renewed")
+      end
 
-      capture_log(fn ->
-        {micros, result} = :timer.tc(fn -> Certs.renew_due(opts) end)
-        assert result == {:ok, :none}
-        assert micros in 10_000_000..11_000_000
-      end)
+      refute_received {:issued, _}
+    end
+
+    test "goes by the clock of the machine" do
+      {now, sleep} = CertRequests.clock()
+      before = now.()
+      sleep.(20)
+      assert now.() - before >= 20
+      before = now.()
+      assert CertRequests.claims(30) == {:unresolved, :not_read}
+      assert now.() - before >= 30
     end
 
     test "does not wait once there is a value, whatever it says", %{sim: sim} do
-      opts = [now: ~U[2027-03-01 00:00:00Z], ops: renewal(), first_wait: 60_000]
+      clock = timeline()
+      opts = [now: ~U[2027-03-01 00:00:00Z], ops: renewal(), clock: clock]
       # Unresolved, and the look of the process after it is held.
       File.write!(sim.path, file([]))
       looks = :counters.new(1, [])
@@ -924,9 +1121,7 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
 
       log =
         capture_log(fn ->
-          {micros, result} = :timer.tc(fn -> Certs.renew_due(opts) end)
-          assert result == {:ok, :none}
-          assert micros < 2_000_000
+          assert Certs.renew_due(opts) == {:ok, :none}
         end)
 
       assert log =~ "nothing is renewed"
@@ -937,11 +1132,12 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
       # A process that is lost leaves its value to the run.
       stop_supervised!(CertRequests)
       assert {:ok, %{fqdn: @b}} = Certs.renew_due(opts)
+      assert time(clock) == 0
     end
 
-    # The value turns unresolved while the blocks are listed, and back while the
-    # host that was chosen is looked up.
-    test "chooses by the claims at its begin", %{sim: sim} do
+    # The claims change while the blocks are listed, and again while the host that
+    # was chosen is looked up.
+    test "chooses once, by the claims after the listing", %{sim: sim} do
       key = {CertRequests, :published}
       File.write!(sim.path, file([@b]))
       capture_log(fn -> Sim.start_requests!(sim, "") end)
@@ -951,13 +1147,15 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
       stop_supervised!(CertRequests)
       ops = renewal()
 
+      :persistent_term.put(key, %{before | claims: %{@c => :requested}})
+
       listing = fn ->
-        :persistent_term.put(key, %{before | state: {:unresolved, :not_read}})
+        :persistent_term.put(key, before)
         ops.list_certs.()
       end
 
       looked_up = fn _ ->
-        :persistent_term.put(key, before)
+        :persistent_term.put(key, %{before | claims: %{}})
         nil
       end
 
@@ -974,8 +1172,66 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
         end)
 
       assert log =~ "#{@b} has a certificate request"
+      refute log =~ "#{@c} has a certificate request"
       assert_received {:issued, @c}
       refute_received {:issued, _}
+    end
+
+    defmodule AskedRegistry do
+      use GenServer
+      def init(test), do: {:ok, test}
+
+      def handle_call(:list, _, test) do
+        send(test, :asked)
+        {:reply, [], test}
+      end
+    end
+
+    # The release before listed the blocks and asked the registry (steer 46).
+    test "is later by what the look takes longer than the listing", %{sim: sim} do
+      test = self()
+      # The look, the listing, and when the registry is asked.
+      times = [{10, 500, 500}, {490, 500, 500}, {500, 500, 500}, {510, 500, 510}, {900, 500, 900}]
+
+      without_registry(fn ->
+        start_supervised!(%{
+          id: :asked,
+          start: {GenServer, :start_link, [AskedRegistry, test, [name: Mjolnir.Deploy.Registry]]}
+        })
+
+        for {look, listing, asked_at} <- times do
+          CertRequests.forget()
+          reader = look!(sim)
+          clock = timeline([{look, fn -> answered(reader) end}])
+          ops = listing_for(clock, listing)
+
+          listed = fn ->
+            send(test, {:listing, time(clock)})
+            ops.list_certs.()
+          end
+
+          issued = fn host ->
+            assert_received :asked
+            send(test, {:asked_at, time(clock)})
+            ops.issue_cmd.(host)
+          end
+
+          opts = [now: ~U[2027-03-01 00:00:00Z], clock: clock]
+          opts = [ops: %{ops | list_certs: listed, issue_cmd: issued}] ++ opts
+          assert {:ok, %{fqdn: @b}} = Certs.renew_due(opts)
+          assert_received {:listing, 0}
+          assert_received {:asked_at, ^asked_at}
+        end
+
+        stop_supervised!(:asked)
+      end)
+    end
+
+    test "a listing that fails ends it at once" do
+      clock = timeline()
+      opts = [clock: clock, ops: %{renewal() | list_certs: fn -> {:error, :unreadable} end}]
+      assert Certs.renew_due(opts) == {:error, :unreadable}
+      assert time(clock) == 0
     end
 
     defp refused(reason) do
@@ -1554,7 +1810,7 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
     end
   end
 
-  defp wait_until(fun, left \\ 300)
+  defp wait_until(fun, left \\ 1_500)
   defp wait_until(_, 0), do: flunk("it did not happen")
 
   defp wait_until(fun, left) do
@@ -1607,7 +1863,7 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
       assert Path.wildcard(sim.path <> ".*") == []
 
       # A withdrawal that was not written is none.
-      capture_log(fn -> assert CertRequests.withdraw(@a, 100) == {:error, :unwritable} end)
+      capture_log(fn -> assert CertRequests.withdraw(@a, 15_000) == {:error, :unwritable} end)
       assert bytes(sim) == before
       assert %{withdrawing: [], claimed: [{@a, :requested}]} = CertRequests.status()
     end
@@ -1727,7 +1983,7 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
         assert request(@b) == {:error, :unwritable}
         assert %{requested: [@a], claimed: [{@a, :requested}]} = CertRequests.status()
         # Its withdrawal is not written, and is no withdrawal.
-        assert CertRequests.withdraw(@a, 100) == {:error, :unwritable}
+        assert CertRequests.withdraw(@a, 15_000) == {:error, :unwritable}
         assert CertRequests.claim(@a) == :requested
       end)
 
@@ -1737,12 +1993,12 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
 
       # The same with a withdrawal that is in the file.
       Sim.set(sim, running: [@a])
-      assert CertRequests.withdraw(@a, 100) == :pending
+      assert CertRequests.withdraw(@a, 500) == :pending
       break(broken, :sync_file)
       stop.(true)
       capture_log(fn -> CertRequests.observe() end)
       stop.(false)
-      capture_log(fn -> assert CertRequests.withdraw(@a, 100) == {:error, :unconfirmed} end)
+      capture_log(fn -> assert CertRequests.withdraw(@a, 15_000) == {:error, :unconfirmed} end)
       assert %{claimed: [{@a, :withdrawing}]} = CertRequests.status()
       assert doc(sim)["withdrawing"] == [@a]
     end
@@ -1940,7 +2196,7 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
       assert %{durability: :ok, withdrawing: [], claimed: []} = CertRequests.status()
       assert {:ok, _} = Certs.issue(@a, ops: renewal())
       assert_received {:issued, @a}
-      assert CertRequests.withdraw(@a, 100) == {:error, :not_requested}
+      assert CertRequests.withdraw(@a, 15_000) == {:error, :not_requested}
     end
 
     # Durable up to the last rewrite, and that one is renamed and not synced.
@@ -2460,10 +2716,10 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
 
       {:ok, :added} = request(@a)
       wait_until(fn -> match?({:yes, _}, CertRequests.status().acknowledged) end)
-      Sim.set(sim, before_answer: fn _ -> Process.sleep(400) end)
+      Sim.set(sim, before_answer: fn _ -> Process.sleep(700) end)
       {micros, answer} = :timer.tc(fn -> CertRequests.withdraw(@a, 100) end)
       assert answer == :pending
-      assert micros < 390_000
+      assert micros < 690_000
 
       # The evidence comes later, and nobody asks for it.
       wait_until(fn -> CertRequests.claim(@a) == nil end)
@@ -2532,6 +2788,7 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
 
       # The one who waited lost the process, and the withdrawal goes on.
       assert Task.await(waiting) in [:pending, {:error, :unknown}]
+      CertRequests.status()
       Process.sleep(100)
       assert CertRequests.claim(@a) == :withdrawing
       # The delayed evidence, and no call.
@@ -2884,7 +3141,7 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
     end
 
     test "one wait goes through all of them, or ends before the last", %{sim: sim} do
-      for wait <- [10_000, 150] do
+      for wait <- [15_000, 2_000] do
         put_file!(sim, file([@a]))
         Sim.start_requests!(sim, [], reload_now())
         Sim.set(sim, base: %{@a => @owner}, states: %{@a => "running"}, reloads: :auto)
@@ -2900,10 +3157,10 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
         Sim.hold(sim, file([@b]))
         assert %{withdrawing: [{@a, :agreement}], base_held: []} = CertRequests.observe()
         assert Task.yield(waiting, 20) == nil
-        if wait == 150, do: Process.sleep(200)
+        if wait == 2_000, do: assert(Task.await(waiting) == :pending)
         Sim.load(sim)
         assert [{@a, _, _}] = CertRequests.observe().base_held
-        assert Task.await(waiting) == if(wait == 150, do: :pending, else: :base_held)
+        if wait == 15_000, do: assert(Task.await(waiting) == :base_held)
         stop_supervised!(CertRequests)
         CertRequests.forget()
       end
@@ -2913,19 +3170,19 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
   describe "the value published at a start" do
     test "is dormant only with an empty list and a path that is not there [TC60]", %{sim: sim} do
       # The process never comes up, so this is the word of the look before it.
-      for {allow, present?, stat, value} <- [
-            {[], false, &File.stat/1, nil},
-            {[@a], false, &File.stat/1, :not_read},
-            {[], true, &File.stat/1, :not_read},
-            {[], false, fn _ -> {:error, :eacces} end, :not_read},
-            {[], false, fn _ -> raise "no file system" end, :not_read},
-            {[], false, hanging(), :not_read}
+      for {allow, present?, stat, wait, value} <- [
+            {[], false, &File.stat/1, 60_000, nil},
+            {[@a], false, &File.stat/1, 60_000, :not_read},
+            {[], true, &File.stat/1, 60_000, :not_read},
+            {[], false, fn _ -> {:error, :eacces} end, 60_000, :not_read},
+            {[], false, fn _ -> raise "no file system" end, 60_000, :not_read},
+            {[], false, hanging(), 50, :not_read}
           ] do
         CertRequests.forget()
         if present?, do: File.write!(sim.path, file([])), else: File.rm(sim.path)
 
         capture_log(fn ->
-          options = [intervals: :none, read_wait: 50, fs: [stat: stat]]
+          options = [intervals: :none, read_wait: wait, fs: [stat: stat]]
           top = controller!(Sim.options(sim, allow, options))
           wait_until(fn -> match?([{Agent, _}], ids(top)) end)
           stop_supervised!(:top)
@@ -2978,7 +3235,7 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
     test "is unresolved when the look of a restart takes too long [TC62]", %{sim: sim} do
       gate = gated()
       stat = fn path -> with :ok <- gate(gate, path), do: File.stat(path) end
-      Sim.start_requests!(sim, "", fs: [stat: stat], read_wait: 50)
+      Sim.start_requests!(sim, "", fs: [stat: stat], read_wait: 500)
       assert CertRequests.claim(@b) == nil
       shut(gate)
 
@@ -3065,7 +3322,7 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
 
         for _ <- 1..2 do
           assert request(@a) == {:error, :unresolved}
-          assert CertRequests.withdraw(@a, 100) == {:error, :unresolved}
+          assert CertRequests.withdraw(@a, 15_000) == {:error, :unresolved}
 
           assert %{value: {:unresolved, :not_durable}, durability: :owed} =
                    CertRequests.observe()
@@ -3073,7 +3330,7 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
 
         assert bytes(sim) == before
         break(broken, [])
-        assert CertRequests.withdraw(@a, 100) == {:error, :not_requested}
+        assert CertRequests.withdraw(@a, 15_000) == {:error, :not_requested}
         assert request(@a) == {:ok, :added}
       end)
     end

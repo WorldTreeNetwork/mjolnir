@@ -181,11 +181,12 @@ defmodule Mjolnir.API.Certs do
   out, so that it cannot stand at the head of the queue. While it is not known
   which hosts have one, nothing is renewed and the run logs one error.
 
-  A run that comes while the controller starts waits for the first word on that,
-  and decides once. If it has a host to renew and the deploy registry is not
-  there yet, it waits for that too, and calls it once. All its waiting together is
-  `:first_wait` milliseconds at most. The registry is the only process on its way
-  that the application starts after the first word.
+  A run that comes while the controller starts lists the blocks at once. Before it
+  chooses one, it waits for the first word on the requests, and decides once. If it
+  has a host to renew and the deploy registry has no name yet, it waits for that
+  too, and calls it once. The two can come in either order. All its waiting
+  together is `:first_wait` milliseconds at most, and the listing does not count.
+  It goes by `:clock`, as `CertRequests.clock/0` returns it.
 
   Returns `{:ok, :none}` or the same map as `issue/2`.
   """
@@ -195,17 +196,18 @@ defmodule Mjolnir.API.Certs do
     within = Keyword.get(opts, :within_seconds, @renew_before_seconds)
     ops = merged_ops(opts)
 
-    wait = Keyword.get(opts, :first_wait, CertRequests.first_wait())
-    began = monotonic()
-    claims = CertRequests.claims(wait)
-    left = wait - (monotonic() - began)
+    with {:ok, certs} <- ops.list_certs.() do
+      wait = Keyword.get(opts, :first_wait, CertRequests.first_wait())
+      {time, _} = clock = Keyword.get_lazy(opts, :clock, &CertRequests.clock/0)
+      until = time.() + wait
+      claims = CertRequests.claims(wait, clock)
 
-    with {:unresolved, reason} <- claims,
-         do: none_renewed(reason),
-         else: (claims -> renew_due(claims, left, ops, now, within, opts))
+      with {:unresolved, reason} <- claims,
+           do: none_renewed(reason),
+           else: (claims ->
+                    renew_next(next_due(certs, claims, now, within), until, clock, ops, opts))
+    end
   end
-
-  defp monotonic, do: System.monotonic_time(:millisecond)
 
   defp none_renewed(reason) do
     Logger.error(
@@ -215,35 +217,24 @@ defmodule Mjolnir.API.Certs do
     {:ok, :none}
   end
 
-  defp renew_due(claims, wait, ops, now, within, opts) do
-    case ops.list_certs.() do
-      {:ok, certs} ->
-        case next_due(certs, claims, now, within) do
-          nil ->
-            Logger.info("cert renew: none due")
-            {:ok, :none}
+  defp renew_next(nil, _until, _clock, _ops, _opts) do
+    Logger.info("cert renew: none due")
+    {:ok, :none}
+  end
 
-          host ->
-            case renew_allowed?(host, wait, ops) do
-              :ok ->
-                Logger.info("cert renew: issuing #{host}")
+  defp renew_next(host, until, clock, ops, opts) do
+    case renew_allowed?(host, until, clock, ops) do
+      :ok ->
+        Logger.info("cert renew: issuing #{host}")
 
-                # The value can have changed since the hosts were chosen.
-                case issue(host, Keyword.put(opts, :domain, false)) do
-                  {:error, {:refused, _, %{error: @unresolved, reason: reason}}} ->
-                    none_renewed(reason)
-
-                  result ->
-                    result
-                end
-
-              {:error, :alias_index_unreadable} = err ->
-                Logger.error("cert renew: alias index unreadable for #{host}")
-                err
-            end
+        # The value can have changed since the host was chosen.
+        case issue(host, Keyword.put(opts, :domain, false)) do
+          {:error, {:refused, _, %{error: @unresolved, reason: reason}}} -> none_renewed(reason)
+          result -> result
         end
 
-      {:error, _} = err ->
+      {:error, :alias_index_unreadable} = err ->
+        Logger.error("cert renew: alias index unreadable for #{host}")
         err
     end
   end
@@ -359,10 +350,10 @@ defmodule Mjolnir.API.Certs do
   # An app host does not consult the alias index. Any other host must be
   # readable (hit or missing file) before Let's Encrypt runs. Renewal does
   # not re-classify Local/Iroh.
-  defp renew_allowed?(host, wait, ops) do
+  defp renew_allowed?(host, until, clock, ops) do
     app_for =
       Map.get_lazy(ops, :app_for_domain, fn ->
-        await_registry(monotonic() + wait)
+        await_registry(until, clock)
         &app_for_domain/1
       end)
 
@@ -378,14 +369,14 @@ defmodule Mjolnir.API.Certs do
     end
   end
 
-  # The first look at the certificate requests holds up the start of the registry.
-  # If it does not come, the call to it fails as it does without this.
-  defp await_registry(until) do
-    left = until - monotonic()
+  # The run can come before the application has started the registry. If it does
+  # not come, the call to it fails as it does without this.
+  defp await_registry(until, {now, sleep} = clock) do
+    left = until - now.()
 
     if left > 0 and Process.whereis(Mjolnir.Deploy.Registry) == nil do
-      Process.sleep(min(left, 50))
-      await_registry(until)
+      sleep.(min(left, 10))
+      await_registry(until, clock)
     end
   end
 
