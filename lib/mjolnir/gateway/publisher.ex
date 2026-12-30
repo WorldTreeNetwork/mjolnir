@@ -565,7 +565,7 @@ defmodule Mjolnir.Gateway.Publisher do
   end
 
   defp gateway(opts, call) do
-    with {:ok, body} <- checked(opts, call),
+    with {:ok, body} when is_map(body) <- checked(opts, call),
          true <- is_list(body["apexes"] || body[:apexes]),
          {:ok, hosts} <- Hosts.from_check(body) do
       if Hosts.untyped?(hosts) and :atomics.exchange(opts[:untyped], 1, 1) == 0 do

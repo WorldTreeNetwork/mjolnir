@@ -111,6 +111,30 @@ defmodule Mjolnir.Gateway.PublisherRowsTest do
       assert Sim.count(ctx.sim, :reload) == 0
     end
 
+    # The source alone is ours. Whatever is checked after it sees the candidate as
+    # it then is, so a route that was left out for this row would go live missing.
+    test "our declaration at another endpoint refuses the publication, #{mode}", %{ctx: ctx} do
+      Sim.set(ctx.sim, untyped: unquote(mode == :untyped))
+      Sim.save!(ctx.sim, "gateway.d/apps.toml", "# before\n")
+
+      Sim.hook(ctx.sim, :check, fn {call, n, {:ok, body} = result} ->
+        if n == 2 do
+          assert call[:replace]
+          assert [%{"fqdn" => @domain, "source" => "gateway.d/apps.toml"} = host] = body["hosts"]
+          assert host["backend"] == "10.0.0.2:3000"
+          assert is_map_key(host, "tcp") == unquote(mode == :typed)
+          {:ok, %{body | "hosts" => [elsewhere(host)]}}
+        else
+          result
+        end
+      end)
+
+      assert publish(ctx) == {:error, :route_not_in_check}
+      assert File.read!(ctx.sim.path) == "# before\n"
+      assert File.ls!(Path.dirname(ctx.sim.path)) == ["apps.toml"]
+      assert Sim.count(ctx.sim, :reload) == 0
+    end
+
     # The registry has no row for the name, so only the rival check can say it.
     test "a wanted port 0 is left out and retried, #{mode}", %{ctx: ctx} do
       Sim.set(ctx.sim, untyped: unquote(mode == :untyped))
@@ -122,6 +146,28 @@ defmodule Mjolnir.Gateway.PublisherRowsTest do
       Sim.set(ctx.sim, untyped: unquote(mode == :untyped))
       Sim.save!(ctx.sim, @hand, Sim.route("x.example.com", "unix:/run/x.sock"))
       left_out_and_retried(ctx, %{fqdn: "x.example.com", vm_id: ctx.a, port: 3000})
+    end
+  end
+
+  defp elsewhere(%{"tcp" => tcp} = host),
+    do: %{host | "backend" => "10.0.0.9:3000", "tcp" => %{tcp | "ip" => "10.0.0.9"}}
+
+  defp elsewhere(host), do: %{host | "backend" => "10.0.0.9:3000"}
+
+  # Which check it is: the one before the build, or that of the candidate.
+  for {check, nth} <- [first: 1, candidate: 2], body <- [[], [apexes: []], "body", 7, nil] do
+    test "a #{check} check of the seam that is #{inspect(body)} is no check", %{ctx: ctx} do
+      Sim.save!(ctx.sim, "gateway.d/apps.toml", "# before\n")
+
+      Sim.hook(ctx.sim, :check, fn {_, n, result} ->
+        if n == unquote(nth), do: {:ok, unquote(body)}, else: result
+      end)
+
+      assert publish(ctx) == {:error, :gateway_config_unreadable}
+      assert File.read!(ctx.sim.path) == "# before\n"
+      assert File.ls!(Path.dirname(ctx.sim.path)) == ["apps.toml"]
+      assert Sim.count(ctx.sim, :check) == unquote(nth)
+      assert Sim.count(ctx.sim, :reload) == 0
     end
   end
 

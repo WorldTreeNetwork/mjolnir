@@ -37,24 +37,28 @@ defmodule Mjolnir.Gateway.HostsTest do
     }
   end
 
-  # Once on the map, and once through the real decoding.
-  defp both(hosts) do
-    body = body(hosts)
+  # What `Config.check/1` makes of the bytes the binary would print.
+  defp decoded(body) do
     runner = fn _ -> {:ok, Jason.encode!(body), "", 0} end
+    Config.check(routes_enabled: true, runner: runner)
+  end
 
-    decoded =
-      with {:ok, checked} <- Config.check(routes_enabled: true, runner: runner) do
-        assert checked == body, "the body is handed on as it was"
-        Hosts.from_check(checked)
-      end
+  # The decoder and the rows are two judges, and each is asked by itself.
+  defp refused!(body) do
+    assert decoded(body) == @bad, "decoder: " <> inspect(body)
+    assert Hosts.from_check(body) == @bad, "rows: " <> inspect(body)
+  end
 
-    direct = Hosts.from_check(body)
-    assert decoded == direct
-    direct
+  # The table of a body that both take, which the decoder hands on as it was.
+  defp taken!(hosts) do
+    body = body(hosts)
+    assert decoded(body) == {:ok, body}
+    assert {:ok, _} = taken = Hosts.from_check(body)
+    taken
   end
 
   defp endpoints(hosts) do
-    {:ok, table} = both(hosts)
+    {:ok, table} = taken!(hosts)
     Enum.map(table.list, & &1.endpoint)
   end
 
@@ -116,20 +120,25 @@ defmodule Mjolnir.Gateway.HostsTest do
       ]
 
       for host <- unusable do
-        assert both([host]) == @bad, inspect(host)
+        refused!(body([host]))
         # A good neighbour does not save it.
-        assert both([route(%{"tcp" => @tcp}), host]) == @bad, inspect(host)
+        refused!(body([route(%{"tcp" => @tcp}), host]))
       end
     end
 
     test "is unusable when its routes are part typed and part untyped" do
       typed = [route(%{"tcp" => @tcp}), route(%{"unix" => "/x"})]
-      for host <- typed, do: assert(both([host, route(%{}), alias_row()]) == @bad)
+
+      for host <- typed do
+        refused!(body([host, route(%{})]))
+        refused!(body([route(%{}), host, alias_row()]))
+      end
     end
 
     test "is unusable without a list of hosts" do
-      assert Hosts.from_check(%{"hosts" => nil}) == @bad
-      assert Hosts.from_check(%{}) == @bad
+      refused!(Map.delete(body([]), "hosts"))
+      for hosts <- [nil, %{}, "", 0, false], do: refused!(body(hosts))
+      for other <- [[], nil, "body", 7, [body([])]], do: refused!(other)
     end
   end
 
@@ -164,7 +173,7 @@ defmodule Mjolnir.Gateway.HostsTest do
 
   describe "the untyped rule" do
     test "byte equality and nothing else, and it may be anywhere" do
-      {:ok, table} = both([route(%{})])
+      {:ok, table} = taken!([route(%{})])
       assert Hosts.served_alone?(table, @target)
       assert Hosts.declared_in?(table, "gateway.d/apps.toml", @target)
       refute Hosts.declared_in?(table, "gateway.toml", @target)
@@ -172,7 +181,7 @@ defmodule Mjolnir.Gateway.HostsTest do
       assert Hosts.untyped?(table)
 
       for backend <- ["[::ffff:10.0.0.2]:3000", "10.0.0.2:03000", " 10.0.0.2:3000"] do
-        {:ok, table} = both([route(%{"backend" => backend})])
+        {:ok, table} = taken!([route(%{"backend" => backend})])
         refute Hosts.served_alone?(table, @target)
         assert [_] = Hosts.rivals(table, @target)
       end
@@ -185,7 +194,7 @@ defmodule Mjolnir.Gateway.HostsTest do
       ]
 
       for host <- zero do
-        {:ok, table} = both([host])
+        {:ok, table} = taken!([host])
         target = {"app.example.com", "10.0.0.2", 0}
         refute Hosts.served_alone?(table, target)
         assert [_] = Hosts.rivals(table, target)
@@ -204,7 +213,7 @@ defmodule Mjolnir.Gateway.HostsTest do
       assert @record["probes"] == 526
 
       for %{"hosts" => hosts, "probes" => probes} <- @record["loaded"] ++ @record["synthetic"] do
-        {:ok, table} = both(hosts)
+        {:ok, table} = taken!(hosts)
         for probe <- probes, do: assert(ask(table, probe) == probe["new"], inspect(probe))
       end
 
@@ -264,8 +273,8 @@ defmodule Mjolnir.Gateway.HostsTest do
           {5, "a unix route", %{"unix" => "/run/a.sock"}, true, false, false}
         ] do
       second = route(Map.put(fields, "source", "gateway.d/hand.toml"))
-      {:ok, alone} = both([second])
-      {:ok, beside} = both([second, route(%{"tcp" => @tcp})])
+      {:ok, alone} = taken!([second])
+      {:ok, beside} = taken!([second, route(%{"tcp" => @tcp})])
       source = if rival?, do: "gateway.d/hand.toml"
 
       assert {Hosts.served_alone?(alone, @target), Hosts.points_to?(alone, "10.0.0.2"),
@@ -283,7 +292,7 @@ defmodule Mjolnir.Gateway.HostsTest do
   end
 
   test "an address we hold that cannot be read may be anywhere" do
-    {:ok, table} = both([])
+    {:ok, table} = taken!([])
     refute Hosts.points_to?(table, "10.0.0.2")
     for ip <- [nil, "", "10.2", "fe80::1%1"], do: assert(Hosts.points_to?(table, ip))
   end
