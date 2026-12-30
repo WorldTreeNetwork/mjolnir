@@ -1154,6 +1154,7 @@ impl<N: Network> Worker<'_, N> {
         let deadline = Instant::now() + budget;
         let work_deadline = deadline - CLEANUP_RESERVE.min(budget / 5);
         let requested = by_request(&view.snapshot, name);
+        crate::hooks::issue_gate("turn:began");
         let ended = loop {
             let prepared = AssertUnwindSafe(self.prepare(&view, name, began, work_deadline))
                 .catch_unwind()
@@ -1495,100 +1496,109 @@ impl<N: Network> Worker<'_, N> {
             .authorities
             .insert(name.to_owned(), store::read_authority(&directory, name));
         let backoff = next_backoff(previous.as_ref(), None);
-        let record = match self.write_wait(&directory, name, backoff).await {
-            Ok(record) => record,
-            // A record that is in place counts, synced or not, and not the ten
-            // minutes.
-            Err((detail, true)) => {
-                return Start::Ended(Ended {
-                    state: "failed",
-                    kind: Some(FailKind::Store),
-                    detail,
-                })
-            }
-            Err((detail, false)) => {
-                return Start::Ended(self.retry(&view, name, began, FailKind::Store, detail))
-            }
-        };
-        // The attempt starts here, with everything on disk that has to be.
-        self.memory.floors.remove(name);
-        let started = self.memory.clock.at();
-        if first {
-            self.memory.sched.take_place(started);
-            let position = snapshot.declared.position(name).unwrap_or_default();
-            current.cursor = Some(Cursor::at(name, position));
-        }
-        self.memory.attempt_seq += 1;
-        let seq = self.memory.attempt_seq;
-        #[cfg(test)]
-        self.memory.trace.attempted(started, name);
-        let last = LastAttempt {
-            seq: Some(seq),
-            state: "running",
-            kind: None,
-            ended_unix: None,
-        };
-        self.memory.last.insert(name.to_owned(), last);
         let authorities = self.known_words();
-        let places = self.known_places(started);
-        shared.edit(&current, |state| {
-            // The base configuration may have changed the method meanwhile.
-            state.running = Some(Running {
-                name: name.to_owned(),
-                declaration: declaration.clone(),
-            });
-            state.attempt_seq = seq;
-            state.authorities = authorities;
-            state.places = places;
-            if let Some(entry) = state.names.get_mut(name) {
-                entry.last_attempt = Some(last);
-            }
-        });
-        Start::Order(Attempt {
-            seq,
-            word,
-            record,
-            snapshot,
-        })
-    }
-
-    /// Write down the wait of an attempt that is about to start. When this
-    /// returns the record is synced and lasts for the whole of `backoff` from
-    /// now, however long the disk took: a restart reads nothing else. A record
-    /// the disk was too slow for is written again, with the time the last
-    /// write took on top. An error says whether a record is in place.
-    async fn write_wait(
-        &mut self,
-        directory: &Path,
-        name: &str,
-        backoff: Duration,
-    ) -> Result<AttemptRecord, (String, bool)> {
         let mut slack = Duration::ZERO;
         for _ in 0..WAIT_WRITES {
             let writing = self.memory.clock.at();
-            let wall = self.memory.clock.wall();
-            let record = attempt_record(wall + slack, backoff);
+            let record = attempt_record(self.memory.clock.wall() + slack, backoff);
             #[cfg(test)]
             self.memory.trace.disk("attempt").await;
-            if let Err(err) = store::write_attempt(directory, name, &record) {
-                let now = self.memory.clock.wall();
-                let in_place = matches!(
-                    store::read_attempt(directory, name),
-                    AttemptRead::Present(found) if !is_over(&found, now)
-                );
-                return Err((format!("attempt record was not written: {err}"), in_place));
+            if let Err(err) = store::write_attempt(&directory, name, &record) {
+                let detail = format!("attempt record was not written: {err}");
+                return Start::Ended(self.not_sent(&view, name, began, previous.as_ref(), detail));
             }
-            let start = self.memory.clock.wall();
-            if store::from_unix(record.next_permitted_unix)
-                .and_then(|end| end.duration_since(start).ok())
-                .is_some_and(|left| left >= Duration::from_secs(record.backoff_secs))
-            {
-                return Ok(record);
+            crate::hooks::issue_gate("start:written");
+            #[cfg(test)]
+            self.memory.trace.disk("written").await;
+            // The attempt starts at the instant read in here, once nothing is
+            // left that could wait, and it starts only if the record on disk
+            // lasts for the whole of `backoff` from that same instant: a
+            // restart reads nothing else.
+            let mut started = false;
+            shared.edit(&current, |state| {
+                let now = self.memory.clock.at();
+                if !covers(&record, self.memory.clock.wall()) {
+                    return;
+                }
+                started = true;
+                #[cfg(test)]
+                self.memory.trace.attempted(now, name);
+                if first {
+                    self.memory.sched.take_place(now);
+                }
+                self.memory.attempt_seq += 1;
+                let last = LastAttempt {
+                    seq: Some(self.memory.attempt_seq),
+                    state: "running",
+                    kind: None,
+                    ended_unix: None,
+                };
+                self.memory.last.insert(name.to_owned(), last);
+                // The base configuration may have changed the method meanwhile.
+                state.running = Some(Running {
+                    name: name.to_owned(),
+                    declaration: declaration.clone(),
+                });
+                state.attempt_seq = self.memory.attempt_seq;
+                state.authorities = authorities.clone();
+                state.places = self.known_places(now);
+                if let Some(entry) = state.names.get_mut(name) {
+                    entry.last_attempt = Some(last);
+                }
+            });
+            if !started {
+                // Written again with the time this one took on top.
+                slack = self.memory.clock.at() - writing;
+                continue;
             }
-            slack = self.memory.clock.at() - writing;
+            self.memory.floors.remove(name);
+            if first {
+                let position = snapshot.declared.position(name).unwrap_or_default();
+                current.cursor = Some(Cursor::at(name, position));
+            }
+            return Start::Order(Attempt {
+                seq: self.memory.attempt_seq,
+                word,
+                record,
+                snapshot,
+            });
         }
         let detail = "the disk is too slow to write down the wait of an attempt";
-        Err((detail.to_owned(), true))
+        Start::Ended(self.not_sent(&view, name, began, previous.as_ref(), detail))
+    }
+
+    /// End a turn that wrote the wait of an attempt and then sent no order.
+    /// Without a record in place the name is tried again in ten minutes. A
+    /// record that is in place counts, synced or not, but no CA has failed:
+    /// what stays is no longer than the wait before it, at least an hour, and
+    /// the next backoff is the one this attempt would have had.
+    fn not_sent(
+        &mut self,
+        view: &View,
+        name: &str,
+        began: At,
+        previous: Option<&AttemptRecord>,
+        detail: impl ToString,
+    ) -> Ended {
+        let directory = &view.snapshot.directory;
+        let now = self.memory.clock.wall();
+        let found = match store::read_attempt(directory, name) {
+            AttemptRead::Present(found) if !is_over(&found, now) => found,
+            _ => return self.retry(view, name, began, FailKind::Store, detail),
+        };
+        let unsent = unsent_record(&found, previous, now);
+        if let Err(err) = store::write_attempt(directory, name, &unsent) {
+            tracing::warn!(
+                name,
+                error = %err,
+                "the wait of an attempt that was not sent may count as a failed one"
+            );
+        }
+        Ended {
+            state: "failed",
+            kind: Some(FailKind::Store),
+            detail: detail.to_string(),
+        }
     }
 
     /// The order and what follows from it.
@@ -1873,6 +1883,29 @@ fn attempt_record(now: SystemTime, backoff: Duration) -> AttemptRecord {
     AttemptRecord {
         next_permitted_unix: store::unix_secs(next),
         backoff_secs: backoff.as_secs(),
+    }
+}
+
+/// Whether a record lasts for the whole of its backoff from `start`.
+fn covers(record: &AttemptRecord, start: SystemTime) -> bool {
+    store::from_unix(record.next_permitted_unix)
+        .and_then(|end| end.duration_since(start).ok())
+        .is_some_and(|left| left >= Duration::from_secs(record.backoff_secs))
+}
+
+/// What the record of an attempt that was not sent becomes. `backoff_secs` is
+/// what [`next_backoff`] doubles, so it goes back to what it was before.
+fn unsent_record(
+    found: &AttemptRecord,
+    previous: Option<&AttemptRecord>,
+    now: SystemTime,
+) -> AttemptRecord {
+    let before = previous.map_or(0, |record| record.backoff_secs);
+    let wait = Duration::from_secs(before).max(BACKOFF_MIN);
+    let again = attempt_record(now, wait).next_permitted_unix;
+    AttemptRecord {
+        next_permitted_unix: again.min(found.next_permitted_unix),
+        backoff_secs: before,
     }
 }
 

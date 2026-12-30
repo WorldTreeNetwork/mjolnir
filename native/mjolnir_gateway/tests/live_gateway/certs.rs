@@ -672,7 +672,8 @@ fn tg72_an_order_is_seen_as_the_request_it_was_made_for() {
 /// after both declarations are gone, until it ends.
 #[test]
 fn tg72_a_turn_for_a_request_ends_when_the_configuration_takes_the_name() {
-    let (env, sock, _dir) = shop();
+    let (mut env, sock, _dir) = shop();
+    env = env.with_issue_gate();
     let name = "example.com";
     env.world.allow_orders(name, 1);
     env.world.hold(Stage::Account, "");
@@ -688,14 +689,24 @@ fn tg72_a_turn_for_a_request_ends_when_the_configuration_takes_the_name() {
     env.request(&[name]);
     let gw = start(&env);
     env.world.wait_held(Stage::Account, "");
+    env.issue_gate().hold("turn:began");
     env.write_config(&site(&env, "http-01", "", ""));
     reload_all(&gw);
     let row = wanted(&sock, name);
     assert_eq!(row["state"], "running", "{row}");
     assert_eq!(row["declared_by"], "request", "{row}");
     env.world.release(Stage::Account, "");
+    // The request's turn is over, and it ordered and claimed nothing. The next
+    // one is the base configuration's from its beginning.
+    env.issue_gate().wait_at("turn:began");
+    let row = wanted(&sock, name);
+    assert_eq!(row["state"], "running", "{row}");
+    assert_eq!(row["declared_by"], "domain", "{row}");
+    assert_eq!(orders(&env).len(), 0);
+    assert_eq!(attempt(&env, name), None);
+    assert_eq!(authority(&env, name).as_deref(), Some("request\n"));
+    env.issue_gate().pass("turn:began");
     env.world.wait_held(Stage::CertFetch, name);
-    assert!(gw.log().contains("declared anew"), "{}", gw.log());
     let open = |when: &str| {
         let row = wanted(&sock, name);
         assert_eq!(row["state"], "running", "{when}: {row}");
@@ -1254,18 +1265,21 @@ fn tg17_a_kill_after_the_claim_leaves_the_owner_and_the_wait() {
     env.finish();
 }
 
-/// The disk takes three seconds over the attempt record. The order is sent
-/// after that, and the gateway is killed with the order open: what a restart
-/// finds covers an hour from the order, not from before the write.
+/// Three seconds pass while the attempt record is written, or after that and
+/// before the start is noted. The order is sent then, and the gateway is
+/// killed with the order open: what a restart finds covers an hour from the
+/// order, not from before the pause.
 #[test]
 fn tg17_a_kill_after_a_slow_record_leaves_an_hour_from_the_order() {
     // A request, and a name of the configuration under DNS-01.
-    for requested in [true, false] {
+    let cases = [true, false]
+        .map(|requested| ["attempt:renamed", "start:written"].map(|step| (requested, step)));
+    for (requested, step) in cases.into_iter().flatten() {
         let (mut env, _sock, _dir) = shop();
         env = env.with_issue_gate();
         env.world.allow_orders(S1, 1);
         env.world.hold(Stage::NewOrder, S1);
-        env.issue_gate().hold("attempt:renamed");
+        env.issue_gate().hold(step);
         if requested {
             env.write_config(&only_requests(&env));
             env.request(&[S1]);
@@ -1273,18 +1287,19 @@ fn tg17_a_kill_after_a_slow_record_leaves_an_hour_from_the_order() {
             env.write_config(&site(&env, "none", "", &pinned(&[S1])));
         }
         let mut gw = start(&env);
-        env.issue_gate().wait_at("attempt:renamed");
+        env.issue_gate().wait_at(step);
         std::thread::sleep(Duration::from_secs(3));
-        // The order cannot have been sent before this.
+        env.issue_gate().pass(step);
+        // The gateway is on its way again. The record has the three seconds on
+        // top, so a test that is slow to read the clock here still passes.
         let start_at = wall();
-        env.issue_gate().pass("attempt:renamed");
         env.world.wait_held(Stage::NewOrder, S1);
         gw.kill();
         env.world.release(Stage::NewOrder, S1);
         let (until, backoff) = attempt(&env, S1).unwrap();
         assert!(
             until as f64 >= start_at + 3_600.0,
-            "{until}, sent after {start_at}"
+            "{step}: {until}, sent after {start_at}"
         );
         assert_eq!(backoff, 3_600);
         env.finish();
@@ -2971,6 +2986,55 @@ fn tg01_a_name_that_is_already_authorized_needs_no_answer() {
     served(&gw, S1, &leaf);
     assert_eq!(env.world.count(|ev| matches!(ev, Ev::Fetched { .. })), 0);
     env.finish();
+}
+
+/// The CA answers an order for one exact name with an authorization of the
+/// names below it. It proves nothing, already valid or not.
+#[test]
+fn tg38_a_wildcard_authorization_proves_no_order_for_the_exact_name() {
+    for valid in [true, false] {
+        let (env, sock, _dir) = shop();
+        env.world.allow_orders(S1, 1);
+        env.world.allow_orders(S2, 1);
+        env.world.answer_with_wildcard(S1);
+        if valid {
+            env.world.set_authorized(S1);
+            env.world.set_authorized(S2);
+        }
+        env.write_config(&only_requests(&env));
+        env.request(&[S1, S2]);
+        let gw = start(&env);
+        let last = wait_attempt(&gw, &sock, S1, "failed");
+        assert_eq!(last["kind"], "ca_error", "valid: {valid}");
+        assert!(!bundle_path(&env.state(), S1).exists());
+        // The other name's authorization is its own, and it is issued.
+        let leaf = issued(&env, S2, 1);
+        served(&gw, S2, &leaf);
+        settle(&env);
+        let of_s1 =
+            |ev: &Ev| matches!(ev, Ev::ChallengeReady(name) | Ev::Finalize(name) if name == S1);
+        assert_eq!(env.world.count(of_s1), 0, "valid: {valid}");
+        assert_eq!(orders(&env).len(), 2);
+        env.finish();
+    }
+}
+
+/// Under DNS-01 the same member is what a wildcard's authorization has to say.
+#[test]
+fn tg38_a_wildcard_under_dns01_is_issued_from_either_authorization() {
+    for valid in [true, false] {
+        let (env, _sock, _dir) = shop();
+        let wild = "*.example.com";
+        env.world.allow_orders(wild, 1);
+        if valid {
+            env.world.set_authorized(wild);
+        }
+        env.write_config(&site(&env, "none", "", &pinned(&[wild])));
+        let gw = start(&env);
+        let leaf = issued(&env, wild, 1);
+        served(&gw, "x.example.com", &leaf);
+        env.finish();
+    }
 }
 
 #[test]

@@ -2566,6 +2566,126 @@ clock_test!(
     }
 );
 
+// The record is on the disk and lasts long enough. Then the gateway is held up
+// into the next second before the order goes out. The start is the instant the
+// record is held against, so a restart waits a whole hour from the order.
+clock_test!(
+    tg54_a_pause_between_the_record_and_the_start_is_not_taken_from_the_hour,
+    {
+        let ms = Duration::from_millis;
+        let name = "d.op.example";
+        for pauses in [vec![ms(21)], vec![ms(21), ms(1500)]] {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::create_dir_all(dir.path().join("acme/names")).unwrap();
+            std::fs::write(dir.path().join("token"), "tok").unwrap();
+            let whole = store::from_unix(store::unix_secs(SystemTime::now())).unwrap();
+            let config = Cfg {
+                dns: names(&[name]),
+                ..Cfg::default()
+            };
+            let path = dir.path().join("acme");
+            let found: Rc<RefCell<Option<AttemptRead>>> = Default::default();
+            let seen = Rc::clone(&found);
+            let rig = Rig::over(dir, config, whole + ms(999)).orders(move |name, _| {
+                *seen.borrow_mut() = Some(store::read_attempt(&path, name));
+                (HOUR, Out::Good)
+            });
+            for pause in &pauses {
+                rig.trace.slow("written", *pause);
+            }
+            rig.run(4 * SEC, vec![]).await;
+            let total: Duration = pauses.iter().sum();
+            let sent = rig.trace.times(|w| matches!(w, What::Order(_)));
+            assert_eq!(sent, [total], "{pauses:?}");
+            assert_eq!(rig.trace.attempts_of(name), [total], "{pauses:?}");
+            let Some(AttemptRead::Present(record)) = found.take() else {
+                panic!("no record")
+            };
+            let start = rig.wall + total;
+            let until = store::from_unix(record.next_permitted_unix).unwrap();
+            assert!(until >= start + HOUR, "{pauses:?}");
+            assert_eq!(record.backoff_secs, 3600);
+            // The process ends with the order open.
+            let next = rig.restarted();
+            next.run(2 * HOUR, vec![]).await;
+            let again = next.wall + next.trace.attempts_of(name)[0];
+            assert!(again >= start + HOUR, "{pauses:?}");
+            within_a_minute(again.duration_since(start).unwrap(), HOUR);
+        }
+        // Three pauses that grow end the turn, and it takes no place.
+        let all = many("n", 1);
+        let rig = Rig::new(cfg(&[], &all));
+        for pause in [2 * SEC, 5 * SEC, 9 * SEC] {
+            rig.trace.slow("written", pause);
+        }
+        rig.run(MIN, vec![]).await;
+        assert!(rig.trace.attempts().is_empty());
+        assert!(rig.trace.times(|w| matches!(w, What::Order(_))).is_empty());
+        assert!(rig.state().places.is_empty());
+        assert_eq!(rig.state().attempt_seq, 0);
+        assert_eq!(rig.name_state(&all[0]).last_attempt.unwrap().seq, None);
+    }
+);
+
+// No CA has failed when no order was sent. A pinned name whose record the disk
+// is too slow for has its next turn after the wait it had before, at least an
+// hour, however often that happens, and the names after it have theirs.
+clock_test!(tg54_a_turn_that_sent_nothing_does_not_double_the_wait, {
+    let [slow, well] = ["a.op.example", "b.op.example"];
+    let disk = [2 * SEC, 5 * SEC, 9 * SEC];
+    // What the name had before: nothing, or four hours after three failures.
+    // Then what it waits after a turn without an order, and after a failure.
+    for (before, waits, failed) in [(0, HOUR, HOUR), (4, 4 * HOUR, 8 * HOUR)] {
+        let rig = Rig::new(Cfg {
+            dns: names(&[slow, well]),
+            ..Cfg::default()
+        })
+        .orders(|name, _| match name {
+            "a.op.example" => (Duration::ZERO, Out::Fail(FailKind::Validation, None)),
+            _ => (Duration::ZERO, Out::Good),
+        });
+        if before > 0 {
+            let record = AttemptRecord {
+                next_permitted_unix: rig.unix(Duration::ZERO) - 60,
+                backoff_secs: before * 3600,
+            };
+            std::fs::create_dir_all(rig.acme().join("names").join(slow)).unwrap();
+            store::write_attempt(&rig.acme(), slow, &record).unwrap();
+        }
+        let plant = move |rig: &Rig| disk.map(|takes| rig.trace.slow("attempt", takes));
+        plant(&rig);
+        let kept = move |rig: &Rig| match store::read_attempt(&rig.acme(), slow) {
+            AttemptRead::Present(record) => record.backoff_secs,
+            other => panic!("{other:?}"),
+        };
+        rig.run(
+            waits + MIN,
+            vec![event(MIN, move |rig| {
+                // The other name was ordered in the same round.
+                assert_eq!(rig.trace.attempts_of(well), [16 * SEC]);
+                assert!(rig.trace.attempts_of(slow).is_empty());
+                within_a_minute(rig.wait_of(slow).unwrap(), waits);
+                assert_eq!(kept(rig), before * 3600);
+                plant(rig);
+            })],
+        )
+        .await;
+        // The second one in a row.
+        assert_eq!(rig.trace.turns_of(slow).len(), 2);
+        assert!(rig.trace.attempts_of(slow).is_empty());
+        let second = rig.trace.turns_of(slow)[1].0;
+        within_a_minute(second, waits);
+        let wait = rig.wait_of(slow).unwrap();
+        within_a_minute(wait - second, waits);
+        assert_eq!(kept(&rig), before * 3600);
+        // The third is sent and fails, and that one counts.
+        rig.run(wait + MIN, vec![]).await;
+        assert_eq!(rig.trace.attempts_of(slow), [wait]);
+        within_a_minute(rig.wait_of(slow).unwrap() - wait, failed);
+        assert_eq!(kept(&rig), failed.as_secs());
+    }
+});
+
 clock_test!(tg54_no_order_is_sent_that_the_disk_cannot_keep_up_with, {
     let all = many("n", 1);
     let rig = Rig::new(cfg(&[], &all));
@@ -2762,8 +2882,16 @@ clock_test!(
                     assert_eq!(by(rig), "domain");
                     rig.reload(|cfg| cfg.base.clear());
                 }),
+                event(50 * SEC, move |rig| {
+                    // The turn is still the base configuration's.
+                    assert_eq!(by(rig), "domain");
+                    assert_eq!(rig.trace.turns_of(name).len(), 1);
+                }),
                 event(90 * SEC, move |rig| {
-                    // The order is open, for the request.
+                    // That turn ended without an order. This is another one,
+                    // and its order is open, for the request.
+                    assert_eq!(rig.trace.turns_of(name).len(), 2);
+                    assert_eq!(rig.trace.attempts_of(name), [MIN]);
                     assert_eq!(orders(rig), 1);
                     assert_eq!(by(rig), "request");
                     rig.reload(|cfg| cfg.requests.clear());

@@ -717,6 +717,7 @@ pub struct AccountFail {
 pub struct CaSession {
     account: instant_acme::Account,
     heard: Heard,
+    wildcard: WildcardSeen,
     pending_creds: Option<(std::path::PathBuf, Vec<u8>)>,
 }
 
@@ -876,11 +877,13 @@ impl NameOrder {
 }
 
 /// The challenge an authorization leaves to do, or `None` when it is already
-/// valid. For HTTP-01 the authorization has to be the one that was ordered.
+/// valid. For HTTP-01 the authorization has to be the one that was ordered:
+/// `wildcard` says that the CA gave one for the names below it instead.
 fn proof_for<'a>(
     name: &str,
     method: Method,
     authorizations: &'a [instant_acme::Authorization],
+    wildcard: bool,
 ) -> Result<Option<(&'a instant_acme::Challenge, Method)>, String> {
     use instant_acme::{AuthorizationStatus, ChallengeType};
     if method == Method::Dns01 {
@@ -905,6 +908,9 @@ fn proof_for<'a>(
     };
     if !authz_dns_name(authz).eq_ignore_ascii_case(name) {
         return Err(format!("the order for {name} authorizes another name"));
+    }
+    if wildcard {
+        return Err(format!("the authorization for {name} is for a wildcard"));
     }
     match authz.status {
         AuthorizationStatus::Valid => return Ok(None),
@@ -945,12 +951,16 @@ impl CaSession {
             })
             .await
             .map_err(fail)?;
+        // An HTTP-01 order alone looks at the member the library leaves out.
+        self.wildcard.look(method == Method::Http01);
         let authorizations = order.authorizations().await.map_err(fail)?;
-        let challenge = proof_for(name, method, &authorizations).map_err(|message| OrderFail {
-            message,
-            kind: FailKind::CaError,
-            retry_after: self.heard.left(),
-        })?;
+        let wildcard = self.wildcard.found();
+        let challenge =
+            proof_for(name, method, &authorizations, wildcard).map_err(|message| OrderFail {
+                message,
+                kind: FailKind::CaError,
+                retry_after: self.heard.left(),
+            })?;
         let (challenge_url, proof) = match challenge {
             None => (None, Proof::None),
             Some((challenge, method)) => {
@@ -997,10 +1007,12 @@ pub async fn open_account(
         }
     };
     let posted = std::sync::Arc::clone(&http.posted);
+    let wildcard = http.wildcard.clone();
     match load_or_create_account(directory, email, account_dir, Box::new(http)).await {
         Ok((account, pending_creds)) => Ok(CaSession {
             account,
             heard: heard.clone(),
+            wildcard,
             pending_creds,
         }),
         Err(err) => Err(AccountFail {
@@ -1050,12 +1062,52 @@ impl Heard {
     }
 }
 
+/// Whether an authorization among the answers says `"wildcard": true`. The
+/// library's type has no such member, so it is read before the library sees
+/// the answer, and only while somebody looks.
+#[derive(Clone, Default)]
+struct WildcardSeen(std::sync::Arc<std::sync::Mutex<Option<bool>>>);
+
+impl WildcardSeen {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<bool>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Forget what was found, and look at the answers from here on, or not.
+    fn look(&self, look: bool) {
+        *self.lock() = look.then_some(false);
+    }
+
+    /// Stop looking.
+    fn found(&self) -> bool {
+        self.lock().take().unwrap_or(false)
+    }
+
+    fn note(&self, answer: &[u8]) {
+        if let Some(found) = self.lock().as_mut() {
+            *found |= is_wildcard(answer);
+        }
+    }
+}
+
+/// An answer that does not say it clearly, with another type or twice, counts
+/// as one for a wildcard.
+fn is_wildcard(authorization: &[u8]) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Member {
+        wildcard: Option<bool>,
+    }
+    serde_json::from_slice::<Member>(authorization)
+        .map_or(true, |member| member.wildcard == Some(true))
+}
+
 /// The HTTP client every ACME call goes through. It has a timeout, notes each
 /// `Retry-After` as soon as the headers are in, and notes whether a POST was sent. Before the account
 /// exists the only POST is the registration.
 struct RetryClient {
     inner: reqwest::Client,
     heard: Heard,
+    wildcard: WildcardSeen,
     posted: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
@@ -1064,6 +1116,7 @@ impl RetryClient {
         Ok(Self {
             inner: reqwest::ClientBuilder::new().timeout(timeout).build()?,
             heard,
+            wildcard: Default::default(),
             posted: Default::default(),
         })
     }
@@ -1082,6 +1135,7 @@ impl instant_acme::HttpClient for RetryClient {
     > {
         let client = self.inner.clone();
         let heard = self.heard.clone();
+        let wildcard = self.wildcard.clone();
         let posted = std::sync::Arc::clone(&self.posted);
         Box::pin(async move {
             use http_body_util::BodyExt;
@@ -1112,6 +1166,10 @@ impl instant_acme::HttpClient for RetryClient {
             let status = resp.status();
             let headers = resp.headers().clone();
             let bytes = read_bounded(resp).await?;
+            // An error is not an authorization, and nor is a nonce.
+            if status.is_success() && parts.method == http::Method::POST {
+                wildcard.note(&bytes);
+            }
             let mut out = http::Response::builder().status(status);
             for (name, value) in headers.iter() {
                 out = out.header(name, value);
@@ -1448,7 +1506,7 @@ mod tests {
     fn an_http01_order_is_proved_by_its_own_authorization_only() {
         let name = "a.example.com";
         let proof = |authorizations: &[instant_acme::Authorization]| {
-            proof_for(name, Method::Http01, authorizations)
+            proof_for(name, Method::Http01, authorizations, false)
                 .map(|found| found.map(|(challenge, method)| (challenge.token.clone(), method)))
         };
         let pending = |token: &str| authorization(name, "pending", &http_challenge(token));
@@ -1480,23 +1538,43 @@ mod tests {
         assert!(proof(&[pending(&"a".repeat(129))]).is_err());
     }
 
-    /// The library's type has no member for `wildcard`, so nothing here can
-    /// see it. What a CA offers for a wildcard (RFC 8555, section 7.1.4 and
-    /// 8.3) has no HTTP-01 challenge, and that is refused, for the ordered
-    /// name too.
+    /// RFC 8555, section 7.1.4: the identifier is the bare name, and only this
+    /// member says that the names below it are meant.
     #[test]
     fn tg38_an_authorization_of_a_wildcard_proves_no_http01_order() {
-        let read = |challenge: &str| -> instant_acme::Authorization {
-            serde_json::from_str(&format!(
-                r#"{{"status":"pending","wildcard":true,
-                "identifier":{{"type":"dns","value":"a.example.com"}},
-                "challenges":[{challenge}]}}"#
-            ))
-            .unwrap()
-        };
-        let dns =
-            r#"{"type":"dns-01","status":"pending","token":"t","url":"https://ca.example/d"}"#;
-        assert!(proof_for("a.example.com", Method::Http01, &[read(dns)]).is_err());
+        let name = "a.example.com";
+        for status in ["valid", "pending"] {
+            let authz = [authorization(name, status, &http_challenge("tok"))];
+            assert!(proof_for(name, Method::Http01, &authz, false).is_ok());
+            let refused = proof_for(name, Method::Http01, &authz, true).unwrap_err();
+            assert!(refused.contains("wildcard"), "{status}: {refused}");
+        }
+        for (member, wildcard) in [
+            ("", false),
+            (r#", "wildcard": false"#, false),
+            (r#", "wildcard": null"#, false),
+            (r#", "wildcard": true"#, true),
+            (r#", "wildcard": "true""#, true),
+            (r#", "wildcard": false, "wildcard": true"#, true),
+        ] {
+            let answer = format!(r#"{{"status": "valid", "challenges": []{member}}}"#);
+            assert_eq!(is_wildcard(answer.as_bytes()), wildcard, "{member}");
+        }
+        // Nothing is kept from one order to the next, or read for DNS-01.
+        let seen = WildcardSeen::default();
+        let answer = br#"{"wildcard": true}"#;
+        seen.look(true);
+        seen.note(answer);
+        seen.note(b"{}");
+        assert!(seen.found());
+        assert!(!seen.found());
+        seen.note(answer);
+        assert!(!seen.found());
+        seen.look(true);
+        seen.note(answer);
+        seen.look(false);
+        seen.note(answer);
+        assert!(!seen.found());
     }
 
     #[test]

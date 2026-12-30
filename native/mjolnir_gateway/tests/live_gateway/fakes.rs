@@ -337,6 +337,7 @@ struct Inner {
     refuse_validation: HashMap<String, String>,
     /// The authorization is valid from the start.
     authorized: HashSet<String>,
+    wildcard_authz: HashSet<String>,
     http_tokens: HashMap<String, String>,
     /// Every order may be placed.
     any_order: bool,
@@ -516,6 +517,12 @@ impl World {
 
     pub fn set_authorized(&self, name: &str) {
         self.lock().authorized.insert(name.to_owned());
+    }
+
+    /// The authorization of an order for this exact name says it is a
+    /// wildcard's.
+    pub fn answer_with_wildcard(&self, name: &str) {
+        self.lock().wildcard_authz.insert(name.to_owned());
     }
 
     pub fn set_http_token(&self, name: &str, token: &str) {
@@ -887,7 +894,7 @@ impl World {
                 // A wildcard is authorized through its base name.
                 let (value, wildcard) = match name.strip_prefix("*.") {
                     Some(rest) => (rest.to_owned(), true),
-                    None => (name.clone(), false),
+                    None => (name.clone(), self.lock().wildcard_authz.contains(&name)),
                 };
                 let (authorized, token) = {
                     let inner = self.lock();
@@ -897,14 +904,16 @@ impl World {
                     )
                 };
                 if authorized {
-                    return Response::json(
-                        200,
-                        serde_json::json!({
-                            "status": "valid",
-                            "identifier": {"type": "dns", "value": value},
-                            "challenges": [],
-                        }),
-                    );
+                    let mut authz = serde_json::json!({
+                        "status": "valid",
+                        "identifier": {"type": "dns", "value": value},
+                        "challenges": [],
+                    });
+                    // RFC 8555: present and true for a wildcard, else absent.
+                    if wildcard {
+                        authz["wildcard"] = true.into();
+                    }
+                    return Response::json(200, authz);
                 }
                 Response::json(
                     200,
