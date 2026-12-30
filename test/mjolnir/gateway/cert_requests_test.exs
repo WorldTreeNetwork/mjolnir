@@ -298,6 +298,43 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
 
       assert Sim.on_disk(sim) == [@a]
     end
+
+    # A system call that returns when the test says so.
+    defp hanging(to \\ self()) do
+      fn _ ->
+        ref = Process.monitor(to)
+        send(to, {:stuck, self()})
+
+        receive do
+          {:returns, result} -> result
+          # The test is over, and the reader must not stay for the next one.
+          {:DOWN, ^ref, _, _, _} -> {:error, :eio}
+        end
+      end
+    end
+
+    defp lost!(pid) do
+      ref = Process.monitor(pid)
+      Process.exit(pid, :kill)
+      assert_receive {:DOWN, ^ref, _, _, _}
+      wait_until(fn -> Process.whereis(CertRequests) not in [nil, pid] end)
+      Process.whereis(CertRequests)
+    end
+
+    test "answers a caller that waits less than the start takes", %{sim: sim} do
+      caller =
+        Task.async(fn ->
+          assert_receive {:stuck, reader}
+          answer = CertRequests.withdraw(@a, 5)
+          assert_raise RuntimeError, ~r/not read yet/, fn -> CertRequests.claim(@a) end
+          send(reader, {:returns, {:error, :enoent}})
+          answer
+        end)
+
+      Sim.start_requests!(sim, "", fs: [stat: hanging(caller.pid)], read_wait: 10_000)
+      assert Task.await(caller) == {:error, :unknown}
+      assert CertRequests.withdraw(@a, 5) == {:error, :not_requested}
+    end
   end
 
   # The nightly renewal is a call into the node and may come at any time.
@@ -1218,6 +1255,138 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
 
     defp reply([]), do: :ok
     defp reply(_), do: {:error, :eio}
+  end
+
+  # The file is without the name and a crash of the host could bring back the one
+  # with it. The process that knew so is lost.
+  describe "a process lost before the end of a withdrawal is durable [TC48]" do
+    defp still_claimed! do
+      assert CertRequests.claim(@a) == :withdrawing
+      status = CertRequests.status()
+      assert {@a, :withdrawing} in status.claimed
+      assert [{@a, _}] = status.withdrawing
+      assert status.durability == :owed
+      assert CertRequests.withdraw(@a, 100) == :pending
+      assert request(@a) == {:error, :withdrawal_in_progress}
+
+      assert Mjolnir.API.Certs.issue(@a, ops: renewal()) ==
+               {:error, {:name_has_certificate_request, :withdrawing}}
+
+      refute_received {:issued, _}
+    end
+
+    defp released! do
+      assert %{durability: :ok, withdrawing: [], claimed: []} = CertRequests.status()
+      assert {:ok, _} = Mjolnir.API.Certs.issue(@a, ops: renewal())
+      assert_received {:issued, @a}
+      assert CertRequests.withdraw(@a, 100) == {:error, :not_requested}
+    end
+
+    # Durable up to the last rewrite, and that one is renamed and not synced.
+    defp unsynced!(sim, broken) do
+      put_file!(sim, file([], [@a]))
+      calls = :counters.new(1, [])
+
+      sync_dir = fn _ ->
+        :counters.add(calls, 1, 1)
+        if :counters.get(calls, 1) == 1, do: :ok, else: Agent.get(broken, &reply(&1.now))
+      end
+
+      break(broken, :sync_dir)
+      pid = Sim.start_requests!(sim, [@a], fs: [sync_dir: sync_dir])
+      CertRequests.observe()
+      assert doc(sim)["withdrawing"] == []
+      pid
+    end
+
+    test "leaves the claim to the next one, until a sync works", %{sim: sim} do
+      broken = broken()
+
+      capture_log(fn ->
+        pid = unsynced!(sim, broken)
+        still_claimed!()
+        # Each of them tries the sync, and it fails.
+        pid = lost!(pid)
+        CertRequests.observe()
+        still_claimed!()
+        lost!(pid)
+        CertRequests.observe()
+        still_claimed!()
+      end)
+
+      Agent.update(broken, &%{&1 | now: []})
+      CertRequests.observe()
+      released!()
+    end
+
+    test "also when it is lost inside that sync", %{sim: sim} do
+      put_file!(sim, file([], [@a]))
+      test = self()
+      calls = :counters.new(1, [])
+
+      sync_dir = fn _ ->
+        :counters.add(calls, 1, 1)
+
+        case :counters.get(calls, 1) do
+          1 ->
+            :ok
+
+          2 ->
+            send(test, {:lost, self()})
+            Process.sleep(:infinity)
+
+          _ ->
+            if :persistent_term.get(test, true), do: {:error, :eio}, else: :ok
+        end
+      end
+
+      on_exit(fn -> :persistent_term.erase(test) end)
+
+      capture_log(fn ->
+        Sim.start_requests!(sim, [@a], fs: [sync_dir: sync_dir])
+        assert_receive {:lost, pid}
+        assert doc(sim)["withdrawing"] == []
+        lost!(pid)
+        CertRequests.observe()
+        still_claimed!()
+      end)
+
+      :persistent_term.put(test, false)
+      CertRequests.observe()
+      released!()
+    end
+
+    test "with a file that cannot be read, or is gone, in between", %{sim: sim} do
+      broken = broken()
+
+      capture_log(fn ->
+        pid = unsynced!(sim, broken)
+        good = bytes(sim)
+        File.write!(sim.path, "names: []")
+        pid = lost!(pid)
+        assert {:fault, _} = CertRequests.observe().state
+        assert CertRequests.claim(@a) == :withdrawing
+        File.write!(sim.path, good)
+        CertRequests.observe()
+        still_claimed!()
+
+        # Without the file the name is written as withdrawn once more, and that
+        # needs the evidence of the gateway again.
+        Sim.set(sim, reloads: :dropped)
+        File.rm!(sim.path)
+        lost!(pid)
+        CertRequests.observe()
+        assert %{"names" => [], "withdrawing" => [@a]} = doc(sim)
+        still_claimed!()
+        Agent.update(broken, &%{&1 | now: []})
+        CertRequests.observe()
+        assert CertRequests.claim(@a) == :withdrawing
+        Sim.load(sim)
+        CertRequests.observe()
+      end)
+
+      released!()
+    end
   end
 
   describe "a file that cannot be used" do

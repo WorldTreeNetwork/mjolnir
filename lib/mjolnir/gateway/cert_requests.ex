@@ -22,6 +22,10 @@ defmodule Mjolnir.Gateway.CertRequests do
   controller and publishes as it starts, so there is a value before anything the
   nightly renewal needs. Earlier than that they raise: nobody knows the claims.
 
+  What is published outlives the process, but not the controller. A process that
+  takes the place of a lost one goes on with the withdrawals whose last write is
+  not known to be durable.
+
   Editing the file by hand is not supported. What happens then is defined so that
   the process keeps running, and it is no evidence of a withdrawal.
   """
@@ -99,7 +103,7 @@ defmodule Mjolnir.Gateway.CertRequests do
 
   # What was published last, by this process or by the one before it.
   defp last,
-    do: :persistent_term.get(@published, %{claims: %{}})
+    do: :persistent_term.get(@published, %{claims: %{}, lasting: [], releasing: []})
 
   @doc false
   def forget, do: :persistent_term.erase(@published)
@@ -145,8 +149,9 @@ defmodule Mjolnir.Gateway.CertRequests do
 
     # The process can be busy with the gateway for longer than the wait. What it
     # published says whether the withdrawal lasts without an answer from it.
+    # Before the first publication nothing is known to last.
     case call({:withdraw, name, now() + wait}, wait) do
-      {:error, :unknown} = error -> if name in published().lasting, do: :pending, else: error
+      {:error, :unknown} = error -> if name in last().lasting, do: :pending, else: error
       answer -> answer
     end
   end
@@ -239,8 +244,9 @@ defmodule Mjolnir.Gateway.CertRequests do
       durability: :ok,
       # The names of `withdrawing` that a crash of the host does not undo.
       settled: [],
-      # Out of the file, and the write that took them out is not durable yet.
-      releasing: [],
+      # Out of the file, and the write that took them out is not durable yet. The
+      # process before this one can have been lost at that point.
+      releasing: last().releasing,
       outranked: [],
       lacks: %{},
       acknowledged: {:unknown, "not asked yet"},
@@ -539,7 +545,7 @@ defmodule Mjolnir.Gateway.CertRequests do
   end
 
   # No file, and this process has held none.
-  defp absent(state) do
+  defp absent(%{releasing: []} = state) do
     if unused?(state) do
       Logger.info("Gateway.CertRequests: dormant, there is no #{state.path}")
       with {timer, _} <- state.timer, do: Process.cancel_timer(timer)
@@ -547,6 +553,14 @@ defmodule Mjolnir.Gateway.CertRequests do
     else
       publish(%{state | mode: :active, fault: nil})
     end
+  end
+
+  # The file without these names is gone too. They are written as withdrawals
+  # again, and end as such.
+  defp absent(state) do
+    Logger.error("Gateway.CertRequests: #{state.path} is gone; its withdrawals are written again")
+    state = %{state | mode: :active, fault: nil}
+    write_again(state, %{state.doc | withdrawing: state.releasing})
   end
 
   # Until this write is done the held bytes may be ones an earlier load has read.
@@ -715,9 +729,11 @@ defmodule Mjolnir.Gateway.CertRequests do
     if durable?(state) do
       doc = %{state.doc | withdrawing: state.doc.withdrawing -- names}
 
-      case write(%{state | releasing: state.releasing ++ names}, doc) do
+      # Published first: a process that is lost after the rename leaves its
+      # successor only this to tell that the names are not released.
+      case write(publish(%{state | releasing: state.releasing ++ names}), doc) do
         # The names stay in the list and the next observation tries again.
-        {:error, _} -> state
+        {:error, _} -> publish(state)
         {_, state} -> state
       end
     else
@@ -803,7 +819,13 @@ defmodule Mjolnir.Gateway.CertRequests do
   end
 
   defp put(state, claims) do
-    value = %{allow: state.allow, claims: claims, lasting: lasting(state)}
+    value = %{
+      allow: state.allow,
+      claims: claims,
+      lasting: lasting(state),
+      releasing: state.releasing
+    }
+
     :persistent_term.put(@published, value)
     state
   end
