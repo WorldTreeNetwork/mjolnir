@@ -1412,8 +1412,9 @@ impl<N: Network> Worker<'_, N> {
     /// Decide again with the newest configuration and the record, and write
     /// down that the attempt exists. It ends with the attempt on disk or with
     /// nothing done.
-    // In a test the disk can be slow, and time has to pass inside the section.
-    #[cfg_attr(test, allow(clippy::await_holding_lock))]
+    // The section never yields while it holds the lock, but in a test: there
+    // the disk can be slow, and time has to pass inside the section.
+    #[allow(clippy::await_holding_lock)]
     async fn start_section(
         &mut self,
         prepared: &Prepared,
