@@ -1357,6 +1357,9 @@ fn tg37_attempts_are_numbered_and_forgotten_with_the_process() {
     let one = wait_attempt(&gw, &sock, S1, "failed");
     let two = wait_attempt(&gw, &sock, S2, "failed");
     assert_eq!((&one["seq"], &two["seq"]), (&json!(1), &json!(2)));
+    // The attempt is over before its turn is, and the state says `running`
+    // until then.
+    wait_state(&gw, &sock, S2, "waiting");
     let before = report(&sock, None);
     assert_eq!(before["issuer"]["attempt_seq"], 2);
     {

@@ -976,7 +976,11 @@ impl Env {
             // The build directory may be closed to that user.
             let copy = self.dir().join("mjolnir-gateway");
             if !copy.exists() {
-                std::fs::copy(bin(), &copy).expect("copy the gateway");
+                // Copied by a child. A write descriptor of this process would
+                // be inherited by whatever another test starts at that moment,
+                // and a file open for writing cannot be executed.
+                let copied = Command::new("cp").arg(bin()).arg(&copy).status();
+                assert!(copied.expect("run cp").success(), "copy the gateway");
             }
             give_to(self.dir(), uid, gid);
             command = self.command_of(&copy);
