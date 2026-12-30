@@ -1981,6 +1981,8 @@ async fn reload_from_disk(live: &mut PublishState) {
         };
         match reload {
             Ok(loaded) => {
+                // The base files are read, and the requests file is not.
+                mjolnir_gateway::hooks::gate("reload:base_read");
                 let next = store_catalog_from(Some(previous.as_ref()), &loaded, &state_dir);
                 let requests = mjolnir_gateway::requests::read_live(
                     &mjolnir_gateway::requests::path_beside(&config_path),

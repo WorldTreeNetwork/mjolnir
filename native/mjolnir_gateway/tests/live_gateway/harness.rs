@@ -756,6 +756,8 @@ pub struct Env {
     /// Stops the issuer, on a socket of its own.
     pub issue_gate: Option<Gate>,
     pub extra_env: Vec<(String, String)>,
+    /// Start this binary, and not the one under test.
+    pub program: Option<PathBuf>,
     /// Take the CA's address from the configuration alone.
     pub directory_from_file: bool,
     /// Run the gateway as this user and group. The test must be root.
@@ -787,6 +789,7 @@ impl Env {
             gate: None,
             issue_gate: None,
             extra_env: Vec::new(),
+            program: None,
             directory_from_file: false,
             run_as: None,
             static_cert,
@@ -912,7 +915,7 @@ impl Env {
     }
 
     pub fn command(&self) -> Command {
-        self.command_of(bin())
+        self.command_of(self.program.as_deref().unwrap_or(bin()))
     }
 
     fn command_of(&self, program: &Path) -> Command {

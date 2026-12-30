@@ -735,6 +735,186 @@ fn tg72_a_turn_for_a_request_ends_when_the_configuration_takes_the_name() {
     env.finish();
 }
 
+/// The issuer is held between its choice of a name and the begin of the turn,
+/// and another configuration is handed over.
+#[test]
+fn tg78_a_choice_made_before_a_hand_over_begins_nothing() {
+    let name = "example.com";
+    let chosen = |env: &Env| {
+        let seen = env.issue_gate().seen();
+        seen.iter().filter(|step| *step == "turn:chosen").count()
+    };
+    let untouched = |env: &Env, sock: &Path| {
+        assert_eq!(env.world.events(), Vec::<Ev>::new());
+        assert_eq!(attempt(env, name), None);
+        assert_eq!(report(sock, None)["issuer"]["attempt_seq"], 0);
+        let began = |step: &String| step == "turn:began";
+        assert!(!env.issue_gate().seen().iter().any(began));
+    };
+    for next in ["requested", "withdrawn", "gone"] {
+        let (mut env, sock, _dir) = shop();
+        env = env.with_issue_gate();
+        env.world.allow_orders(name, u32::from(next != "gone"));
+        env.world.hold(Stage::CertFetch, name);
+        env.write_config(&site(&env, "http-01", "", ""));
+        env.request(&[name]);
+        env.issue_gate().hold("turn:chosen");
+        let gw = start(&env);
+        env.issue_gate().wait_at("turn:chosen");
+        if next == "gone" {
+            env.write_config(&only_requests(&env).replace("example.com", "other.example"));
+        }
+        let digest = match next {
+            "requested" => env.request(&[name]),
+            _ => env.request(&[]),
+        };
+        reload_all(&gw);
+        let force = report(&sock, None)["requests"]["in_force"].clone();
+        assert_eq!(force["sha256"], digest);
+        if next == "gone" {
+            assert_eq!(wanted(&sock, name), Value::Null);
+            env.issue_gate().pass("turn:chosen");
+            settle(&env);
+            assert_eq!(wanted(&sock, name), Value::Null);
+            untouched(&env, &sock);
+            env.finish();
+            continue;
+        }
+        // The old choice goes on, and comes to nothing. The next one is held.
+        env.issue_gate().release();
+        assert!(eventually(WAIT, || chosen(&env) == 2), "{next}");
+        untouched(&env, &sock);
+        let row = wanted(&sock, name);
+        assert_eq!(row["state"], "due", "{next}: {row}");
+        assert_eq!(row["declared_by"], "domain", "{next}: {row}");
+        assert_eq!(row["issuer"], "http-01", "{next}: {row}");
+        env.issue_gate().pass("turn:chosen");
+        env.world.wait_held(Stage::CertFetch, name);
+        assert_eq!(wanted(&sock, name)["state"], "running", "{next}");
+        env.world.release(Stage::CertFetch, name);
+        issued(&env, name, 1);
+        env.finish();
+    }
+}
+
+/// The gateway starts on the files of a withdrawal, with the attempt record of
+/// an order that an earlier process left behind.
+#[test]
+fn tg78_a_leftover_record_starts_nothing_after_a_restart() {
+    let (mut env, sock, _dir) = shop();
+    env.timing.pass = 200;
+    let name = "example.com";
+    env.write_config(&only_requests(&env).replace("example.com", "other.example"));
+    let doc = json!({"version": 1, "write": "7".repeat(32), "names": [], "withdrawing": [name]});
+    std::fs::write(env.requests_path(), doc.to_string()).unwrap();
+    own(&env, name, "http-01");
+    let until = now_unix() + 3;
+    let record = json!({"next_permitted_unix": until, "backoff_secs": 3600});
+    std::fs::write(attempt_path(&env, name), record.to_string()).unwrap();
+    let gw = start(&env);
+    assert_eq!(report(&sock, None)["requests"]["in_force"]["count"], 0);
+    // Past the end of the wait, over several passes and a reload.
+    while now_unix() <= until + 1 {
+        assert_eq!(wanted(&sock, name), Value::Null);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    reload_all(&gw);
+    settle(&env);
+    assert_eq!(wanted(&sock, name), Value::Null);
+    assert_eq!(env.world.events(), Vec::<Ev>::new());
+    assert_eq!(attempt(&env, name), Some((until, 3600)));
+    env.finish();
+}
+
+/// The gate between the two reads of a load, for the split read of TR12: a
+/// load that has the old base files hands over the new requests file.
+#[test]
+fn tg78_a_load_can_be_held_between_its_two_reads() {
+    let (mut env, sock, _dir) = shop();
+    env = env.with_gate();
+    let name = "example.com";
+    env.world.allow_orders(name, 1);
+    env.write_config(&only_requests(&env));
+    env.request(&[name]);
+    let gw = start(&env);
+    assert_eq!(wanted(&sock, name)["state"], "reserved");
+    env.gate().hold("reload:base_read");
+    let before = handovers(&gw).len();
+    gw.hup();
+    env.gate().wait_at("reload:base_read");
+    env.write_config(&site(&env, "http-01", "", ""));
+    let digest = env.request(&[]);
+    env.gate().pass("reload:base_read");
+    assert!(eventually(WAIT, || handovers(&gw).len() > before));
+    let force = report(&sock, None)["requests"]["in_force"].clone();
+    assert_eq!(force["sha256"], digest);
+    assert_eq!(wanted(&sock, name)["state"], "reserved");
+    settle(&env);
+    assert_eq!(orders(&env).len(), 0);
+    // The next load has the owner.
+    reload_all(&gw);
+    issued(&env, name, 1);
+    env.finish();
+}
+
+/// A turn that sent nothing leaves `backoff_secs: 0`. A gateway that starts on
+/// that record keeps its wait, and then orders with an hour to back off.
+/// `MJOLNIR_TEST_SAVED_GATEWAY` names the binary a rollback restores; without
+/// it the binary under test starts on its own record.
+#[test]
+fn tg54_a_gateway_starts_on_the_record_of_a_turn_that_sent_nothing() {
+    let (mut env, sock, _dir) = shop();
+    env = env.with_issue_gate();
+    env.world.allow_any_order();
+    env.write_config(&site(&env, "none", "", &pinned(&[S1])));
+    env.issue_gate().hold("start:written");
+    let mut gw = start(&env);
+    // Each pause is longer than the record has allowed for since the last.
+    for (nth, pause) in [1_300, 3_000, 5_000].into_iter().enumerate() {
+        let came = || {
+            let seen = env.issue_gate().seen();
+            seen.iter().filter(|step| *step == "start:written").count() > nth
+        };
+        assert!(eventually(WAIT, came), "write {nth}");
+        std::thread::sleep(Duration::from_millis(pause));
+        env.issue_gate().release();
+    }
+    let last = wait_attempt(&gw, &sock, S1, "failed");
+    assert_eq!(
+        (&last["kind"], &last["seq"]),
+        (&json!("store"), &Value::Null)
+    );
+    assert_eq!(orders(&env).len(), 0);
+    gw.kill();
+    let (until, backoff) = attempt(&env, S1).unwrap();
+    assert_eq!(backoff, 0);
+    let left = until - now_unix();
+    assert!((3_500..=3_605).contains(&left), "{left}");
+
+    let saved = std::env::var_os("MJOLNIR_TEST_SAVED_GATEWAY").map(PathBuf::from);
+    println!("second gateway: {saved:?}");
+    env.program = saved;
+    env.issue_gate = None;
+    env.world.set_order_error(S1, 400, None);
+    let mut gw = env.start();
+    settle(&env);
+    assert_eq!(orders(&env).len(), 0, "the wait was not kept");
+    assert_eq!(attempt(&env, S1), Some((until, 0)));
+    gw.kill();
+    // The wait is over, as time would have it.
+    let over = json!({"next_permitted_unix": now_unix() - 1, "backoff_secs": 0});
+    std::fs::write(attempt_path(&env, S1), over.to_string()).unwrap();
+    let _gw = env.start();
+    assert!(eventually(WAIT, || orders(&env).len() == 1));
+    settle(&env);
+    let (until, backoff) = attempt(&env, S1).unwrap();
+    assert_eq!(backoff, 3_600);
+    let left = until - now_unix();
+    assert!((3_500..=3_605).contains(&left), "{left}");
+    assert_eq!(orders(&env).len(), 1);
+    env.finish();
+}
+
 #[test]
 fn tg08_a_file_that_is_not_json_stops_neither_a_start_nor_a_reload() {
     let (env, sock, _dir) = shop();

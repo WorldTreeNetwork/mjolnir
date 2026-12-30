@@ -202,6 +202,8 @@ struct Shared {
     state: Arc<ArcSwap<State>>,
     /// What handshakes are answered from. The issuer only reads it.
     served: Arc<ArcSwap<Catalog>>,
+    #[cfg(test)]
+    history: tests::History,
 }
 
 /// What the issuer works from between two looks at `current`.
@@ -226,7 +228,10 @@ impl Shared {
         let _editing = self.editing.lock().unwrap_or_else(|e| e.into_inner());
         let mut next = State::clone(&self.state.load());
         change(&mut next);
-        self.state.store(Arc::new(next));
+        let next = Arc::new(next);
+        #[cfg(test)]
+        self.history.published(&next);
+        self.state.store(next);
     }
 
     fn view(&self) -> View {
@@ -384,6 +389,8 @@ pub fn prepare(
         editing: Mutex::new(()),
         state: Arc::new(ArcSwap::from_pointee(state)),
         served,
+        #[cfg(test)]
+        history: Default::default(),
     });
     let (wake, woken) = watch::channel(());
     (
@@ -886,11 +893,18 @@ impl<N: Network> Worker<'_, N> {
                     .min(longest);
             };
             let name = candidates[chosen].name.clone();
+            crate::hooks::issue_gate("turn:chosen");
+            #[cfg(test)]
+            self.memory.trace.disk("chosen").await;
             if !self.begin_turn(&view, &name) {
                 continue;
             }
             self.memory.sched.take(&name);
+            #[cfg(test)]
+            self.began(&name);
             self.turn(view, &name).await;
+            #[cfg(test)]
+            self.shared.history.ended();
         }
     }
 

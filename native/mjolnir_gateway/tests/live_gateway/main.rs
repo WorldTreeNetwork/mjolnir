@@ -616,7 +616,12 @@ fn t05_marker_after_boot_a_changed_reload_and_an_unchanged_reload() {
     wait_reload_done(&env, 2);
     assert_eq!(
         steps_of_reload(&env, 2),
-        ["reload:start", "reload:built", "reload:done"],
+        [
+            "reload:start",
+            "reload:base_read",
+            "reload:built",
+            "reload:done"
+        ],
         "an unchanged reload went through the marker steps"
     );
     let after = std::fs::metadata(&path).unwrap();

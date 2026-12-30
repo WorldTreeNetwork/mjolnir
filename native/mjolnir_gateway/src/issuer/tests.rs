@@ -10,6 +10,7 @@ use crate::acme::AccountFail;
 use crate::cloudflare::ZoneId;
 use crate::declare::{Base, Certificates, Yielded};
 use crate::requests::Accepted;
+use crate::schedule::PLACES;
 
 const SEC: Duration = Duration::from_secs(1);
 const MIN: Duration = Duration::from_secs(60);
@@ -21,6 +22,8 @@ const HOUR: Duration = Duration::from_secs(3600);
 pub(super) enum What {
     /// A choice, with its round. `None` ends the pass.
     Chose(u64, Option<String>),
+    /// The turn of a choice began, in this round.
+    Began(u64, String),
     /// The authority record was read in a turn.
     Looked(String),
     Attempt(String),
@@ -102,6 +105,9 @@ impl Trace {
             .map(|(at, round, _)| (at, round))
             .collect()
     }
+    fn began_of(&self, name: &str) -> Vec<At> {
+        self.times(|what| matches!(what, What::Began(_, who) if who == name))
+    }
     fn attempts(&self) -> Vec<(At, String)> {
         self.all()
             .into_iter()
@@ -120,12 +126,51 @@ impl Trace {
     /// The rule every run keeps: no name has two turns in one round.
     fn one_turn_per_round(&self) {
         let mut seen = std::collections::HashSet::new();
-        for (at, round, name) in self.turns() {
+        for (at, what) in self.all() {
+            let What::Began(round, name) = what else {
+                continue;
+            };
             assert!(
                 seen.insert((round, name.clone())),
                 "{name} had a second turn in round {round}, at {at:?}"
             );
         }
+    }
+}
+
+/// Every state the issuer published, once a test asks for it, and where the
+/// turns lie between them. An answer of the socket is made from one of these.
+#[derive(Default)]
+pub(super) struct History(Mutex<Option<Vec<Past>>>);
+
+#[derive(Clone)]
+enum Past {
+    State(Arc<State>),
+    /// The state before this one is the first of a turn of this name.
+    Began(String),
+    Ended,
+}
+
+impl History {
+    fn push(&self, past: Past) {
+        if let Some(all) = self.0.lock().unwrap().as_mut() {
+            all.push(past);
+        }
+    }
+    pub(super) fn published(&self, state: &Arc<State>) {
+        self.push(Past::State(Arc::clone(state)));
+    }
+    pub(super) fn ended(&self) {
+        self.push(Past::Ended);
+    }
+}
+
+impl<N: Network> Worker<'_, N> {
+    pub(super) fn began(&self, name: &str) {
+        let (at, round) = (self.memory.clock.at(), self.memory.sched.round());
+        let what = What::Began(round, name.to_owned());
+        self.memory.trace.push(at, what);
+        self.shared.history.push(Past::Began(name.to_owned()));
     }
 }
 
@@ -296,6 +341,12 @@ struct Cfg {
     dns: Vec<String>,
     base: Vec<String>,
     requests: Vec<String>,
+    /// Which write of the requests file it is. The digest names it.
+    write: u64,
+    /// The apex says `dns-01` in place of `http-01`.
+    dns_apex: bool,
+    /// There is no pin, so what the apex says about DNS-01 counts.
+    no_pin: bool,
     email: String,
     directory_url: String,
     off: bool,
@@ -342,10 +393,17 @@ fn snapshot_of(root: &Path, cfg: &Cfg, budget: Duration) -> Snapshot {
         })
         .collect();
     let base = Base::new(
-        Some(&cfg.dns),
+        (!cfg.no_pin).then_some(cfg.dns.as_slice()),
         &[],
         &yielded,
-        &[("op.example".into(), Certificates::Http01)],
+        &[(
+            "op.example".into(),
+            if cfg.dns_apex {
+                Certificates::Dns01
+            } else {
+                Certificates::Http01
+            },
+        )],
     );
     Snapshot {
         enabled: !cfg.off,
@@ -355,7 +413,7 @@ fn snapshot_of(root: &Path, cfg: &Cfg, budget: Duration) -> Snapshot {
         token_file: Some(root.join("token")),
         declared: Declared::shared(&base, &cfg.requests),
         requests: Arc::new(InForce::File(Accepted {
-            sha256: "0".repeat(64),
+            sha256: digest_of(cfg.write),
             names: cfg.requests.clone(),
             skipped: 0,
             over_limit: 0,
@@ -370,6 +428,10 @@ fn snapshot_of(root: &Path, cfg: &Cfg, budget: Duration) -> Snapshot {
         account_retry: ACCOUNT_RETRY,
         local_retry: LOCAL_RETRY,
     }
+}
+
+fn digest_of(write: u64) -> String {
+    format!("{write:064x}")
 }
 
 /// A turn that uses up its five minutes. The last ten seconds of a budget are
@@ -520,6 +582,96 @@ impl Rig {
 
     fn name_state(&self, name: &str) -> NameState {
         self.state().names[name].clone()
+    }
+
+    /// Keep every state from here on.
+    fn watched(self) -> Self {
+        let first = Past::State(self.state());
+        *self.shared.history.0.lock().unwrap() = Some(vec![first]);
+        self
+    }
+
+    /// The whole answer of the socket for this state.
+    fn answer(&self, state: Arc<State>) -> serde_json::Value {
+        let view = crate::certificates::View {
+            catalog: Arc::clone(&self.shared.served),
+            issuer: Arc::new(ArcSwap::new(state)),
+            tls: true,
+            quic: false,
+            store: self.acme(),
+        };
+        let line =
+            crate::certificates::answer(&view, "i", None, self.clock.wall(), 1 << 20).unwrap();
+        serde_json::from_slice(&line).unwrap()
+    }
+
+    /// The name's entry in an answer, in words: who declares it, the method
+    /// and the state. `-` when it has none.
+    fn entry_in(&self, state: Arc<State>, name: &str) -> String {
+        let answer = self.answer(state);
+        let rows = answer["wanted"].as_array().unwrap();
+        let mut rows = rows.iter().filter(|row| row["name"] == name);
+        let Some(row) = rows.next() else {
+            return "-".into();
+        };
+        assert!(rows.next().is_none(), "{name} has two entries");
+        ["declared_by", "issuer", "state"]
+            .map(|key| row[key].as_str().unwrap_or("null"))
+            .join(" ")
+    }
+
+    fn entry(&self, name: &str) -> String {
+        self.entry_in(self.state(), name)
+    }
+
+    /// What the answers said of the name over the whole run, each once in a
+    /// row. On the way every state is held against the two properties that
+    /// `base_held` rests on (D4, task G14): a turn begins only where the
+    /// answer before it declared the name with an issuer, and from its begin
+    /// to its end no answer is without it, or gives it another origin.
+    fn story(&self, name: &str) -> Vec<String> {
+        let history = self.shared.history.0.lock().unwrap().clone();
+        let mut entries: Vec<String> = Vec::new();
+        let mut turn: Option<bool> = None;
+        let by_request = |entry: &str| entry.starts_with("request ");
+        for past in history.expect("this rig is watched") {
+            match past {
+                Past::State(state) => {
+                    let entry = self.entry_in(state, name);
+                    if let Some(origin) = turn {
+                        assert!(entry.ends_with(" running"), "in a turn: {entry}");
+                        assert_eq!(by_request(&entry), origin, "in a turn: {entry}");
+                    }
+                    entries.push(entry);
+                }
+                Past::Began(who) => {
+                    assert_eq!(who, name);
+                    let [.., before, first] = entries.as_slice() else {
+                        panic!("a turn before any answer")
+                    };
+                    assert!(first.ends_with(" running"), "a turn began: {first}");
+                    assert!(
+                        before.contains(" http-01 ") || before.contains(" dns-01 "),
+                        "a turn began after an answer that said: {before}"
+                    );
+                    turn = Some(by_request(first));
+                }
+                Past::Ended => turn = None,
+            }
+        }
+        entries.dedup();
+        entries
+    }
+
+    /// The name was not ordered and nothing says that it was.
+    fn untouched(&self, name: &str) {
+        assert!(self.trace.began_of(name).is_empty());
+        assert!(self.trace.attempts_of(name).is_empty());
+        let network = |what: &What| matches!(what, What::Account | What::Zone(_) | What::Order(_));
+        assert!(self.trace.times(network).is_empty());
+        assert_eq!(self.state().attempt_seq, 0);
+        let record = store::read_attempt(&self.acme(), name);
+        assert!(matches!(record, AttemptRead::Absent), "{record:?}");
     }
 
     fn unix(&self, at: Duration) -> u64 {
@@ -3186,3 +3338,273 @@ clock_test!(
         assert_eq!(rig.name_state(name).last_attempt.unwrap().state, "stored");
     }
 );
+
+// ── What the end of a claim rests on (D4, tasks G14 and TG78) ────────────────
+
+const N: &str = "n.op.example";
+
+/// N is due, requested, and declared by the apex.
+fn owned_twice() -> Cfg {
+    cfg(&names(&[N]), &names(&[N]))
+}
+
+clock_test!(tg78_a_choice_under_a_kept_declaration_begins_and_shows, {
+    let rig = Rig::new(owned_twice())
+        .orders(|_, _| (2 * MIN, Out::Good))
+        .watched();
+    // The first choice is held over the hand-over, the second one after it.
+    rig.trace.slow("chosen", MIN);
+    rig.trace.slow("chosen", MIN);
+    rig.run(
+        10 * MIN,
+        vec![
+            event(30 * SEC, |rig| {
+                rig.reload(|cfg| {
+                    cfg.requests.clear();
+                    cfg.write = 7;
+                })
+            }),
+            event(90 * SEC, |rig| {
+                // The answer that has to release nothing: the new bytes, and
+                // an idle entry, while the choice is made already.
+                assert_eq!(rig.trace.turns_of(N).len(), 2);
+                let force = &rig.answer(rig.state())["requests"]["in_force"];
+                assert_eq!(force["sha256"], digest_of(7));
+                assert_eq!(rig.entry(N), "domain http-01 due");
+                rig.untouched(N);
+            }),
+            event(3 * MIN, |rig| {
+                assert_eq!(rig.trace.began_of(N), [2 * MIN]);
+                assert_eq!(rig.trace.attempts_of(N), [2 * MIN]);
+                assert_eq!(rig.entry(N), "domain http-01 running");
+            }),
+        ],
+    )
+    .await;
+    let story = rig.story(N);
+    let words = ["due", "running", "ok"].map(|state| format!("domain http-01 {state}"));
+    assert_eq!(story, words);
+});
+
+clock_test!(tg78_a_choice_begins_nothing_once_the_declaration_is_gone, {
+    let rig = Rig::new(owned_twice()).watched();
+    rig.trace.slow("chosen", MIN);
+    rig.run(
+        3 * HOUR,
+        vec![
+            event(30 * SEC, |rig| {
+                rig.reload(|cfg| {
+                    cfg.base.clear();
+                    cfg.requests.clear();
+                    cfg.write = 7;
+                })
+            }),
+            event(45 * SEC, |rig| assert_eq!(rig.entry(N), "-")),
+        ],
+    )
+    .await;
+    rig.untouched(N);
+    assert_eq!(rig.story(N), ["domain http-01 due", "-"]);
+});
+
+clock_test!(tg78_a_turn_shows_until_it_ends_without_a_declaration, {
+    let rig = Rig::new(cfg(&names(&[N]), &[]))
+        .orders(|_, _| (2 * MIN, Out::Good))
+        .watched();
+    rig.run(
+        10 * MIN,
+        vec![
+            event(MIN, |rig| rig.reload(|cfg| cfg.base.clear())),
+            event(2 * MIN - SEC, |rig| {
+                assert!(rig.state().declared.get(N).is_none());
+                assert_eq!(rig.entry(N), "domain http-01 running");
+            }),
+            event(2 * MIN + SEC, |rig| assert_eq!(rig.entry(N), "-")),
+        ],
+    )
+    .await;
+    assert_eq!(
+        rig.story(N),
+        ["domain http-01 due", "domain http-01 running", "-"]
+    );
+    assert_eq!(rig.trace.began_of(N).len(), 1);
+    assert!(!store::bundle_path(&rig.acme(), N).exists());
+    let memory = rig.memory.borrow();
+    assert_eq!(memory.as_ref().unwrap().states[N], "superseded");
+});
+
+clock_test!(
+    tg78_a_stale_choice_begins_nothing_though_the_name_is_declared,
+    {
+        let rig = Rig::new(owned_twice())
+            .orders(|_, _| (2 * MIN, Out::Good))
+            .watched();
+        rig.trace.slow("chosen", MIN);
+        rig.trace.slow("chosen", MIN);
+        rig.run(
+            10 * MIN,
+            vec![
+                // The same names, in another write of the file.
+                event(30 * SEC, |rig| rig.reload(|cfg| cfg.write = 7)),
+                event(90 * SEC, |rig| {
+                    // The first choice went on at 60 seconds. This is the second.
+                    assert_eq!(rig.trace.turns_of(N).len(), 2);
+                    rig.untouched(N);
+                    assert_eq!(rig.entry(N), "domain http-01 due");
+                }),
+            ],
+        )
+        .await;
+        assert_eq!(rig.trace.began_of(N), [2 * MIN]);
+        assert_eq!(rig.trace.attempts_of(N), [2 * MIN]);
+        rig.story(N);
+    }
+);
+
+clock_test!(tg78_a_turn_shows_through_a_change_of_its_method, {
+    let rig = Rig::new(Cfg {
+        base: names(&[N]),
+        no_pin: true,
+        ..Cfg::default()
+    })
+    .accounts(|_| (MIN, None))
+    .zones(|_, _| (MIN, Look::Seen))
+    .orders(|_, _| (2 * MIN, Out::Good))
+    .watched();
+    rig.run(
+        10 * MIN,
+        vec![
+            event(30 * SEC, |rig| rig.reload(|cfg| cfg.dns_apex = true)),
+            event(90 * SEC, |rig| {
+                // The same turn, and it is in its preparation for DNS-01.
+                assert_eq!(rig.trace.began_of(N), [Duration::ZERO]);
+                let zones = rig.trace.times(|what| matches!(what, What::Zone(_)));
+                assert_eq!(zones, [MIN]);
+                assert!(rig.trace.attempts().is_empty());
+                assert!(rig.entry(N).ends_with(" running"));
+            }),
+            event(3 * MIN, |rig| {
+                assert_eq!(rig.trace.attempts_of(N), [2 * MIN]);
+                assert_eq!(rig.entry(N), "domain dns-01 running");
+                rig.reload(|cfg| cfg.base.clear());
+            }),
+            event(4 * MIN - SEC, |rig| {
+                assert_eq!(rig.entry(N), "domain dns-01 running")
+            }),
+        ],
+    )
+    .await;
+    assert_eq!(
+        rig.story(N),
+        [
+            "domain http-01 due",
+            "domain http-01 running",
+            "domain dns-01 running",
+            "-"
+        ]
+    );
+    assert_eq!(rig.trace.began_of(N).len(), 1);
+    assert!(!store::bundle_path(&rig.acme(), N).exists());
+});
+
+clock_test!(tg78_a_record_on_disk_is_no_reason_for_a_turn, {
+    // The process ends with the order open, and the next one starts on the
+    // files of the withdrawal.
+    let rig = Rig::new(owned_twice()).orders(|_, _| (HOUR, Out::Good));
+    rig.run(MIN, vec![]).await;
+    assert_eq!(rig.trace.attempts_of(N).len(), 1);
+    *rig.cfg.borrow_mut() = Cfg {
+        write: 7,
+        ..Cfg::default()
+    };
+    let next = rig.restarted().watched();
+    let wait = next.wait_of(N).unwrap();
+    assert!(wait > 50 * MIN);
+    next.run(wait + 13 * HOUR, vec![]).await;
+    assert!(next.trace.choices().len() > 1, "a pass after the wait");
+    assert!(next.trace.turns_of(N).is_empty());
+    assert!(next.trace.began_of(N).is_empty());
+    let network = |what: &What| matches!(what, What::Account | What::Zone(_) | What::Order(_));
+    assert!(next.trace.times(network).is_empty());
+    assert_eq!(next.story(N), ["-"]);
+});
+
+// The other ways a turn can come late: the account waits, the allowance is
+// used up, the issuer itself was started again. None of them keeps a name that
+// nothing declares any more.
+clock_test!(tg78_nothing_that_waited_starts_for_a_name_that_is_gone, {
+    let hour = |_| (Duration::ZERO, Some((FailKind::RateLimited, true, None)));
+    let rig = Rig::new(cfg(&names(&[N]), &[])).accounts(hour).watched();
+    rig.run(
+        6 * HOUR,
+        vec![event(30 * MIN, |rig| {
+            assert!(rig.state().account.is_some());
+            rig.reload(|cfg| cfg.base.clear());
+        })],
+    )
+    .await;
+    assert_eq!(rig.trace.began_of(N).len(), 1);
+    assert_eq!(rig.story(N).last().unwrap(), "-");
+
+    let mut requests = many("n", PLACES);
+    requests.push(N.into());
+    let rig = Rig::new(cfg(&[], &requests));
+    rig.run(
+        3 * HOUR,
+        vec![event(30 * MIN, |rig| {
+            assert_eq!(rig.name_state(N).state, "deferred");
+            rig.reload(|cfg| drop(cfg.requests.pop()));
+        })],
+    )
+    .await;
+    assert_eq!(rig.trace.attempts().len(), PLACES);
+    assert!(rig.trace.turns_of(N).is_empty());
+
+    // The loop is dropped in the middle of an order, as after a panic, and
+    // the declaration goes away before it is up again.
+    let rig = Rig::new(cfg(&names(&[N]), &[]))
+        .orders(|_, _| (2 * MIN, Out::Good))
+        .watched();
+    rig.run(MIN, vec![]).await;
+    rig.reload(|cfg| cfg.base.clear());
+    assert_eq!(rig.entry(N), "domain http-01 running");
+    rig.run(5 * HOUR, vec![]).await;
+    assert_eq!(rig.trace.began_of(N).len(), 1);
+    assert_eq!(rig.entry(N), "-");
+});
+
+// Three writes were too slow, and before the record is put right the process
+// ends, or the disk refuses it. The record that stays is a failed attempt's:
+// the wait is the one it says, and the attempt after it backs off once more.
+clock_test!(tg54_a_wait_that_was_not_put_right_counts_as_one_failure, {
+    let name = "a.op.example";
+    for killed in [true, false] {
+        let rig = Rig::new(Cfg {
+            dns: names(&[name]),
+            ..Cfg::default()
+        });
+        for takes in [2 * SEC, 5 * SEC, 9 * SEC] {
+            rig.trace.slow("written", takes);
+        }
+        let rig = if killed {
+            rig.run(15 * SEC, vec![]).await;
+            rig.restarted()
+        } else {
+            let refuse = |_: &Rig| store::fault::plant_once("rename", "attempt.json");
+            rig.run(MIN, vec![event(15 * SEC, refuse)]).await;
+            assert_eq!(store::fault::left(), 0);
+            rig
+        };
+        assert!(rig.trace.attempts().is_empty());
+        let AttemptRead::Present(record) = store::read_attempt(&rig.acme(), name) else {
+            panic!("no record")
+        };
+        assert_eq!(record.backoff_secs, 3600, "killed: {killed}");
+        let wait = rig.wait_of(name).unwrap();
+        within_a_minute(wait + if killed { 15 * SEC } else { Duration::ZERO }, HOUR);
+        let rig = rig.orders(|_, _| (Duration::ZERO, Out::Fail(FailKind::Validation, None)));
+        rig.run(wait + MIN, vec![]).await;
+        assert_eq!(rig.trace.attempts_of(name), [wait], "killed: {killed}");
+        within_a_minute(rig.wait_of(name).unwrap() - wait, 2 * HOUR);
+    }
+});
