@@ -60,6 +60,10 @@ defmodule Mjolnir.Gateway.CertRequests do
   @read_wait 5_000
   @reader __MODULE__.Reader
 
+  # How long a renewal waits for the first value of this VM: the look, and as
+  # long again for what the application starts before it.
+  @first_wait 2 * @read_wait
+
   @intervals %{
     # After an agreement is first seen, and from then on.
     again: 5_000,
@@ -81,6 +85,8 @@ defmodule Mjolnir.Gateway.CertRequests do
           :not_listed
           | :unreadable
           | :unwritable
+          | :unconfirmed
+          | :not_updated
           | :uncertain
           | :unknown
           | :unresolved
@@ -124,6 +130,37 @@ defmodule Mjolnir.Gateway.CertRequests do
     with %{state: {:unresolved, reason}} <- last(), do: reason, else: (_ -> nil)
   end
 
+  @doc """
+  All claims as one value, `%{name => :requested | :withdrawing}`, or
+  `{:unresolved, reason}`.
+
+  Where this VM has published no value yet, it waits for one, for up to `wait`
+  milliseconds. Only the value itself is looked at. That is for the renewal,
+  which can be called while the application starts and has no second try. After
+  the first publication there is always a value, and nothing waits.
+  """
+  @spec claims(non_neg_integer()) ::
+          %{String.t() => :requested | :withdrawing} | {:unresolved, reason()}
+  def claims(wait \\ @first_wait) do
+    await_first(now() + wait)
+
+    case last() do
+      %{state: {:unresolved, _} = unresolved} -> unresolved
+      %{claims: claims} -> claims
+    end
+  end
+
+  defp await_first(until) do
+    left = until - now()
+
+    if left > 0 and not published?() do
+      Process.sleep(min(left, 50))
+      await_first(until)
+    end
+  end
+
+  defp published?, do: :persistent_term.get(@published, nil) != nil
+
   # What was published last, by this process or by the one before it. No value is
   # never permission.
   @none %{
@@ -155,6 +192,12 @@ defmodule Mjolnir.Gateway.CertRequests do
     look_ahead(opts)
     GenServer.start_link(__MODULE__, opts, name: __MODULE__)
   end
+
+  @doc """
+  The first look, for a start that ended before it got to this process. Where
+  there is a value it does nothing.
+  """
+  def look_first(opts), do: unless(published?(), do: look_ahead(opts))
 
   # Runs in the supervisor, before every start of the process. Only an answer that
   # there is no file confirms that. The claims of a process before this one stay,
@@ -191,8 +234,14 @@ defmodule Mjolnir.Gateway.CertRequests do
   `{:ok, :added | :updated | :present}` when the name is durably in the file.
   After `{:error, :uncertain}` it is in the file and a crash of the host may
   still lose it. After `{:error, :unknown}` the process was lost during the call,
-  and the name may be in the file or not. After any other error nothing was
-  written. The same call again tells in both cases.
+  and the name may be in the file or not. The same call again tells in both
+  cases.
+
+  After any other error this call has written nothing. Two of them are about a
+  request that was there before: `{:error, :unconfirmed}` when the file could not
+  be written again, so that it is not known what is in force, and
+  `{:error, :not_updated}` when its new binding could not be written.
+  `{:error, :unresolved}` is as for `withdraw/2`.
   """
   @spec request(String.t(), map()) ::
           {:ok, :added | :updated | :present} | {:error, refusal()}
@@ -207,6 +256,9 @@ defmodule Mjolnir.Gateway.CertRequests do
 
   `{:error, :uncertain}` when the withdrawal is in the file and its directory
   could not be synced: it goes on, and a crash of the host may undo it.
+  `{:error, :unconfirmed}` when it was in the file before and the file could not
+  be written again. `{:error, :unwritable}` when it was not written, and the
+  request stands.
   `{:error, :unknown}` when the process was lost, or did not get to the call in
   that time, and may still do so. `status/0` and the same call again tell.
 
@@ -447,7 +499,7 @@ defmodule Mjolnir.Gateway.CertRequests do
   defp lasting(state), do: state.settled ++ state.releasing
 
   # What is known of a row or a withdrawal that this process holds.
-  defp undurable(%{rewrite: true}), do: :unwritable
+  defp undurable(%{rewrite: true}), do: :unconfirmed
   defp undurable(%{durability: :owed}), do: :uncertain
   defp undurable(_), do: :unknown
 
@@ -467,9 +519,9 @@ defmodule Mjolnir.Gateway.CertRequests do
       row = row(state, name) ->
         admit_again(state, row, bound(info))
 
-      # The bytes may come back that have the name in its withdrawal.
+      # The bytes may come back that have the name, or its withdrawal.
       not state.resolved ->
-        {{:error, :unwritable}, state}
+        {{:error, :unresolved}, state}
 
       true ->
         with :ok <- room(state),
@@ -495,7 +547,9 @@ defmodule Mjolnir.Gateway.CertRequests do
           &if(&1["name"] == row["name"], do: Map.merge(&1, bound), else: &1)
         )
 
-      commit(state, %{state.doc | names: names}, :updated)
+      with {{:error, :unwritable}, state} <-
+             commit(state, %{state.doc | names: names}, :updated),
+           do: {{:error, :not_updated}, state}
     end
   end
 

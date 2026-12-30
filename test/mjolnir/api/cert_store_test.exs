@@ -606,7 +606,8 @@ defmodule Mjolnir.API.CertStoreTest do
       end
 
       for {call, result} <- [{&Certs.renew_due/1, {:ok, :none}}, {&Certs.renew_due!/1, :none}] do
-        log = capture_log(fn -> assert call.(now: @march) == result end)
+        # Where there is no value, none is on its way.
+        log = capture_log(fn -> assert call.(now: @march, first_wait: 0) == result end)
         assert [_, _] = String.split(log, "[error]")
         assert log =~ "cert renew: nothing is renewed, the certificate requests are unresolved"
       end
@@ -1344,6 +1345,9 @@ defmodule Mjolnir.API.CertStoreTest do
               {:full, 503, "certificate_requests_full"},
               {:unreadable, 503, "certificate_requests_unreadable"},
               {:unwritable, 503, "certificate_requests_unwritable"},
+              {:unconfirmed, 503, "certificate_requests_unwritable"},
+              {:not_updated, 503, "certificate_requests_unwritable"},
+              {:unresolved, 503, "certificate_requests_unresolved"},
               {:uncertain, 503, "certificate_requests_uncertain"},
               {:unknown, 503, "certificate_requests_uncertain"},
               {:not_listed, 503, "certificate_requests_unsupported"},
@@ -1359,12 +1363,60 @@ defmodule Mjolnir.API.CertStoreTest do
           # Only what is known of the file is said.
           case reason do
             :unwritable -> assert body["detail"] =~ "is not written"
+            :unconfirmed -> assert body["detail"] =~ "could not be written again"
+            :not_updated -> assert body["detail"] =~ "the change to it could not be written"
             :uncertain -> assert body["detail"] =~ "the request is written"
             :unknown -> assert body["detail"] =~ "not known whether"
             _ -> refute (body["detail"] || "") =~ "written"
           end
         end
       end)
+    end
+
+    # One look at the file fails, the same bytes are there again, and the write
+    # that confirms them fails before the rename.
+    test "a request that is there is not said to be unwritten", %{sim: sim} do
+      for fault <- [:error, :timeout] do
+        File.rm(sim.path)
+        Sim.load(sim)
+        {stat, shut} = gate(:stat, &File.stat/1)
+        bad = :atomics.new(1, [])
+        sync = fn _ -> if :atomics.get(bad, 1) == 1, do: {:error, :eio}, else: :ok end
+        opts = [read_wait: 300, fs: [stat: stat, sync_file: sync]]
+
+        stand(sim, [@shop], opts, fn _ ->
+          assert {202, %{"status" => "pending"}} = issue(@shop)
+          assert %{value: :resolved, durability: :ok} = CertRequests.status()
+          before = File.read!(sim.path)
+
+          capture_log(fn ->
+            shut.(true)
+            looking = Task.async(fn -> CertRequests.observe() end)
+            assert_receive {:stat, held}
+            if fault == :error, do: send(held, {:go, {:error, :eio}})
+            word = if fault == :error, do: "io", else: "timeout"
+            assert Task.await(looking).state == {:fault, word}
+            shut.(false)
+            if fault == :timeout, do: send(held, {:go, {:error, :eio}})
+            :atomics.put(bad, 1, 1)
+
+            assert {503, body} = issue(@shop)
+            assert body["error"] == "certificate_requests_unwritable"
+            assert body["detail"] =~ "there is a request for this name"
+            assert body["detail"] =~ "it may be in force"
+            refute body["detail"] =~ "not written"
+          end)
+
+          assert %{requested: [@shop], claimed: [{@shop, :requested}]} = CertRequests.status()
+          assert File.read!(sim.path) == before
+          assert Sim.get(sim, :names) == [@shop]
+
+          :atomics.put(bad, 1, 0)
+          assert {202, %{"status" => "pending"}} = issue(@shop)
+          assert Sim.on_disk(sim) == [@shop]
+          assert calls() == []
+        end)
+      end
     end
 
     test "a writer lost before or after the rename is not said to have written", %{sim: sim} do

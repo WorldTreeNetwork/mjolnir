@@ -181,6 +181,9 @@ defmodule Mjolnir.API.Certs do
   out, so that it cannot stand at the head of the queue. While it is not known
   which hosts have one, nothing is renewed and the run logs one error.
 
+  A run that comes while the controller starts waits for the first word on that,
+  `:first_wait` milliseconds at most, and then decides once.
+
   Returns `{:ok, :none}` or the same map as `issue/2`.
   """
   @spec renew_due(keyword()) :: {:ok, :none | map()} | {:error, term()}
@@ -189,9 +192,15 @@ defmodule Mjolnir.API.Certs do
     within = Keyword.get(opts, :within_seconds, @renew_before_seconds)
     ops = merged_ops(opts)
 
-    if reason = CertRequests.unresolved(),
-      do: none_renewed(reason),
-      else: renew_due(ops, now, within, opts)
+    claims =
+      case Keyword.fetch(opts, :first_wait) do
+        {:ok, wait} -> CertRequests.claims(wait)
+        :error -> CertRequests.claims()
+      end
+
+    with {:unresolved, reason} <- claims,
+         do: none_renewed(reason),
+         else: (claims -> renew_due(claims, ops, now, within, opts))
   end
 
   defp none_renewed(reason) do
@@ -202,10 +211,10 @@ defmodule Mjolnir.API.Certs do
     {:ok, :none}
   end
 
-  defp renew_due(ops, now, within, opts) do
+  defp renew_due(claims, ops, now, within, opts) do
     case ops.list_certs.() do
       {:ok, certs} ->
-        case next_due(certs, now, within) do
+        case next_due(certs, claims, now, within) do
           nil ->
             Logger.info("cert renew: none due")
             {:ok, :none}
@@ -436,19 +445,19 @@ defmodule Mjolnir.API.Certs do
     end
   end
 
-  defp next_due(certs, now, within) do
+  defp next_due(certs, claims, now, within) do
     certs
     |> Enum.map(&cert_host/1)
     |> Enum.reject(&is_nil/1)
     |> Enum.reject(&wildcard?/1)
-    |> Enum.reject(&claimed?/1)
+    |> Enum.reject(&claimed?(&1, claims))
     |> Enum.filter(&due?(&1, cert_not_after(certs, &1), now, within))
     |> Enum.sort_by(&expiry_unix(cert_not_after(certs, &1)))
     |> List.first()
   end
 
-  defp claimed?(host) do
-    if CertRequests.claim(host) in [:requested, :withdrawing] do
+  defp claimed?(host, claims) do
+    if claims != %{} and is_map_key(claims, CertRequests.normalize(host)) do
       Logger.error("cert renew: #{host} has a certificate request, its [[cert]] is not renewed")
       true
     else

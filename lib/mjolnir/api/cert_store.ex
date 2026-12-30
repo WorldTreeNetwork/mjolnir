@@ -152,6 +152,27 @@ defmodule Mjolnir.API.CertStore do
     refuse(503, "certificate_requests_unwritable", %{detail: "the request is not written"})
   end
 
+  # Of a request that was there before, a failed write does not say that it is
+  # gone: the gateway may go on ordering it.
+  defp admission_error(:unconfirmed) do
+    refuse(503, "certificate_requests_unwritable", %{
+      detail:
+        "there is a request for this name, and the requests file could not be written again " <>
+          "to confirm it; it may be in force; send it again"
+    })
+  end
+
+  defp admission_error(:not_updated) do
+    refuse(503, "certificate_requests_unwritable", %{
+      detail:
+        "there is a request for this name, and the change to it could not be written; " <>
+          "the earlier one may be in force; send it again"
+    })
+  end
+
+  # The state can have changed since `issue/3` looked at it.
+  defp admission_error(:unresolved), do: Certs.refuse({:unresolved, :not_durable})
+
   defp admission_error(:uncertain) do
     refuse(503, "certificate_requests_uncertain", %{
       detail: "the request is written and may not survive a crash of the host; send it again"
