@@ -1,0 +1,342 @@
+{
+  "apps": {
+    "base": "[[domain]]\nsuffix = \"example.com\"\nfallthrough = \"parked\"\n",
+    "body": {
+      "apps": [
+        {
+          "apex_registered": true,
+          "app_name": "oldpath-app",
+          "backend": null,
+          "cert_present": false,
+          "custom_domain": "shop.example.com",
+          "http01_ready": true,
+          "port": 3000,
+          "service_vm_id": "svc-x",
+          "url": "https://x"
+        }
+      ]
+    },
+    "calls": [],
+    "files": [
+      "gateway.toml"
+    ],
+    "status": 200
+  },
+  "apps with a block": {
+    "base": "[[domain]]\nsuffix = \"example.com\"\nfallthrough = \"parked\"\n[[cert]]\nhost = \"shop.example.com\"\ncert = \"<dir>/block.pem\"\nkey = \"<dir>/block.pem\"\n",
+    "body": {
+      "apps": [
+        {
+          "apex_registered": true,
+          "app_name": "oldpath-app",
+          "backend": null,
+          "cert_present": true,
+          "custom_domain": "shop.example.com",
+          "http01_ready": true,
+          "port": 3000,
+          "service_vm_id": "svc-x",
+          "url": "https://x"
+        }
+      ]
+    },
+    "calls": [],
+    "files": [
+      "block.pem",
+      "gateway.toml"
+    ],
+    "status": 200
+  },
+  "install fails": {
+    "base": "[[domain]]\nsuffix = \"example.com\"\nfallthrough = \"parked\"\n",
+    "body": {
+      "error": "cert_install_failed"
+    },
+    "calls": [
+      [
+        "issue_cmd",
+        "shop.example.com"
+      ],
+      [
+        "ensure",
+        "shop.example.com",
+        "CERT",
+        "KEY",
+        "[domain: true]"
+      ]
+    ],
+    "files": [
+      "gateway.toml"
+    ],
+    "status": 500
+  },
+  "issue alias": {
+    "base": "[[domain]]\nsuffix = \"example.com\"\nfallthrough = \"parked\"\n\n[[cert]]\nhost = \"blog.example.com\"\ncert = \"<dir>/certs/blog.example.com/fullchain.pem\"\nkey = \"<dir>/certs/blog.example.com/privkey.pem\"\n",
+    "body": {
+      "fqdn": "blog.example.com",
+      "not_after": "2027-03-20T12:00:00Z",
+      "status": "installed"
+    },
+    "calls": [
+      [
+        "issue_cmd",
+        "blog.example.com"
+      ],
+      [
+        "ensure",
+        "blog.example.com",
+        "CERT",
+        "KEY",
+        "[domain: false]"
+      ],
+      [
+        "gateway reload"
+      ]
+    ],
+    "files": [
+      "certs",
+      "certs/blog.example.com",
+      "certs/blog.example.com/fullchain.pem",
+      "certs/blog.example.com/privkey.pem",
+      "gateway.toml"
+    ],
+    "status": 200
+  },
+  "issue alias, configuration unreadable": {
+    "base": null,
+    "body": {
+      "error": "gateway_config_unreadable"
+    },
+    "calls": [],
+    "files": [
+      "gateway.toml"
+    ],
+    "status": 503
+  },
+  "issue alias, index unreadable": {
+    "base": "[[domain]]\nsuffix = \"example.com\"\nfallthrough = \"parked\"\n",
+    "body": {
+      "error": "alias_index_unreadable"
+    },
+    "calls": [],
+    "files": [
+      "gateway.toml"
+    ],
+    "status": 503
+  },
+  "issue alias, routed elsewhere": {
+    "base": "[[domain]]\nsuffix = \"example.com\"\n",
+    "body": {
+      "error": "host_routed_elsewhere"
+    },
+    "calls": [],
+    "files": [
+      "gateway.toml"
+    ],
+    "status": 409
+  },
+  "issue app": {
+    "base": "[[domain]]\nsuffix = \"example.com\"\nfallthrough = \"parked\"\n\n[[cert]]\nhost = \"shop.example.com\"\ncert = \"<dir>/certs/shop.example.com/fullchain.pem\"\nkey = \"<dir>/certs/shop.example.com/privkey.pem\"\n",
+    "body": {
+      "fqdn": "shop.example.com",
+      "not_after": "2027-03-20T12:00:00Z",
+      "status": "installed"
+    },
+    "calls": [
+      [
+        "issue_cmd",
+        "shop.example.com"
+      ],
+      [
+        "ensure",
+        "shop.example.com",
+        "CERT",
+        "KEY",
+        "[domain: true]"
+      ],
+      [
+        "gateway reload"
+      ]
+    ],
+    "files": [
+      "certs",
+      "certs/shop.example.com",
+      "certs/shop.example.com/fullchain.pem",
+      "certs/shop.example.com/privkey.pem",
+      "gateway.toml"
+    ],
+    "status": 200
+  },
+  "issue app, written otherwise": {
+    "base": "[[domain]]\nsuffix = \"example.com\"\nfallthrough = \"parked\"\n\n[[cert]]\nhost = \"shop.example.com\"\ncert = \"<dir>/certs/shop.example.com/fullchain.pem\"\nkey = \"<dir>/certs/shop.example.com/privkey.pem\"\n",
+    "body": {
+      "fqdn": "shop.example.com",
+      "not_after": "2027-03-20T12:00:00Z",
+      "status": "installed"
+    },
+    "calls": [
+      [
+        "issue_cmd",
+        "shop.example.com"
+      ],
+      [
+        "ensure",
+        "shop.example.com",
+        "CERT",
+        "KEY",
+        "[domain: true]"
+      ],
+      [
+        "gateway reload"
+      ]
+    ],
+    "files": [
+      "certs",
+      "certs/shop.example.com",
+      "certs/shop.example.com/fullchain.pem",
+      "certs/shop.example.com/privkey.pem",
+      "gateway.toml"
+    ],
+    "status": 200
+  },
+  "issue fails": {
+    "base": "[[domain]]\nsuffix = \"example.com\"\nfallthrough = \"parked\"\n",
+    "body": {
+      "error": "cert_issue_failed"
+    },
+    "calls": [
+      [
+        "issue_cmd",
+        "shop.example.com"
+      ]
+    ],
+    "files": [
+      "gateway.toml"
+    ],
+    "status": 500
+  },
+  "issue unknown name": {
+    "base": "[[domain]]\nsuffix = \"example.com\"\nfallthrough = \"parked\"\n",
+    "body": {
+      "error": "name_not_found"
+    },
+    "calls": [],
+    "files": [
+      "gateway.toml"
+    ],
+    "status": 404
+  },
+  "issue wildcard": {
+    "base": "[[domain]]\nsuffix = \"example.com\"\nfallthrough = \"parked\"\n",
+    "body": {
+      "detail": "HTTP-01 cannot issue wildcards (v1)",
+      "error": "wildcard_not_supported"
+    },
+    "calls": [],
+    "files": [
+      "gateway.toml"
+    ],
+    "status": 400
+  },
+  "issue without a name": {
+    "base": "[[domain]]\nsuffix = \"example.com\"\nfallthrough = \"parked\"\n",
+    "body": {
+      "error": "fqdn is required"
+    },
+    "calls": [],
+    "files": [
+      "gateway.toml"
+    ],
+    "status": 400
+  },
+  "list": {
+    "base": "[[domain]]\nsuffix = \"example.com\"\nfallthrough = \"parked\"\n[[cert]]\nhost = \"www.block.example.com\"\ncert = \"<dir>/block.pem\"\nkey = \"<dir>/block.pem\"\n",
+    "body": {
+      "certs": [
+        {
+          "host": "www.block.example.com",
+          "issuer": "C=US, O=Test CA, CN=Block R1",
+          "not_after": "Mar  5 12:00:00 2027 GMT",
+          "sans": [
+            "*.block.example.com",
+            "block.example.com"
+          ]
+        }
+      ]
+    },
+    "calls": [],
+    "files": [
+      "block.pem",
+      "gateway.toml"
+    ],
+    "status": 200
+  },
+  "renew nothing": {
+    "base": "[[domain]]\nsuffix = \"example.com\"\nfallthrough = \"parked\"\n",
+    "body": null,
+    "calls": [],
+    "files": [
+      "gateway.toml"
+    ],
+    "result": "{:ok, :none}"
+  },
+  "renew the block that is due": {
+    "base": "[[domain]]\nsuffix = \"example.com\"\nfallthrough = \"parked\"\n[[cert]]\nhost = \"www.block.example.com\"\ncert = \"<dir>/certs/www.block.example.com/fullchain.pem\"\nkey = \"<dir>/certs/www.block.example.com/privkey.pem\"\n",
+    "body": null,
+    "calls": [
+      [
+        "issue_cmd",
+        "www.block.example.com"
+      ],
+      [
+        "ensure",
+        "www.block.example.com",
+        "CERT",
+        "KEY",
+        "[domain: false]"
+      ],
+      [
+        "gateway reload"
+      ]
+    ],
+    "files": [
+      "block.pem",
+      "certs",
+      "certs/www.block.example.com",
+      "certs/www.block.example.com/fullchain.pem",
+      "certs/www.block.example.com/privkey.pem",
+      "gateway.toml"
+    ],
+    "result": "{:ok, %{fqdn: \"www.block.example.com\", not_after: \"2027-03-20T12:00:00Z\", status: :installed}}"
+  },
+  "set domain": {
+    "base": "[[domain]]\nsuffix = \"example.com\"\nfallthrough = \"parked\"\n",
+    "body": {
+      "apex_registered": true,
+      "app": "oldpath-app",
+      "backend": "10.228.108.31:3000",
+      "cert_present": false,
+      "fqdn": "shop.example.com"
+    },
+    "calls": [],
+    "files": [
+      "gateway.toml"
+    ],
+    "status": 200
+  },
+  "set domain with a block": {
+    "base": "[[domain]]\nsuffix = \"example.com\"\nfallthrough = \"parked\"\n[[cert]]\nhost = \"shop.example.com\"\ncert = \"<dir>/block.pem\"\nkey = \"<dir>/block.pem\"\n",
+    "body": {
+      "apex_registered": true,
+      "app": "oldpath-app",
+      "backend": "10.228.108.31:3000",
+      "cert_present": true,
+      "fqdn": "shop.example.com"
+    },
+    "calls": [],
+    "files": [
+      "block.pem",
+      "gateway.toml"
+    ],
+    "status": 200
+  }
+}

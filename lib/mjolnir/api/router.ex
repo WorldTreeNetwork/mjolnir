@@ -1724,7 +1724,7 @@ defmodule Mjolnir.API.Router do
           fqdn when is_binary(fqdn) and fqdn != "" ->
             case Mjolnir.API.Domains.set_domain(app, fqdn) do
               {:ok, result} ->
-                json(conn, 200, result)
+                json(conn, 200, Mjolnir.API.CertStore.domain(result))
 
               {:error, :not_found} ->
                 json(conn, 404, %{error: "app_not_found", app: app})
@@ -1800,6 +1800,7 @@ defmodule Mjolnir.API.Router do
         Mjolnir.API.Domains.list_apps()
         |> Mjolnir.Policy.App.filter_readable(user)
         |> Enum.map(&Map.delete(&1, :owner_id))
+        |> Mjolnir.API.CertStore.apps()
 
       json(conn, 200, %{apps: apps})
     else
@@ -1868,7 +1869,15 @@ defmodule Mjolnir.API.Router do
     unless conn.halted do
       case conn.body_params["fqdn"] do
         fqdn when is_binary(fqdn) and fqdn != "" ->
-          case Mjolnir.API.Certs.resolve(fqdn) do
+          case Mjolnir.API.CertStore.subject(fqdn) || Mjolnir.API.Certs.resolve(fqdn) do
+            {:store, {:app, app} = subject} ->
+              authorize_app(conn, app, :issue_cert, fn _entry ->
+                issue_stored(conn, fqdn, subject)
+              end)
+
+            {:store, subject} ->
+              issue_stored(conn, fqdn, subject)
+
             {:app, entry} ->
               authorize_app(conn, entry.app_name, :issue_cert, fn _entry ->
                 issue_json(conn, fqdn, Mjolnir.API.Certs.issue(fqdn, domain: true))
@@ -1905,12 +1914,14 @@ defmodule Mjolnir.API.Router do
 
       case Mjolnir.API.Certs.list() do
         {:ok, certs} ->
+          {certs, partial} = Mjolnir.API.CertStore.extend(certs)
+
           visible =
             Enum.filter(certs, fn cert ->
               Mjolnir.API.Certs.include_cert?(cert, user, owned_hosts)
             end)
 
-          json(conn, 200, %{certs: visible})
+          json(conn, 200, Map.merge(%{certs: visible}, partial))
 
         {:error, reason} ->
           Logger.error("Cert list failed: #{inspect(reason)}")
@@ -2227,8 +2238,21 @@ defmodule Mjolnir.API.Router do
     json(conn, 500, %{error: "secrets_failed"})
   end
 
+  defp issue_stored(conn, fqdn, subject) do
+    issue_json(conn, fqdn, Mjolnir.API.CertStore.issue(fqdn, subject, conn.assigns[:user_id]))
+  end
+
   defp issue_json(conn, fqdn, result) do
     case result do
+      {:ok, %{status: :pending} = body} ->
+        json(conn, 202, body)
+
+      {:error, {:refused, status, body}} ->
+        json(conn, status, body)
+
+      {:error, {:name_has_certificate_request, state}} ->
+        json(conn, 409, Mjolnir.API.CertStore.claimed(fqdn, state))
+
       {:ok, body} ->
         json(conn, 200, body)
 

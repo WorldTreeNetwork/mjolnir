@@ -3,7 +3,8 @@ defmodule Mjolnir.Gateway.VetoTest do
   D9. The veto only keeps a VM. The byte comparison allows the added
   `finish_routed` clause, the one conjunct in `maybe_stop`, the
   `publish_route` clause that keeps the term, and the veto helpers.
-  Everything else in the stop files matches 87eec25f.
+  Everything else in the stop files matches 87eec25f. The router matches it
+  outside the four hunks of `add-one-certificate-store`.
   """
 
   use ExUnit.Case, async: false
@@ -21,8 +22,7 @@ defmodule Mjolnir.Gateway.VetoTest do
           "lib/mjolnir/vm.ex",
           "lib/mjolnir/deploy/vm_lock.ex",
           "lib/mjolnir/deploy/registry.ex",
-          "lib/mjolnir/api/domains.ex",
-          "lib/mjolnir/api/router.ex"
+          "lib/mjolnir/api/domains.ex"
         ] do
       {out, 0} = System.cmd("git", ["show", "87eec25f:#{file}"])
       assert File.read!(file) == out
@@ -52,6 +52,19 @@ defmodule Mjolnir.Gateway.VetoTest do
       )
       |> String.replace(publish_clause(), "")
       |> strip_helpers()
+
+    assert stripped == old
+  end
+
+  test "the router matches 87eec25f outside the hunks of the certificate store" do
+    {old, 0} = System.cmd("git", ["show", "87eec25f:lib/mjolnir/api/router.ex"])
+    new = File.read!("lib/mjolnir/api/router.ex")
+
+    stripped =
+      Enum.reduce(router_hunks(), new, fn {added, before}, text ->
+        assert length(String.split(text, added)) == 2, "not there exactly once:\n#{added}"
+        String.replace(text, added, before)
+      end)
 
     assert stripped == old
   end
@@ -390,5 +403,63 @@ defmodule Mjolnir.Gateway.VetoTest do
       ],
       "names" => []
     }
+  end
+
+  # Each added text, once in the router, and what stood there.
+  defp router_hunks do
+    [
+      {"""
+                       json(conn, 200, Mjolnir.API.CertStore.domain(result))
+       """,
+       """
+                       json(conn, 200, result)
+       """},
+      {"""
+               |> Mjolnir.API.CertStore.apps()
+       """, ""},
+      {"""
+                 case Mjolnir.API.CertStore.subject(fqdn) || Mjolnir.API.Certs.resolve(fqdn) do
+       """,
+       """
+                 case Mjolnir.API.Certs.resolve(fqdn) do
+       """},
+      {"""
+                   {:store, {:app, app} = subject} ->
+                     authorize_app(conn, app, :issue_cert, fn _entry ->
+                       issue_stored(conn, fqdn, subject)
+                     end)
+
+                   {:store, subject} ->
+                     issue_stored(conn, fqdn, subject)
+
+       """, ""},
+      {"""
+                 {certs, partial} = Mjolnir.API.CertStore.extend(certs)
+
+       """, ""},
+      {"""
+                 json(conn, 200, Map.merge(%{certs: visible}, partial))
+       """,
+       """
+                 json(conn, 200, %{certs: visible})
+       """},
+      {"""
+         defp issue_stored(conn, fqdn, subject) do
+           issue_json(conn, fqdn, Mjolnir.API.CertStore.issue(fqdn, subject, conn.assigns[:user_id]))
+         end
+
+       """, ""},
+      {"""
+             {:ok, %{status: :pending} = body} ->
+               json(conn, 202, body)
+
+             {:error, {:refused, status, body}} ->
+               json(conn, status, body)
+
+             {:error, {:name_has_certificate_request, state}} ->
+               json(conn, 409, Mjolnir.API.CertStore.claimed(fqdn, state))
+
+       """, ""}
+    ]
   end
 end

@@ -32,6 +32,7 @@ defmodule Mjolnir.API.Certs do
 
   require Logger
 
+  alias Mjolnir.Gateway.CertRequests
   alias Mjolnir.Gateway.Certs, as: GatewayCerts
 
   @default_http01_dir "/var/lib/mjolnir-gateway/http-01"
@@ -55,6 +56,8 @@ defmodule Mjolnir.API.Certs do
   Returns:
     - `{:ok, %{fqdn, status, not_after}}` — PEMs are never included
     - `{:error, :wildcard_not_supported}` — `*.` names are refused
+    - `{:error, {:name_has_certificate_request, state}}` — the gateway's own
+      issuer has the name (`Mjolnir.Gateway.CertRequests`); nothing was started
     - `{:error, {:issue_failed, code, output}}` — the one-shot failed
     - `{:error, {:ensure_failed, reason}}` — issued but `[[cert]]` install failed
   """
@@ -70,6 +73,9 @@ defmodule Mjolnir.API.Certs do
 
       wildcard?(fqdn) ->
         {:error, :wildcard_not_supported}
+
+      state = CertRequests.claim(fqdn) ->
+        {:error, {:name_has_certificate_request, state}}
 
       true ->
         do_issue(fqdn, ops, domain?)
@@ -152,7 +158,8 @@ defmodule Mjolnir.API.Certs do
   certificate we cannot date does not sit there forever. Wildcards are skipped.
   When several are due, the soonest (or undated) one is the only one issued
   this call — the timer runs daily, so the rest drain one per day instead of
-  hitting Let's Encrypt all at once.
+  hitting Let's Encrypt all at once. A host with a certificate request is left
+  out, so that it cannot stand at the head of the queue.
 
   Returns `{:ok, :none}` or the same map as `issue/2`.
   """
@@ -392,9 +399,19 @@ defmodule Mjolnir.API.Certs do
     |> Enum.map(&cert_host/1)
     |> Enum.reject(&is_nil/1)
     |> Enum.reject(&wildcard?/1)
+    |> Enum.reject(&claimed?/1)
     |> Enum.filter(&due?(&1, cert_not_after(certs, &1), now, within))
     |> Enum.sort_by(&expiry_unix(cert_not_after(certs, &1)))
     |> List.first()
+  end
+
+  defp claimed?(host) do
+    if CertRequests.claim(host) do
+      Logger.error("cert renew: #{host} has a certificate request, its [[cert]] is not renewed")
+      true
+    else
+      false
+    end
   end
 
   defp cert_host(c), do: Map.get(c, :host) || Map.get(c, "host")

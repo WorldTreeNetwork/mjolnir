@@ -155,6 +155,51 @@ defmodule Mjolnir.Gateway.Config do
     end
   end
 
+  @doc """
+  `config classify --json HOST`: the class of a host, whether this gateway
+  orders requested names, and the declared issuer of the name, from one run of
+  the tolerant loader. `:unsupported` is a binary without `--json`, which its
+  argument parser refuses with exit 2.
+  """
+  @spec classify_declared(String.t(), keyword()) ::
+          {:ok, %{class: String.t(), http01: boolean(), declared: map() | nil}}
+          | {:error, :unsupported | :gateway_config_unreadable}
+  def classify_declared(host, opts \\ []) when is_binary(host) do
+    if routes_enabled?(opts) or is_function(Keyword.get(opts, :runner), 1) do
+      case exec(["config", "classify", "--json", host, "--config", base_path(opts)], opts) do
+        {:ok, stdout, _stderr, 0} -> decode_declared(stdout, host)
+        {:ok, _stdout, _stderr, 2} -> {:error, :unsupported}
+        _ -> {:error, :gateway_config_unreadable}
+      end
+    else
+      {:error, :unsupported}
+    end
+  end
+
+  defp decode_declared(stdout, host) do
+    with {:ok, %{"version" => 1, "host" => ^host, "class" => class, "http01" => http01} = body}
+         when class in @kinds and is_boolean(http01) <- Jason.decode(String.trim(stdout)),
+         {:ok, declared} <- declared(Map.fetch(body, "declared")) do
+      {:ok, %{class: class, http01: http01, declared: declared}}
+    else
+      _ -> {:error, :gateway_config_unreadable}
+    end
+  end
+
+  defp declared({:ok, nil}), do: {:ok, nil}
+
+  defp declared({:ok, %{"issuer" => issuer, "declared_by" => by} = declared})
+       when issuer in [nil, "dns-01", "http-01", "manual"] and
+              by in ["pin", "cert", "domain", "request"] do
+    reason = declared["reason"]
+
+    if reason in [nil, "not_in_pin", "certificates_none", "wildcard_needs_dns01"],
+      do: {:ok, %{issuer: issuer, declared_by: by, reason: reason}},
+      else: :error
+  end
+
+  defp declared(_), do: :error
+
   @doc "Write `content` beside the base file and `config check` it. Removes the temp file."
   @spec validate_document(String.t(), keyword()) :: :ok | {:error, :gateway_config_unreadable}
   def validate_document(content, opts \\ []) when is_binary(content) do

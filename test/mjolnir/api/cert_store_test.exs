@@ -1,0 +1,1042 @@
+defmodule Mjolnir.API.CertStoreTest do
+  @moduledoc """
+  Certificates through the router for a name on the allow-list, and the old path
+  for every other name (`add-one-certificate-store`, D1, D7, D8), against the
+  simulated gateway. The names in brackets are the TC lines of the change.
+  """
+
+  use ExUnit.Case, async: false
+
+  import ExUnit.CaptureLog
+
+  alias Mjolnir.API.Certs
+  alias Mjolnir.Auth.{JwksCache, JwksStrategy}
+  alias Mjolnir.Deploy.Registry
+  alias Mjolnir.Gateway.{CertRequests, Config, Serving}
+  alias Mjolnir.Test.CertSim, as: Sim
+  alias Mjolnir.Test.{GatewaySim, OldCertPath}
+
+  @shop "shop.example.com"
+  @blog "blog.example.com"
+  @other "other.example.com"
+
+  setup do
+    Sim.take_over!()
+    sim = Sim.start!()
+    issued = Application.fetch_env(:mjolnir, :cert_issue_out_dir)
+    Application.put_env(:mjolnir, :cert_issue_out_dir, Path.join(sim.dir, "issued"))
+
+    on_exit(fn ->
+      case issued do
+        {:ok, value} -> Application.put_env(:mjolnir, :cert_issue_out_dir, value)
+        :error -> Application.delete_env(:mjolnir, :cert_issue_out_dir)
+      end
+    end)
+
+    {:ok, sim: sim}
+  end
+
+  # ── The stand ──────────────────────────────────────────────────────────────
+
+  # The app at `@shop` and the site at `@blog`, with the store's effects on `sim`.
+  defp stand(sim, allow, opts \\ [], fun) do
+    OldCertPath.isolated(fn dir ->
+      Sim.start_requests!(sim, allow, Keyword.merge([intervals: [reload_gap: 0]], opts))
+      CertRequests.observe()
+      Sim.clear(sim)
+      stand_in(sim)
+      fun.(dir)
+    end)
+  after
+    Process.delete(:mjolnir_cert_store_ops)
+    stop_supervised(CertRequests)
+    CertRequests.forget()
+  end
+
+  defp stand_in(sim, more \\ %{}) do
+    {read, advance} = Sim.clock()
+
+    Process.put(
+      :mjolnir_cert_store_ops,
+      Map.merge(
+        %{
+          classify: classify(sim),
+          ask: &Serving.ask(&1, &2 ++ Sim.serving(sim)),
+          now: read,
+          sleep: fn ms ->
+            CertRequests.observe()
+            advance.(ms)
+          end
+        },
+        more
+      )
+    )
+
+    {read, advance}
+  end
+
+  # What `config classify --json` prints, with the declaration of the simulation.
+  defp classify(sim, changes \\ %{}) do
+    test = self()
+
+    fn host ->
+      Config.classify_declared(host,
+        runner: fn ["config", "classify", "--json", ^host, "--config", _] ->
+          send(test, {:classified, host})
+
+          declared =
+            case Sim.get(sim, :base)[host] do
+              {issuer, by} -> %{"issuer" => issuer, "declared_by" => by}
+              nil -> nil
+            end
+
+          body = %{
+            "version" => 1,
+            "host" => host,
+            "class" => "parked",
+            "http01" => true,
+            "declared" => declared
+          }
+
+          {:ok, Jason.encode!(Map.merge(body, changes)), "", 0}
+        end
+      )
+    end
+  end
+
+  defp issue(host) do
+    conn = OldCertPath.request(:post, "/api/certs/issue", %{fqdn: host})
+    {conn.status, Jason.decode!(conn.resp_body)}
+  end
+
+  defp get(path) do
+    conn = OldCertPath.request(:get, path)
+    {conn.status, Jason.decode!(conn.resp_body)}
+  end
+
+  defp set_domain(host) do
+    conn = OldCertPath.request(:put, "/api/apps/oldpath-app/domain", %{fqdn: host})
+    {conn.status, Jason.decode!(conn.resp_body)}
+  end
+
+  defp our_app do
+    {200, %{"apps" => apps}} = get("/api/apps")
+    Enum.find(apps, &(&1["app_name"] == "oldpath-app"))
+  end
+
+  defp calls, do: Enum.reverse(Process.get(:old_path_calls))
+
+  # The issuer: at the `n`th look after now it stores the certificate.
+  defp store_at(sim, name, n) do
+    seen = :counters.new(1, [])
+
+    Sim.set(sim,
+      before_answer: fn host ->
+        if host == name do
+          :counters.add(seen, 1, 1)
+          if :counters.get(seen, 1) == n, do: Sim.store(sim, name)
+        end
+      end
+    )
+  end
+
+  # The paths that `fun` and the process of the requests hand to `:file`.
+  defp files_of(fun) do
+    test = self()
+    tracer = spawn_link(fn -> collect([]) end)
+    pids = [test, Process.whereis(CertRequests)]
+    for pid <- pids, do: :erlang.trace(pid, true, [:call, {:tracer, tracer}])
+    {:module, :file} = Code.ensure_loaded(:file)
+    :erlang.trace_pattern({:file, :_, :_}, true, [])
+
+    try do
+      fun.()
+    after
+      for pid <- pids, do: :erlang.trace(pid, false, [:call])
+      :erlang.trace_pattern({:file, :_, :_}, false, [])
+    end
+
+    ref = :erlang.trace_delivered(test)
+    assert_receive {:trace_delivered, ^test, ^ref}
+    send(tracer, {:paths, test})
+    assert_receive {:paths, paths}
+    paths
+  end
+
+  defp collect(paths) do
+    receive do
+      {:trace, _, :call, {:file, _, args}} ->
+        collect(for(a <- args, is_binary(a) or is_list(a), do: inspect(a)) ++ paths)
+
+      {:paths, from} ->
+        send(from, {:paths, paths})
+    end
+  end
+
+  # ── A name that is not on the list ─────────────────────────────────────────
+
+  describe "the old path" do
+    test "with an empty list, every answer is that of 980bce60 [TC33, TC45]", %{sim: sim} do
+      Application.put_env(:mjolnir, :gateway_serving, fn what ->
+        flunk("asked: #{inspect(what)}")
+      end)
+
+      on_exit(fn -> Application.delete_env(:mjolnir, :gateway_serving) end)
+      Sim.start_requests!(sim, "", serving: [])
+
+      # Neither the process nor the file has a part in it.
+      :sys.suspend(CertRequests)
+      now = OldCertPath.run()
+      :sys.resume(CertRequests)
+
+      for {name, recorded} <- OldCertPath.recorded(),
+          do: assert({name, now[name]} == {name, recorded})
+
+      assert map_size(now) == map_size(OldCertPath.recorded())
+      assert CertRequests.observe().state == :dormant
+      assert Sim.events(sim) == []
+      refute File.exists?(sim.path)
+    end
+
+    test "with a list that holds other names, so are the calls and the bodies [TC32]", %{sim: sim} do
+      Sim.start_requests!(sim, ["listed.example.com"])
+      CertRequests.observe()
+      Sim.clear(sim)
+
+      Process.put(:mjolnir_cert_store_ops, %{
+        ask: fn questions, _ ->
+          # The one question that a list with names adds to the inventory.
+          assert questions == [names: ["listed.example.com"]]
+          {:ok, %{answers: %{names: %{"listed.example.com" => %{stored: nil}}}}}
+        end,
+        classify: fn _ -> flunk("classified") end,
+        request: fn _, _ -> flunk("requested") end
+      })
+
+      :sys.suspend(CertRequests)
+      now = OldCertPath.run()
+      :sys.resume(CertRequests)
+
+      for {name, recorded} <- OldCertPath.recorded(),
+          do: assert({name, now[name]} == {name, recorded})
+
+      # The old path reads the base file and no requests file.
+      read = files_of(fn -> OldCertPath.run() end)
+      assert Enum.any?(read, &(&1 =~ "gateway.toml"))
+      refute Enum.any?(read, &(&1 =~ "cert-requests"))
+
+      assert now["issue app"]["base"] =~ "[[cert]]\nhost = \"shop.example.com\""
+      assert Sim.events(sim) == []
+      refute File.exists?(sim.path)
+    end
+
+    test "the renewal does not look at the list [TC32]", %{sim: sim} do
+      stand(sim, [@shop], fn dir ->
+        OldCertPath.block!(dir, @shop)
+
+        assert {:ok, %{fqdn: @shop, status: :installed}} =
+                 Certs.renew_due(now: ~U[2027-03-01 00:00:00Z])
+
+        assert ["issue_cmd", @shop] in calls()
+      end)
+    end
+  end
+
+  # ── The refusal in the old path (C11) ──────────────────────────────────────
+
+  describe "a claimed name" do
+    test "off the list is refused by the one-shot issue [TC42, TC44]", %{sim: sim} do
+      stand(sim, [@shop], fn _ ->
+        {:ok, :added} = CertRequests.request(@shop, info())
+        Sim.restart_requests!(sim, "", intervals: [reload_gap: 0])
+        CertRequests.observe()
+        before = File.read!(sim.path)
+
+        assert {409, %{"error" => "name_has_certificate_request", "state" => "requested"} = body} =
+                 issue(@shop)
+
+        assert body["fqdn"] == @shop
+        assert body["detail"] =~ "CertRequests.withdraw/1"
+        assert {200, %{"status" => "installed"}} = issue(@blog)
+        assert Enum.map(calls(), &hd/1) == ["issue_cmd", "ensure", "gateway reload"]
+        assert File.read!(sim.path) == before
+
+        # Today's check, and no word of the gateway.
+        assert our_app()["cert_present"] == false
+        refute is_map_key(our_app(), "cert_state")
+
+        # The process goes on.
+        Sim.clear(sim)
+
+        assert %{state: :active, acknowledged: {:yes, _}, requested_count: 1} =
+                 CertRequests.observe()
+
+        assert Sim.count(sim, :ask) == 1
+
+        Sim.set(sim, running: [@shop])
+        assert CertRequests.withdraw(@shop, 1) == :pending
+        assert {409, %{"state" => "withdrawing"}} = issue(@shop)
+      end)
+    end
+
+    test "is left out of the renewal, and the next one is taken [TC45]", %{sim: sim} do
+      now = ~U[2027-03-01 00:00:00Z]
+
+      certs = [
+        %{host: @shop, not_after: "Mar  2 12:00:00 2027 GMT"},
+        %{host: @blog, not_after: "Mar  5 12:00:00 2027 GMT"}
+      ]
+
+      stand(sim, [@shop], fn _ ->
+        ops = Map.put(Process.get(:mjolnir_cert_ops), :list_certs, fn -> {:ok, certs} end)
+        Process.put(:mjolnir_cert_ops, ops)
+        {:ok, :added} = CertRequests.request(@shop, info())
+
+        log = capture_log(fn -> assert {:ok, %{fqdn: @blog}} = Certs.renew_due(now: now) end)
+        assert [_, _] = String.split(log, "has a certificate request")
+        assert log =~ ~r/\[error\] cert renew: #{@shop}/
+
+        only = Map.put(ops, :list_certs, fn -> {:ok, [hd(certs)]} end)
+        Process.put(:mjolnir_cert_ops, only)
+        capture_log(fn -> assert {:ok, :none} = Certs.renew_due(now: now) end)
+        capture_log(fn -> assert Certs.renew_due!(now: now) == :none end)
+
+        # Without the process, from what it published.
+        :ok = stop_supervised(CertRequests)
+        assert {409, %{"state" => "requested"}} = issue_off_list(@shop)
+        assert {200, _} = issue(@blog)
+      end)
+    end
+
+    # The published list still names it, so the old path is entered by hand.
+    defp issue_off_list(host) do
+      assert {:error, {:name_has_certificate_request, state}} = Certs.issue(host)
+      {409, %{"state" => Atom.to_string(state)}}
+    end
+
+    test "is released by a complete withdrawal [TC46]", %{sim: sim} do
+      stand(sim, [@shop], fn _ ->
+        {:ok, :added} = CertRequests.request(@shop, info())
+        CertRequests.observe()
+        Sim.store(sim, @shop)
+        withdraw!(@shop)
+
+        # On the list, the directory in the store refuses it until it is gone.
+        assert {409, %{"error" => "name_has_stored_directory"}} = issue(@shop)
+        Sim.set(sim, stored: %{}, attempts: %{})
+        store_at(sim, @shop, 4)
+        assert {200, %{"status" => "installed"}} = issue(@shop)
+        withdraw!(@shop)
+        assert calls() == []
+
+        Sim.restart_requests!(sim, "")
+        assert {200, %{"status" => "installed"}} = issue(@shop)
+        assert ["issue_cmd", @shop] in calls()
+      end)
+    end
+
+    test "outranked, its block is renewed after the withdrawal [TC50]", %{sim: sim} do
+      now = ~U[2027-03-01 00:00:00Z]
+
+      stand(sim, [@shop], fn dir ->
+        {:ok, :added} = CertRequests.request(@shop, info())
+        OldCertPath.block!(dir, @shop)
+        Sim.set(sim, base: %{@shop => {"manual", "cert"}})
+        assert CertRequests.observe().outranked == [@shop]
+        assert capture_log(fn -> assert Certs.renew_due(now: now) == {:ok, :none} end) =~ @shop
+        withdraw!(@shop)
+        assert {:ok, %{fqdn: @shop}} = Certs.renew_due(now: now)
+      end)
+    end
+
+    test "during a withdrawal is refused on the list too [TC46]", %{sim: sim} do
+      stand(sim, [@shop], fn _ ->
+        {:ok, :added} = CertRequests.request(@shop, info())
+        Sim.set(sim, running: [@shop])
+        assert CertRequests.withdraw(@shop, 1) == :pending
+        assert issue(@shop) == {409, %{"error" => "certificate_withdrawal_in_progress"}}
+        assert Sim.on_disk(sim) == []
+      end)
+    end
+
+    test "in the fault state, the names of the list are, and no other [TC49]", %{sim: sim} do
+      File.write!(sim.path, "broken")
+
+      capture_log(fn ->
+        stand(sim, [@shop], fn dir ->
+          assert {503, %{"error" => "certificate_requests_unreadable"}} = issue(@shop)
+          assert {:error, {:name_has_certificate_request, :requested}} = Certs.issue(@shop)
+          OldCertPath.block!(dir, @other)
+          assert {:ok, %{fqdn: @other}} = Certs.renew_due(now: ~U[2027-03-01 00:00:00Z])
+          assert {200, %{"status" => "installed"}} = issue(@blog)
+          assert File.read!(sim.path) == "broken"
+        end)
+      end)
+    end
+
+    defp info, do: %{binding: "app", binding_ref: "oldpath-app", requested_by: "localhost"}
+
+    defp withdraw!(name) do
+      task = Task.async(fn -> CertRequests.withdraw(name) end)
+      wait_until(fn -> CertRequests.claim(name) != :requested end)
+      for _ <- 1..3, do: CertRequests.observe()
+      assert Task.await(task) == :complete
+    end
+
+    defp wait_until(fun, left \\ 300) do
+      cond do
+        fun.() -> :ok
+        left == 0 -> flunk("it did not happen")
+        true -> Process.sleep(5) && wait_until(fun, left - 1)
+      end
+    end
+  end
+
+  # ── The request path ───────────────────────────────────────────────────────
+
+  describe "issue for a listed name" do
+    test "writes a request and waits until it is served [TC1, TC12, TC15]", %{sim: sim} do
+      stand(sim, [@shop, @blog], fn dir ->
+        before = snapshot(dir)
+        store_at(sim, @shop, 4)
+
+        assert issue(" Shop.Example.com. ") ==
+                 {200,
+                  %{
+                    "fqdn" => @shop,
+                    "status" => "installed",
+                    "not_after" => Sim.expiry() |> DateTime.from_unix!() |> DateTime.to_iso8601()
+                  }}
+
+        assert [%{"name" => @shop} = row] = CertRequests.list()
+
+        assert %{
+                 "binding" => "app",
+                 "binding_ref" => "oldpath-app",
+                 "requested_by" => "localhost"
+               } =
+                 row
+
+        # The loader ran once, and the one-shot, the base file and the
+        # certificate directories were left alone.
+        assert_received {:classified, @shop}
+        refute_received {:classified, _}
+        assert calls() == []
+        assert snapshot(dir) == before
+        assert File.ls!(sim.dir) == ["cert-requests.json"]
+
+        assert {200, %{"status" => "unchanged", "not_after" => "2027" <> _}} = issue(@shop)
+
+        # No key file is read, of a block or of the store.
+        OldCertPath.block!(dir, @other)
+        read = files_of(fn -> assert {200, _} = issue(@shop) end)
+        assert Enum.any?(read, &(&1 =~ "cert-requests.json"))
+        refute Enum.any?(read, &(&1 =~ ~r/key|\.pem/))
+
+        store_at(sim, @blog, 4)
+        assert {200, %{"status" => "installed"}} = issue(@blog)
+        assert [_, %{"binding" => "site", "binding_ref" => "blog"}] = CertRequests.list()
+      end)
+    end
+
+    defp snapshot(dir) do
+      for path <- Path.wildcard(Path.join(dir, "**")), do: {path, File.read(path)}
+    end
+
+    test "is pending after 120 seconds, with the request in force [TC12]", %{sim: sim} do
+      stand(sim, [@shop], fn _ ->
+        {read, _} = stand_in(sim)
+        started = read.()
+
+        assert issue(@shop) ==
+                 {202, %{"fqdn" => @shop, "status" => "pending", "not_after" => nil}}
+
+        assert read.() - started == 120_000
+        assert Sim.on_disk(sim) == [@shop]
+        # One look a second, one before the write and one inside the admission.
+        asked = Enum.count(Sim.events(sim), &(&1 == {:ask, @shop}))
+        assert asked in 120..123
+      end)
+    end
+
+    test "ends at the deadline when every look takes its second [TC12]", %{sim: sim} do
+      stand(sim, [@shop], fn _ ->
+        {:ok, :added} = CertRequests.request(@shop, info())
+        {read, advance} = stand_in(sim)
+
+        Process.put(
+          :mjolnir_cert_store_ops,
+          Map.put(Process.get(:mjolnir_cert_store_ops), :ask, fn _, opts ->
+            assert opts[:deadline_ms] in 1..1_000
+            # One is quicker, so that the last one has half a second left.
+            advance.(if read.() == 1_000, do: 500, else: opts[:deadline_ms])
+            {:unavailable, "deadline"}
+          end)
+        )
+
+        capture_log(fn -> assert {202, %{"status" => "pending"}} = issue(@shop) end)
+        # The look before the request is outside the wait.
+        assert read.() == 121_000
+      end)
+    end
+
+    test "the wait is counted on the clock of the machine", %{sim: sim} do
+      stand(sim, [@shop], fn _ ->
+        ops = Process.get(:mjolnir_cert_store_ops) |> Map.drop([:now, :sleep])
+        Process.put(:mjolnir_cert_store_ops, Map.merge(ops, %{wait_ms: 80, poll_ms: 30}))
+        {micros, {202, _}} = :timer.tc(fn -> issue(@shop) end)
+        assert micros in 80_000..1_000_000
+      end)
+    end
+
+    test "fails only on an attempt that is newer than the look [TC13, TC15]", %{sim: sim} do
+      fail_at = fn n, kind ->
+        seen = :counters.new(1, [])
+
+        Sim.set(sim,
+          before_answer: fn
+            @shop ->
+              :counters.add(seen, 1, 1)
+              if :counters.get(seen, 1) == n, do: Sim.fail(sim, @shop, kind)
+
+            _ ->
+              :ok
+          end
+        )
+      end
+
+      stand(sim, [@shop], fn _ ->
+        fail_at.(4, "validation")
+
+        log =
+          capture_log(fn ->
+            assert issue(@shop) ==
+                     {500, %{"error" => "cert_issue_failed", "reason" => "validation"}}
+          end)
+
+        assert log =~ "Cert issue failed for #{@shop}: validation"
+        assert Sim.on_disk(sim) == [@shop]
+
+        # The same failure, seen by the look of another call.
+        Sim.set(sim, before_answer: nil)
+        assert {202, _} = issue(@shop)
+
+        # In another instance the numbers begin again.
+        Sim.set(sim, seq: 7)
+        seen = :counters.new(1, [])
+
+        Sim.set(sim,
+          before_answer: fn host ->
+            if host == @shop, do: :counters.add(seen, 1, 1)
+
+            if :counters.get(seen, 1) == 3 do
+              Sim.set(sim, instance: Sim.hex(32), seq: 0)
+              Sim.fail(sim, @shop, "timeout")
+              Sim.set(sim, before_answer: nil)
+            end
+          end
+        )
+
+        capture_log(fn -> assert {500, %{"reason" => "timeout"}} = issue(@shop) end)
+
+        # A turn that ended before an attempt has no number.
+        Sim.set(sim, attempts: %{@shop => Sim.attempt(nil, "failed", "store")})
+        assert {202, _} = issue(@shop)
+      end)
+    end
+
+    test "a failure is not attributed without the look before it [TC13]", %{sim: sim} do
+      stand(sim, [@shop], fn _ ->
+        {:ok, :added} = CertRequests.request(@shop, info())
+        CertRequests.status()
+        looks = :counters.new(1, [])
+
+        Sim.set(sim,
+          answer: fn reply ->
+            :counters.add(looks, 1, 1)
+            if :counters.get(looks, 1) == 1, do: %{reply | "v" => 9}, else: reply
+          end
+        )
+
+        Sim.fail(sim, @shop, "validation")
+        log = capture_log(fn -> assert {202, %{"status" => "pending"}} = issue(@shop) end)
+        assert log =~ "the gateway gave no answer: v"
+      end)
+    end
+
+    test "`stored` in the issuer's part is not yet a certificate that is served [TC13]", %{
+      sim: sim
+    } do
+      stand(sim, [@shop], fn _ ->
+        Sim.set(sim, seq: 3, attempts: %{@shop => Sim.attempt(3, "stored", nil)})
+        assert {202, _} = issue(@shop)
+      end)
+    end
+
+    test "nor is one without a listener, or that covers it by another name [TC14]", %{sim: sim} do
+      stand(sim, [@shop], fn _ ->
+        {:ok, :added} = CertRequests.request(@shop, info())
+        Sim.store(sim, @shop)
+        Sim.set(sim, tls: false)
+        assert {202, _} = issue(@shop)
+        assert our_app()["cert_state"] == "absent"
+
+        # A wildcard covers it, and the default certificate does not.
+        for change <- [%{"exact" => false}, %{"covered" => false, "exact" => false}] do
+          Sim.set(sim,
+            tls: true,
+            answer: fn
+              %{"host" => host} = reply -> %{reply | "host" => Map.merge(host, change)}
+              reply -> reply
+            end
+          )
+
+          assert {202, _} = issue(@shop)
+        end
+      end)
+    end
+
+    test "a declaration of the base configuration decides [TC2, TC34, TC40]", %{sim: sim} do
+      stand(sim, [@shop, @blog], fn _ ->
+        for {name, base} <- [
+              {@shop, {"manual", "cert"}},
+              {@blog, {"manual", "cert"}},
+              {@shop, {nil, "pin"}}
+            ] do
+          Sim.set(sim, base: %{name => base})
+          assert {409, %{"error" => "name_managed_by_gateway", "detail" => detail}} = issue(name)
+          assert detail =~ elem(base, 1)
+          assert_received {:classified, ^name}
+          refute_received {:classified, _}
+        end
+
+        for name <- [@shop, @blog], issuer <- ["http-01", "dns-01"] do
+          Sim.set(sim, base: %{name => {issuer, "domain"}}, stored: %{})
+          assert {202, _} = issue(name)
+          Sim.store(sim, name)
+          assert {200, %{"status" => "unchanged"}} = issue(name)
+        end
+
+        assert calls() == []
+        assert Sim.count(sim, :reload) == 0
+        refute File.exists?(sim.path)
+      end)
+    end
+
+    test "the renewal of a listed name's block is not affected [TC34]", %{sim: sim} do
+      stand(sim, [@shop], fn dir ->
+        OldCertPath.block!(dir, @shop)
+        Sim.set(sim, base: %{@shop => {"manual", "cert"}})
+        assert {409, _} = issue(@shop)
+        assert {:ok, %{fqdn: @shop}} = Certs.renew_due(now: ~U[2027-03-01 00:00:00Z])
+      end)
+    end
+
+    test "a gateway that orders no requested name [TC4, TC21]", %{sim: sim} do
+      stand(sim, [@shop], fn _ ->
+        answers = [
+          {classify(sim, %{"http01" => false}), "certificate_requests_unsupported"},
+          {exits(2, ""), "certificate_requests_unsupported"},
+          {exits(1, ""), "gateway_config_unreadable"},
+          {exits(0, "parked\n"), "gateway_config_unreadable"},
+          {classify(sim, %{"version" => 2}), "gateway_config_unreadable"},
+          {classify(sim, %{"host" => "x"}), "gateway_config_unreadable"},
+          {classify(sim, %{"declared" => %{"issuer" => "x", "declared_by" => "pin"}}),
+           "gateway_config_unreadable"}
+        ]
+
+        for {classify, error} <- answers do
+          stand_in(sim, %{classify: classify})
+          assert {503, %{"error" => ^error}} = issue(@shop)
+        end
+
+        refute File.exists?(sim.path)
+        assert Sim.events(sim) == []
+      end)
+    end
+
+    defp exits(code, out),
+      do: &Config.classify_declared(&1, runner: fn _ -> {:ok, out, "", code} end)
+
+    test "with the gateway routes disabled no program is run" do
+      assert Config.classify_declared(@shop) == {:error, :unsupported}
+    end
+
+    test "each refusal of an admission [TC15, TC53, TC55]", %{sim: sim} do
+      stand(sim, [@shop], fn _ ->
+        for {reason, status, error} <- [
+              {:full, 503, "certificate_requests_full"},
+              {:unreadable, 503, "certificate_requests_unreadable"},
+              {:unwritable, 503, "certificate_requests_unwritable"},
+              {:uncertain, 503, "certificate_requests_uncertain"},
+              {:not_listed, 503, "certificate_requests_unsupported"},
+              {:store_unobserved, 503, "certificate_store_unobserved"},
+              {:withdrawal_in_progress, 409, "certificate_withdrawal_in_progress"},
+              {:stored_directory, 409, "name_has_stored_directory"},
+              {{:old_path_files, "/x/shop"}, 409, "name_has_old_path_files"}
+            ] do
+          stand_in(sim, %{request: fn _, _ -> {:error, reason} end})
+          assert {^status, %{"error" => ^error} = body} = issue(@shop)
+          if match?({_, _}, reason), do: assert(body["detail"] =~ "/x/shop")
+        end
+      end)
+    end
+
+    test "the refusals of the old path hold and write nothing [TC24]", %{sim: sim} do
+      stand(sim, [@shop, @blog, @other], fn _ ->
+        assert {400, %{"error" => "wildcard_not_supported"}} = issue("*.example.com")
+        assert issue(@other) == {404, %{"error" => "name_not_found"}}
+
+        for class <- ["local", "iroh"] do
+          stand_in(sim, %{classify: classify(sim, %{"class" => class, "http01" => false})})
+          assert issue(@blog) == {409, %{"error" => "host_routed_elsewhere"}}
+        end
+
+        stand_in(sim, %{classify: exits(1, "")})
+        assert issue(@blog) == {503, %{"error" => "gateway_config_unreadable"}}
+
+        File.write!(OldCertPath.alias_path(@blog), "not json")
+        assert issue(@blog) == {503, %{"error" => "alias_index_unreadable"}}
+        refute File.exists?(sim.path)
+        assert calls() == []
+
+        # An app host is not one that is routed elsewhere.
+        stand_in(sim, %{classify: classify(sim, %{"class" => "local"})})
+        assert {202, _} = issue(@shop)
+      end)
+    end
+
+    test "another person's app is refused before anything else [TC24]", %{sim: sim} do
+      stand(sim, [@shop, @blog], fn dir ->
+        {owner, other} = {person(7), person(8)}
+        {:ok, entry} = Registry.get("oldpath-app")
+        fields = Map.take(entry, ~w(release_snapshot service_vm_id url port custom_domain)a)
+        {:ok, _} = Registry.put("oldpath-app", Map.put(fields, :owner_id, owner))
+        sign_in!(dir)
+
+        # An alias of the same name opens no other way in.
+        File.write!(OldCertPath.alias_path(@shop), ~s({"fp":"abc","site":"theirs"}))
+        on_exit(fn -> File.rm(OldCertPath.alias_path(@shop)) end)
+        assert %{status: 404} = issue_as(other, @shop)
+        refute File.exists?(sim.path)
+        refute_received {:classified, _}
+
+        # A live alias has no owner here, as on the old path.
+        assert %{status: 202} = issue_as(owner, @shop)
+        assert %{status: 202} = issue_as(other, @blog)
+
+        assert [%{"requested_by" => ^owner}, %{"requested_by" => ^other}] = CertRequests.list()
+      end)
+    end
+
+    defp person(n), do: Mjolnir.Deploy.Owner.encode(<<n, n>> <> :binary.copy(<<9>>, 30))
+
+    # Tokens of an issuer whose keys are in `dir`.
+    defp sign_in!(dir) do
+      issuer = "https://certs.example"
+      Application.put_env(:mjolnir, :auth, issuer: issuer, bypass_localhost: false)
+      operator = Application.get_env(:mjolnir, :test_operator)
+      Application.put_env(:mjolnir, :test_operator, false)
+      auth_dir = Path.join(dir, "auth")
+      File.mkdir_p!(auth_dir)
+      File.chmod!(auth_dir, 0o700)
+
+      private = JOSE.JWK.generate_key({:ec, "P-256"})
+      {_, public} = private |> JOSE.JWK.to_public() |> JOSE.JWK.to_map()
+      public = Map.merge(public, %{"kid" => "A", "alg" => "ES256", "use" => "sig"})
+      opts = JwksStrategy.init_opts(issuer: issuer, auth_dir: auth_dir)
+      {:ok, _} = JwksCache.persist(%{"keys" => [public]}, opts)
+
+      if Process.whereis(JwksStrategy),
+        do: Supervisor.terminate_child(Mjolnir.Supervisor, JwksStrategy)
+
+      offline = [time_interval: 60_000, http_adapter: fn _ -> {:error, :econnrefused} end]
+      start_supervised!({JwksStrategy, Keyword.merge(opts, offline)})
+
+      on_exit(fn ->
+        Application.put_env(:mjolnir, :test_operator, operator)
+        Supervisor.restart_child(Mjolnir.Supervisor, JwksStrategy)
+      end)
+
+      Process.put(:signer, {issuer, elem(JOSE.JWK.to_map(private), 1)})
+    end
+
+    defp issue_as(user, host) do
+      {issuer, key} = Process.get(:signer)
+      claims = %{"iss" => issuer, "sub" => user, "exp" => Joken.current_time() + 600}
+      signer = Joken.Signer.create("ES256", key, %{"kid" => "A"})
+
+      Plug.Test.conn(:post, "/api/certs/issue", Jason.encode!(%{fqdn: host}))
+      |> Map.put(:remote_ip, {203, 0, 113, 9})
+      |> Plug.Conn.put_req_header("content-type", "application/json")
+      |> Plug.Conn.put_req_header(
+        "authorization",
+        "Bearer " <> Joken.generate_and_sign!(%{}, claims, signer)
+      )
+      |> Mjolnir.API.Router.call(Mjolnir.API.Router.init([]))
+    end
+
+    test "a one-shot that outlives a restart keeps its name out [TC54]", %{sim: sim} do
+      stand(sim, "", fn _ ->
+        test = self()
+        out = Path.join([sim.dir, "issued", @shop])
+
+        one_shot =
+          spawn_link(fn ->
+            Certs.issue(@shop,
+              ops: %{
+                issue_cmd: fn _ ->
+                  File.mkdir_p!(out)
+                  send(test, :ordering)
+                  receive do: (:release -> :ok)
+                  {:error, {:issue_failed, 1, "late"}}
+                end
+              }
+            )
+
+            send(test, :released)
+          end)
+
+        assert_receive :ordering
+        Sim.restart_requests!(sim, [@shop])
+
+        refused =
+          {409,
+           %{
+             "error" => "name_has_old_path_files",
+             "detail" => "certificate files exist at #{out}"
+           }}
+
+        assert issue(@shop) == refused
+        send(one_shot, :release)
+        assert_receive :released
+        assert issue(@shop) == refused
+        refute File.exists?(sim.path)
+      end)
+    end
+
+    test "a request that passed its look before the withdrawal ended is asked again [TC55]", %{
+      sim: sim
+    } do
+      stand(sim, [@shop], fn _ ->
+        {:ok, :added} = CertRequests.request(@shop, info())
+        CertRequests.observe()
+
+        # Between the look and the admission the name is stored and withdrawn.
+        stand_in(sim, %{
+          request: fn name, info ->
+            Sim.store(sim, name)
+            withdraw!(name)
+            CertRequests.request(name, info)
+          end
+        })
+
+        assert {409, %{"error" => "name_has_stored_directory"}} = issue(@shop)
+        assert Sim.on_disk(sim) == []
+      end)
+    end
+  end
+
+  # ── The projections ────────────────────────────────────────────────────────
+
+  describe "cert_present and cert_state [TC18]" do
+    test "for a listed name are the word of the gateway", %{sim: sim} do
+      stand(sim, [@shop], fn _ ->
+        for {changes, present, state} <- [
+              {[], false, "absent"},
+              {[stored: %{@shop => Sim.expiry()}], true, "served"},
+              {[answer: :absent], false, "unknown"},
+              {[answer: :foreign], false, "unknown"},
+              {[answer: :broken], false, "unknown"},
+              {[answer: :bad_request], false, "unknown"}
+            ] do
+          Sim.set(sim, changes)
+
+          capture_log(fn ->
+            assert %{"cert_present" => ^present, "cert_state" => ^state} = our_app()
+
+            assert {200, %{"cert_present" => ^present, "cert_state" => ^state}} =
+                     set_domain(@shop)
+          end)
+        end
+      end)
+    end
+
+    test "one question covers a listing, and none is asked without a listed domain", %{sim: sim} do
+      stand(sim, [@shop], fn _ ->
+        our_app()
+        assert Sim.events(sim) == [{:ask, nil}]
+      end)
+
+      Sim.clear(sim)
+
+      stand(sim, [@other], fn _ ->
+        app = our_app()
+        assert app["cert_present"] == false
+        refute is_map_key(app, "cert_state")
+        assert {200, body} = set_domain(@shop)
+        refute is_map_key(body, "cert_state")
+        assert Sim.events(sim) == []
+      end)
+    end
+  end
+
+  describe "GET /api/certs [TC19, TC38, TC39]" do
+    test "adds a listed name from the store, unless a block has it", %{sim: sim} do
+      stand(sim, [@shop, @blog, @other], fn dir ->
+        {200, before} = get("/api/certs")
+        assert before == %{"certs" => []}
+
+        # 5 March 2027, 12:00 UTC: the day has one digit.
+        until = 1_804_248_000
+        Sim.set(sim, stored: %{@shop => until, @blog => until, "unlisted.example.com" => until})
+        OldCertPath.block!(dir, @blog)
+
+        assert {200, %{"certs" => [block, stored]} = body} = get("/api/certs")
+        refute is_map_key(body, "partial")
+
+        assert block == %{
+                 "host" => @blog,
+                 "issuer" => "C=US, O=Test CA, CN=Block R1",
+                 "not_after" => "Mar  5 12:00:00 2027 GMT",
+                 "sans" => ["*.block.example.com", "block.example.com"]
+               }
+
+        assert stored == %{
+                 "host" => @shop,
+                 "issuer" => "C=US, O=Let's Encrypt, CN=R11",
+                 "not_after" => "Mar  5 12:00:00 2027 GMT",
+                 "sans" => [@shop]
+               }
+
+        assert %{"certs" => [block, stored]} == fixture("list.json")
+
+        # Usable or not: the list is an inventory.
+        Sim.set(sim, tls: false)
+        assert {200, %{"certs" => [_, _]}} = get("/api/certs")
+      end)
+    end
+
+    test "is partial without an answer, and not with an empty list", %{sim: sim} do
+      stand(sim, [@shop], fn dir ->
+        OldCertPath.block!(dir, @blog)
+
+        for answer <- [:absent, :foreign, :broken, :bad_request] do
+          Sim.set(sim, answer: answer)
+
+          capture_log(fn ->
+            assert {200, %{"certs" => [%{"host" => @blog}], "partial" => true}} =
+                     get("/api/certs")
+          end)
+        end
+      end)
+    end
+
+    test "today's filter holds for an entry of the store [TC19]", %{sim: sim} do
+      stand(sim, [@shop, @blog, @other], fn _ ->
+        Sim.set(sim, stored: Map.new([@shop, @blog, @other], &{&1, Sim.expiry()}))
+        {certs, %{}} = Mjolnir.API.CertStore.extend([])
+
+        visible = fn user, owned ->
+          for c <- certs, Certs.include_cert?(c, %{user_id: user}, MapSet.new(owned)), do: c.host
+        end
+
+        assert visible.("localhost", []) == [@shop, @blog, @other]
+        # Their own domain, and a live alias.
+        assert visible.("someone", [@shop]) == [@shop, @blog]
+        File.write!(OldCertPath.alias_path(@blog), "not json")
+        assert visible.("someone", []) == []
+      end)
+    end
+  end
+
+  test "the fixtures of the client are the bodies of the router [TC38]", %{sim: sim} do
+    stand(sim, [@shop], fn _ ->
+      assert {202, pending} = issue(@shop)
+      assert pending == fixture("issue_pending.json")
+      Sim.set(sim, stored: %{@shop => 1_805_544_000})
+      assert {200, unchanged} = issue(@shop)
+      assert %{unchanged | "status" => "installed"} == fixture("issue.json")
+      assert fixture("issue.json")["not_after"] == "2027-03-20T12:00:00Z"
+      # The old path gives the same one.
+      assert OldCertPath.recorded()["issue app"]["body"] == fixture("issue.json")
+      Sim.set(sim, answer: :foreign)
+      capture_log(fn -> assert our_app() == hd(fixture("apps_unknown.json")["apps"]) end)
+
+      capture_log(fn ->
+        assert {200, body} = set_domain(@shop)
+        assert body == fixture("domain_unknown.json")
+      end)
+    end)
+  end
+
+  # They are in the client's crate, which is built without the rest of this tree.
+  defp fixture(name) do
+    Path.join("native/mjolnir_client/tests/fixtures", "cert_" <> name)
+    |> File.read!()
+    |> Jason.decode!()
+  end
+
+  # ── No answer ──────────────────────────────────────────────────────────────
+
+  test "no answer, four ways, is said in the log and nowhere counted [TC28]", %{sim: sim} do
+    stand(sim, [@shop], fn _ ->
+      {:ok, :added} = CertRequests.request(@shop, info())
+
+      for {answer, word} <- [
+            absent: "absent",
+            foreign: "peer",
+            broken: "type",
+            bad_request: "bad_request"
+          ] do
+        Sim.set(sim, answer: answer)
+
+        log =
+          capture_log(fn ->
+            assert {202, %{"status" => "pending"}} = issue(@shop)
+            assert our_app()["cert_state"] == "unknown"
+          end)
+
+        assert log =~ "the gateway gave no answer: #{word}"
+        # Once for the look, once for the wait, once for the list.
+        assert length(String.split(log, "Cert store: the gateway gave no answer")) == 4
+      end
+    end)
+  end
+
+  test "a gateway without the operation still confirms a publication [TC28]", %{sim: sim} do
+    routes = GatewaySim.start!(Path.join(sim.dir, "routes"))
+    Sim.set(sim, answer: :bad_request)
+    [serving: certificates, unit_pids: pids] = Sim.serving(sim)
+    [serving: publication, unit_pids: _] = GatewaySim.serving(routes)
+
+    both = fn
+      {:certificates, _, _} = question -> certificates.(question)
+      question -> publication.(question)
+    end
+
+    assert Serving.ask([names: [@shop]], op: :certificates, serving: both, unit_pids: pids) ==
+             :bad_request
+
+    level = Logger.level()
+    on_exit(fn -> Logger.configure(level: level) end)
+    Logger.configure(level: :info)
+
+    log =
+      capture_log(fn ->
+        assert {:ok, _, _} =
+                 routes
+                 |> GatewaySim.opts()
+                 |> Keyword.merge(
+                   serving: both,
+                   registry_entries: [],
+                   apexes: ["example.com"],
+                   protected_hosts: MapSet.new()
+                 )
+                 |> Mjolnir.Gateway.Publisher.render()
+      end)
+
+    assert log =~ "confirmed by socket"
+    refute log =~ "inference"
+  end
+end
