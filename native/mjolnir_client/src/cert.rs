@@ -34,6 +34,9 @@ struct CertSummary {
 #[derive(Deserialize)]
 struct CertsList {
     certs: Vec<CertSummary>,
+    /// The gateway did not say which certificates it holds.
+    #[serde(default)]
+    partial: bool,
 }
 
 /// `mj cert issue <fqdn>` — ask the host to HTTP-01 issue and install [[cert]].
@@ -73,7 +76,7 @@ pub async fn cmd_cert_issue(
     println!("Not after: {}", resp.not_after.as_deref().unwrap_or("-"));
     if resp.status == "pending" {
         println!(
-            "\nThe gateway has the request and does not serve the certificate yet.\n\
+            "\nNot confirmed: the host has not seen the gateway serve this certificate.\n\
              Run `mj cert issue {}` again to look.",
             resp.fqdn
         );
@@ -99,12 +102,18 @@ pub async fn cmd_cert_ls(
         return Ok(());
     }
 
-    let certs: Vec<CertSummary> = serde_json::from_str::<CertsList>(&body)
-        .context("failed to parse certs list response")?
-        .certs;
+    let CertsList { certs, partial } =
+        serde_json::from_str(&body).context("failed to parse certs list response")?;
 
+    if partial {
+        eprintln!(
+            "This list is not complete: the gateway did not say which certificates it holds."
+        );
+    }
     if certs.is_empty() {
-        eprintln!("No custom-domain certificates installed.");
+        if !partial {
+            eprintln!("No custom-domain certificates installed.");
+        }
         return Ok(());
     }
 
@@ -148,6 +157,7 @@ mod tests {
     fn list_entries_of_a_block_and_of_the_store_parse() {
         let list: CertsList = serde_json::from_str(body!("list.json")).unwrap();
         assert_eq!(list.certs.len(), 2);
+        assert!(!list.partial);
         for cert in &list.certs {
             assert_eq!(cert.not_after.as_deref(), Some("Mar  5 12:00:00 2027 GMT"));
             assert!(cert.issuer.as_deref().unwrap().starts_with("C=US, O="));

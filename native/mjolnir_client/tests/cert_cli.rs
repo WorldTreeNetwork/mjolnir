@@ -4,9 +4,15 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::process::{Command, Output};
+use std::time::Duration;
 
 /// Run `mj args --api <server>` against a server that answers once.
 fn mj(args: &[&str], status: &str, body: &'static str) -> Output {
+    mj_after(Duration::ZERO, args, status, body)
+}
+
+/// The same, with a server that takes `wait` to answer.
+fn mj_after(wait: Duration, args: &[&str], status: &str, body: &'static str) -> Output {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let api = format!("http://{}", listener.local_addr().unwrap());
     let head = format!(
@@ -30,6 +36,7 @@ fn mj(args: &[&str], status: &str, body: &'static str) -> Output {
             }
         }
         reader.read_exact(&mut vec![0; length]).unwrap();
+        std::thread::sleep(wait);
         stream.write_all(head.as_bytes()).unwrap();
         stream.write_all(body.as_bytes()).unwrap();
     });
@@ -70,6 +77,38 @@ fn a_pending_certificate_is_no_failure() {
         text.contains("Run `mj cert issue shop.example.com` again"),
         "{text}"
     );
+    // The answer is the same for a gateway that said nothing at all.
+    assert!(text.contains("Not confirmed"), "{text}");
+    assert!(!text.contains("has the request"), "{text}");
+}
+
+/// The host answers after its own wait of 120 seconds. Two minutes long:
+/// `cargo test -p mjolnir-client --test cert_cli -- --ignored`
+#[test]
+#[ignore = "waits two minutes"]
+fn the_client_waits_as_long_as_the_host() {
+    let body = include_str!("fixtures/cert_issue_pending.json");
+    let output = mj_after(Duration::from_secs(122), &ISSUE, "202 Accepted", body);
+    assert!(output.status.success(), "{}", err(&output));
+    assert!(out(&output).contains("Status:    pending"));
+}
+
+#[test]
+fn a_list_that_is_not_complete_says_so() {
+    let list = |body| mj(&["cert", "ls"], "200 OK", body);
+    let empty = list(r#"{"certs":[],"partial":true}"#);
+    assert!(empty.status.success(), "{}", err(&empty));
+    assert!(err(&empty).contains("not complete"), "{}", err(&empty));
+    assert!(!err(&empty).contains("No custom-domain"), "{}", err(&empty));
+
+    let one = r#"{"certs":[{"host":"a.example.com","not_after":null,"issuer":null,"sans":null}],"partial":true}"#;
+    let one = list(one);
+    assert!(err(&one).contains("not complete"), "{}", err(&one));
+    assert!(out(&one).contains("a.example.com"), "{}", out(&one));
+
+    let whole = list(r#"{"certs":[]}"#);
+    assert!(err(&whole).contains("No custom-domain"), "{}", err(&whole));
+    assert!(!err(&whole).contains("not complete"), "{}", err(&whole));
 }
 
 #[test]
