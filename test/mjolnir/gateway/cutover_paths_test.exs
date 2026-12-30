@@ -490,6 +490,12 @@ defmodule Mjolnir.Gateway.CutoverPathsTest do
   end
 
   defp arrange("A is replaced while it answers", ctx, _) do
+    # The replacement is started by A, which has no `on_exit`.
+    on_exit(fn ->
+      for {pid, _} <- Elixir.Registry.lookup(Mjolnir.VMRegistry, ctx.a),
+          do: Process.exit(pid, :kill)
+    end)
+
     StandInVm.set(ctx.vm_a,
       on_state: fn ->
         Elixir.Registry.unregister(Mjolnir.VMRegistry, ctx.a)
