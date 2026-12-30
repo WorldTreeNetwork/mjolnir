@@ -56,6 +56,11 @@ defmodule Mjolnir.Gateway.Config do
   @spec applied_config_path(keyword()) :: String.t()
   def applied_config_path(opts \\ []), do: Path.join(state_dir(opts), "applied-config")
 
+  @doc "The gateway binary that is run."
+  @spec bin(keyword()) :: String.t()
+  def bin(opts \\ []),
+    do: Keyword.get(opts, :bin, Application.get_env(:mjolnir, :gateway_bin, @default_bin))
+
   @doc """
   `config check --json`. With routes disabled this does not run a program and
   returns the configured apex list with no hosts.
@@ -312,19 +317,6 @@ defmodule Mjolnir.Gateway.Config do
 
   def serves_unambiguous?(_, _, _, _), do: false
 
-  @doc "Every route declaration by name: `%{fqdn => [{parsed_backend, source}]}`."
-  @spec route_index(map()) :: %{String.t() => [{term(), term()}]}
-  def route_index(body) do
-    for host <- hosts_of(body),
-        host_field(host, "kind") == "route",
-        name = normal_fqdn(host_field(host, "fqdn")),
-        reduce: %{} do
-      index ->
-        entry = {parse_backend(host_field(host, "backend")), host_field(host, "source")}
-        Map.update(index, name, [entry], &(&1 ++ [entry]))
-    end
-  end
-
   @doc "Source of a route for `fqdn` that is not `ip`:`port`, when the body names one."
   @spec conflicting_source(map(), String.t(), String.t(), integer()) :: String.t() | nil
   def conflicting_source(body, fqdn, ip, port)
@@ -471,8 +463,7 @@ defmodule Mjolnir.Gateway.Config do
   @port_grace 500
 
   defp port_exec(args, opts) do
-    bin = Keyword.get(opts, :bin, Application.get_env(:mjolnir, :gateway_bin, @default_bin))
-    open_session(bin, args, opts)
+    open_session(bin(opts), args, opts)
   end
 
   defp open_session(bin, args, opts) do
@@ -556,10 +547,7 @@ defmodule Mjolnir.Gateway.Config do
     System.get_env()
     |> Map.put("GATEWAY_CONFIG", base)
     |> Map.put("GATEWAY_CONFIG_D", dropin)
-    |> Map.put(
-      "BIN",
-      Keyword.get(opts, :bin, Application.get_env(:mjolnir, :gateway_bin, @default_bin))
-    )
+    |> Map.put("BIN", bin(opts))
     |> Enum.map(fn {k, v} -> {String.to_charlist(k), String.to_charlist(v)} end)
   end
 

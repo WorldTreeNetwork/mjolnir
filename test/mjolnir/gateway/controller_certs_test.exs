@@ -1196,7 +1196,8 @@ defmodule Mjolnir.Gateway.ControllerCertsTest do
         "fqdn" => "app.example.com",
         "kind" => "route",
         "source" => "gateway.d/apps.toml",
-        "backend" => "10.1.2.3:3000"
+        "backend" => "10.1.2.3:3000",
+        "tcp" => %{"ip" => "10.1.2.3", "port" => 3000}
       }
     ])
   end

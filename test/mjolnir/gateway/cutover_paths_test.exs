@@ -53,7 +53,7 @@ defmodule Mjolnir.Gateway.CutoverPathsTest do
     {8, "the VM registry goes down while A answers", :kept},
     {9, "another name routes to A on another port", :kept},
     {9, "another name routes to A's mapped address", :kept},
-    {9, "a backend that cannot be read", :kept},
+    {9, "an unrelated route to a mapped address with a scope", :kept},
     {9, "an unrelated route to port 0", :kept},
     {9, "an unrelated route to an address with a scope", :kept},
     {9, "A's address is not known", :kept},
@@ -68,6 +68,7 @@ defmodule Mjolnir.Gateway.CutoverPathsTest do
     {11, "the VM registry restarts after the question", :kept},
     {11, "A is replaced after the count was read", :kept},
     {12, "the files are refused before the write", :kept},
+    {12, "one route of a check has no endpoint", :kept},
     {12, "the files are refused by the reload", :kept},
     {12, "a file is saved after the load", :kept},
     {12, "the generated file has an older id", :kept},
@@ -92,6 +93,7 @@ defmodule Mjolnir.Gateway.CutoverPathsTest do
     "the reconciler exits" => {0, 0, 0, 0},
     # The check of the files on disk refuses them, and nothing is written.
     "the files are refused before the write" => {1, 0, 0, 0},
+    "one route of a check has no endpoint" => {1, 0, 0, 0},
     # No answer is of a load after the note, so nothing is looked at.
     "no reload is delivered" => {2, 1, 0, 0},
     "the files are refused by the reload" => {2, 1, 0, 0},
@@ -525,12 +527,17 @@ defmodule Mjolnir.Gateway.CutoverPathsTest do
     []
   end
 
-  defp arrange("a backend that cannot be read", ctx, _) do
+  defp arrange("an unrelated route to a mapped address with a scope", ctx, _) do
+    hand!(ctx, Sim.route("other.example.com", "[::ffff:10.0.0.60%3]:80"))
+    []
+  end
+
+  defp arrange("one route of a check has no endpoint", ctx, _) do
     host = %{
       "fqdn" => "other.example.com",
       "kind" => "route",
       "source" => @hand,
-      "backend" => "not-a-backend"
+      "backend" => "10.0.0.60:80"
     }
 
     each_body(ctx, &Map.update!(&1, "hosts", fn hosts -> hosts ++ [host] end))

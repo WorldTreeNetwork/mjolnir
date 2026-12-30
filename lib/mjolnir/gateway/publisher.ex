@@ -5,6 +5,7 @@ defmodule Mjolnir.Gateway.Publisher do
 
   alias Mjolnir.Deploy.Registry
   alias Mjolnir.Gateway.Config
+  alias Mjolnir.Gateway.Hosts
   alias Mjolnir.Gateway.Routes
   alias Mjolnir.Gateway.Serving
 
@@ -51,6 +52,8 @@ defmodule Mjolnir.Gateway.Publisher do
 
   defp publish(path, running, opts) do
     id = publication_id()
+    # Set by the first check that gives no endpoints, so that one line says it.
+    opts = Keyword.put(opts, :untyped, :atomics.new(1, []))
 
     with :ok <- time_left(opts),
          {:ok, entries} <- load_entries(opts),
@@ -73,10 +76,6 @@ defmodule Mjolnir.Gateway.Publisher do
         )
 
         err
-
-      other ->
-        cleanup_candidate(path, id)
-        {:error, other}
     end
   end
 
@@ -144,7 +143,7 @@ defmodule Mjolnir.Gateway.Publisher do
   # `{:write, held, opts}` carries the answer, if there was one, so that the
   # next can be compared with it, and otherwise a budget that it passed.
   defp try_unchanged(path, id, routes, entries, running, opts) do
-    expected = expected_endpoints(routes)
+    expected = Enum.map(routes, &target/1)
 
     with mode when mode != :off <- Serving.query_mode(opts),
          {:ok, %{head: head, answers: answers}} <-
@@ -156,7 +155,6 @@ defmodule Mjolnir.Gateway.Publisher do
              ask_opts(opts, nil)
            ) do
       with true <- at_rest?(head) and head.rejected == nil,
-           true <- length(expected) == length(routes),
            true <- answers.generated_equals and answers.served_alone,
            true <- file_is_r?(path, routes, opts),
            :ok <- time_left(opts),
@@ -185,18 +183,6 @@ defmodule Mjolnir.Gateway.Publisher do
   end
 
   defp read_generated(path, opts), do: Keyword.get(opts, :read_generated, &File.read/1).(path)
-
-  defp expected_endpoints(routes) do
-    Enum.flat_map(routes, fn route ->
-      case Config.parse_backend(route.backend) do
-        {:ok, {ip, port}} when is_binary(ip) and is_integer(port) ->
-          [{Routes.route_fqdn(route), ip, port}]
-
-        _ ->
-          []
-      end
-    end)
-  end
 
   # Only a path with no entry, and only under `:auto`, selects the inference.
   defp choose_path(opts, held) do
@@ -442,14 +428,14 @@ defmodule Mjolnir.Gateway.Publisher do
     Routes.build_routes(entries, extra(opts), running, apexes, resolver(opts), reserved: reserved)
   end
 
-  # Every name whose VM should be reachable, with our address for it. It does
+  # Every name whose VM should be reachable, with our endpoint for it. It does
   # not depend on what the gateway declares now, so a passing edit there cannot
   # make the controller forget a name.
   defp wanted(opts, running, entries) do
     ip = resolver(opts)
 
     for spec <- Routes.reachable_specs(entries, extra(opts), running),
-        do: {spec.fqdn, "#{ip.(spec.vm_id)}:#{spec.port}"}
+        do: {spec.fqdn, ip.(spec.vm_id), spec.port}
   end
 
   defp extra(opts) do
@@ -471,14 +457,14 @@ defmodule Mjolnir.Gateway.Publisher do
 
     with :ok <- time_left(opts),
          {:ok, checked} <- gateway(opts, %{replace: replace}),
-         index = Config.route_index(checked),
-         :ok <- listed(routes, index, Config.generated_source(opts)) do
-      case Enum.split_with(routes, &(rivals(target(&1), index) == [])) do
+         {:ok, hosts} <- Hosts.from_check(checked),
+         :ok <- listed(routes, hosts, Config.generated_source(opts)) do
+      case Enum.split_with(routes, &(Hosts.rivals(hosts, target(&1)) == [])) do
         {routes, []} ->
           {:ok, routes}
 
         {keep, dropped} ->
-          Enum.each(dropped, &warn_contested(&1, index))
+          Enum.each(dropped, &warn_contested(&1, hosts))
 
           with :ok <- time_left(opts), :ok <- rewrite(path, id, keep) do
             settle(path, id, keep, opts)
@@ -487,41 +473,26 @@ defmodule Mjolnir.Gateway.Publisher do
     end
   end
 
-  defp listed(routes, index, source) do
-    ours? = fn route ->
-      {fqdn, backend} = target(route)
-      {Config.parse_backend(backend), source} in Map.get(index, fqdn, [])
-    end
-
-    if Enum.all?(routes, ours?), do: :ok, else: {:error, :route_not_in_check}
+  defp listed(routes, hosts, source) do
+    if Enum.all?(routes, &Hosts.declared_in?(hosts, source, target(&1))),
+      do: :ok,
+      else: {:error, :route_not_in_check}
   end
 
-  # Wanted names the gateway does not serve at our address alone, whatever the
+  # Wanted names the gateway does not serve at our endpoint alone, whatever the
   # reason: no apex, reserved, contested before or after the check, not listed.
   defp unserved(wanted, fresh) do
-    index = Config.route_index(fresh)
-
-    for {fqdn, _} = target <- wanted,
-        not Map.has_key?(index, fqdn) or rivals(target, index) != [],
-        do: fqdn
+    hosts = Hosts.from_check(fresh)
+    for {fqdn, _, _} = target <- wanted, not Hosts.served_alone?(hosts, target), do: fqdn
   end
 
-  defp target(route), do: {Routes.route_fqdn(route), route.backend}
+  defp target(route), do: {Routes.route_fqdn(route), route.address, route.port}
 
-  defp rivals({fqdn, backend}, index) do
-    endpoint = Config.parse_backend(backend)
-
-    index
-    |> Map.get(fqdn, [])
-    |> Enum.reject(fn {found, _source} -> found == endpoint and endpoint != :error end)
-  end
-
-  defp warn_contested(route, index) do
-    [{_, source} | _] = rivals(target(route), index)
-    where = if is_binary(source), do: " in #{source}", else: ""
+  defp warn_contested(route, hosts) do
+    [%{source: source} | _] = Hosts.rivals(hosts, target(route))
 
     Logger.warning(
-      "Gateway.Routes: leaving out #{Routes.route_fqdn(route)}; another declaration#{where}"
+      "Gateway.Routes: leaving out #{Routes.route_fqdn(route)}; another declaration in #{source}"
     )
   end
 
@@ -594,28 +565,27 @@ defmodule Mjolnir.Gateway.Publisher do
   end
 
   defp gateway(opts, call) do
+    with {:ok, body} <- checked(opts, call),
+         true <- is_list(body["apexes"] || body[:apexes]),
+         {:ok, hosts} <- Hosts.from_check(body) do
+      if Hosts.untyped?(hosts) and :atomics.exchange(opts[:untyped], 1, 1) == 0 do
+        Logger.warning(
+          "Gateway.Routes: untyped check: #{Config.bin(opts)} prints no endpoints; " <>
+            "a previous VM of an app with a domain is kept"
+        )
+      end
+
+      {:ok, body}
+    else
+      _ -> {:error, :gateway_config_unreadable}
+    end
+  end
+
+  # A check given by the seam passes the validation of the real one.
+  defp checked(opts, call) do
     case Keyword.get(opts, :check) do
-      fun when is_function(fun, 1) ->
-        case fun.(call) do
-          {:ok, body} = ok when is_map(body) ->
-            hosts = Config.hosts_of(body)
-
-            if is_list(body["apexes"] || body[:apexes]) and
-                 Enum.all?(hosts, &Config.host_complete?/1) do
-              ok
-            else
-              {:error, :gateway_config_unreadable}
-            end
-
-          {:error, :gateway_config_unreadable} ->
-            {:error, :gateway_config_unreadable}
-
-          _ ->
-            {:error, :gateway_config_unreadable}
-        end
-
-      _ ->
-        Config.check(check_opts(opts, call))
+      fun when is_function(fun, 1) -> fun.(call)
+      _ -> Config.check(check_opts(opts, call))
     end
   end
 

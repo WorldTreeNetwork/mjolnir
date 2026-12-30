@@ -52,12 +52,20 @@ defmodule Mjolnir.Gateway.Routes do
   @default_port 3000
 
   defmodule Route do
-    @moduledoc "A single rendered `[[route]]`: `(apex, subdomain) → backend`."
+    @moduledoc """
+    One `[[route]]` to write: `(apex, subdomain) → address:port`. The backend text
+    is made from the pair when the file is rendered and is never read back.
+    """
 
-    @type t :: %__MODULE__{apex: String.t(), subdomain: String.t(), backend: String.t()}
+    @type t :: %__MODULE__{
+            apex: String.t(),
+            subdomain: String.t(),
+            address: String.t(),
+            port: 1..65_535
+          }
 
-    @enforce_keys [:apex, :subdomain, :backend]
-    defstruct [:apex, :subdomain, :backend]
+    @enforce_keys [:apex, :subdomain, :address, :port]
+    defstruct [:apex, :subdomain, :address, :port]
   end
 
   # ==========================================================================
@@ -202,7 +210,7 @@ defmodule Mjolnir.Gateway.Routes do
         [[route]]
         apex      = #{quote_str(r.apex)}
         subdomain = #{quote_str(r.subdomain)}
-        backend   = #{quote_str(r.backend)}
+        backend   = #{quote_str(Mjolnir.Gateway.Hosts.backend_text(r.address, r.port))}
         """
       end)
 
@@ -474,7 +482,8 @@ defmodule Mjolnir.Gateway.Routes do
                 %Route{
                   apex: apex,
                   subdomain: subdomain,
-                  backend: "#{ip_resolver.(vm_id)}:#{port}"
+                  address: ip_resolver.(vm_id),
+                  port: port
                 }
               ]
             end

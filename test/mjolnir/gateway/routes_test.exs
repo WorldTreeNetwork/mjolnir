@@ -124,7 +124,7 @@ defmodule Mjolnir.Gateway.RoutesTest do
       routes = Routes.build_routes(entries, [], ["vm-1"], @apexes, resolver())
 
       assert routes == [
-               %Route{apex: "identikey.io", subdomain: "zine", backend: "10.0.0.1:3000"}
+               %Route{apex: "identikey.io", subdomain: "zine", address: "10.0.0.1", port: 3000}
              ]
     end
 
@@ -163,7 +163,12 @@ defmodule Mjolnir.Gateway.RoutesTest do
           routes = Routes.build_routes(entries, [], ["vm-1"], @apexes, resolver())
 
           assert routes == [
-                   %Route{apex: "identikey.io", subdomain: "zine", backend: "10.0.0.1:3000"}
+                   %Route{
+                     apex: "identikey.io",
+                     subdomain: "zine",
+                     address: "10.0.0.1",
+                     port: 3000
+                   }
                  ]
         end)
 
@@ -257,7 +262,7 @@ defmodule Mjolnir.Gateway.RoutesTest do
   describe "render_toml/1" do
     test "renders the contracted [[route]] shape" do
       routes = [
-        %Route{apex: "identikey.io", subdomain: "zine", backend: "10.237.178.231:3000"}
+        %Route{apex: "identikey.io", subdomain: "zine", address: "10.237.178.231", port: 3000}
       ]
 
       toml = Routes.render_toml(routes)
@@ -278,8 +283,8 @@ defmodule Mjolnir.Gateway.RoutesTest do
 
     test "renders multiple blocks" do
       routes = [
-        %Route{apex: "identikey.io", subdomain: "a", backend: "10.0.0.1:3000"},
-        %Route{apex: "identikey.io", subdomain: "b", backend: "10.0.0.2:3000"}
+        %Route{apex: "identikey.io", subdomain: "a", address: "10.0.0.1", port: 3000},
+        %Route{apex: "identikey.io", subdomain: "b", address: "10.0.0.2", port: 3000}
       ]
 
       toml = Routes.render_toml(routes)

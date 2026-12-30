@@ -42,6 +42,8 @@ defmodule Mjolnir.Test.GatewaySim do
       reloads: Keyword.get(opts, :reloads, :auto),
       socket: Keyword.get(opts, :socket, :socket),
       marker: Keyword.get(opts, :marker, :prompt),
+      # The check of a gateway binary older than the typed endpoint.
+      untyped: Keyword.get(opts, :untyped, false),
       applied: nil,
       phase: :publication,
       hooks: %{},
@@ -214,13 +216,15 @@ defmodule Mjolnir.Test.GatewaySim do
 
   @doc "What a check says, without being one that is recorded."
   def look(sim, call, n \\ 0) do
+    fields = ~w(fqdn kind source backend) ++ if get(sim, :untyped), do: [], else: ~w(tcp unix)
+
     with {:ok, loaded} <- read(sim.dir, call[:replace]) do
       {:ok,
        %{
          "version" => 1,
          "digest" => loaded.digest,
          "apexes" => Enum.map(loaded.apexes, &Map.take(&1, ["suffix"])),
-         "hosts" => Enum.map(loaded.hosts, &Map.take(&1, ~w(fqdn kind source backend))),
+         "hosts" => Enum.map(loaded.hosts, &Map.take(&1, fields)),
          "names" => [],
          # Tells one check's body from another's.
          "mark" => n
@@ -447,7 +451,17 @@ defmodule Mjolnir.Test.GatewaySim do
         do: Map.put(host, "serving", first[host["fqdn"]] == at)
   end
 
-  # Not the controller's parser: that one is under test.
+  @doc """
+  A host of a check body from its name and backend: a route of the generated file
+  unless it says otherwise, with the endpoint that the gateway prints for it.
+  """
+  def host(fields) do
+    host = Map.merge(%{"kind" => "route", "source" => "gateway.d/apps.toml"}, fields)
+    if host["kind"] == "route", do: Map.merge(endpoint(host["backend"]), host), else: host
+  end
+
+  # The controller has no parser that this could share. `HostsTest` compares it
+  # with what the real binary printed.
   @doc "The endpoint of a backend as the gateway parses it."
   def endpoint("unix:" <> path), do: %{"unix" => path}
 
@@ -455,18 +469,23 @@ defmodule Mjolnir.Test.GatewaySim do
     [_, v6, scope, v4, port] =
       Regex.run(~r/\A(?:\[([^%\]]+)(?:%(\d+))?\]|([0-9.]+)):(\d+)\z/, backend)
 
-    ip =
-      case v6 do
-        "" -> v4
-        "::ffff:" <> dotted -> dotted
-        other -> other
+    {:ok, address} = :inet.parse_strict_address(to_charlist(if v6 == "", do: v4, else: v6))
+
+    address =
+      case address do
+        {0, 0, 0, 0, 0, 0xFFFF, hi, lo} ->
+          {div(hi, 256), rem(hi, 256), div(lo, 256), rem(lo, 256)}
+
+        other ->
+          other
       end
 
-    tcp = %{"ip" => ip, "port" => String.to_integer(port)}
+    tcp = %{"ip" => to_string(:inet.ntoa(address)), "port" => String.to_integer(port)}
 
-    %{
-      "tcp" => if(scope == "", do: tcp, else: Map.put(tcp, "scope", String.to_integer(scope)))
-    }
+    # A scope id of zero is no scope.
+    if String.to_integer("0" <> scope) == 0,
+      do: %{"tcp" => tcp},
+      else: %{"tcp" => Map.put(tcp, "scope", String.to_integer(scope))}
   end
 
   # ── Bookkeeping ────────────────────────────────────────────────────────────

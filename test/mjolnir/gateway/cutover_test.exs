@@ -43,6 +43,7 @@ defmodule Mjolnir.Gateway.CutoverTest do
   alias Mjolnir.Deploy.Runtime
   alias Mjolnir.Gateway.Publisher
   alias Mjolnir.Gateway.RouteReconciler
+  alias Mjolnir.Test.GatewaySim, as: Sim
 
   @plan %{start_command: "true", port: 3000}
   @domain "app.example.com"
@@ -151,18 +152,24 @@ defmodule Mjolnir.Gateway.CutoverTest do
     assert stops(ops2) == ["vm-a"]
   end
 
-  test "an unparseable backend and a missing host field keep the previous VM", %{registry: name} do
-    seed(name, "app", "vm-a", @domain)
-
-    bad =
-      hosts_body([
-        %{"fqdn" => @domain, "backend" => "10.0.0.2:3000"},
-        %{"fqdn" => "x.example.com", "backend" => "not-a-backend"}
-      ])
-
-    ops = ops(name, publish: fn -> {:ok, :confirmed, bad} end)
-    assert {:ok, %{route: "pending"}} = start_linux(ops)
-    assert stops(ops) == []
+  test "a route that may be anywhere and a missing host field keep the previous VM", %{
+    registry: name
+  } do
+    for other <- [
+          Sim.host(%{"fqdn" => "x.example.com", "backend" => "10.9.9.9:0"}),
+          Sim.host(%{"fqdn" => "x.example.com", "backend" => "[fe80::9%2]:80"}),
+          Map.delete(
+            Sim.host(%{"fqdn" => "x.example.com", "backend" => "10.9.9.9:80"}),
+            "backend"
+          )
+        ] do
+      seed(name, "app", "vm-a", @domain)
+      body = hosts_body([exact("10.0.0.2", 3000)])
+      body = Map.update!(body, "hosts", &(&1 ++ [other]))
+      ops = ops(name, publish: fn -> {:ok, :confirmed, body} end)
+      assert {:ok, %{route: "pending"}} = start_linux(ops)
+      assert stops(ops) == []
+    end
   end
 
   test "the stop uses the VM the write displaced, not the earlier read", %{registry: name} do
@@ -1232,26 +1239,24 @@ defmodule Mjolnir.Gateway.CutoverTest do
   test "a conflicting route that cannot be rewritten out refuses the publication", %{dir: dir} do
     path = Path.join(dir, "apps.toml")
     File.write!(path, "before\n")
-    on_exit(fn -> File.chmod(dir, 0o755) end)
     {:ok, checks} = Agent.start_link(fn -> 0 end)
 
-    hosts = [
-      %{"fqdn" => "app.example.com", "kind" => "route", "backend" => "10.9.9.9:3000"},
-      %{"fqdn" => "app.example.com", "kind" => "route", "backend" => "10.0.0.2:3000"}
-    ]
+    hosts = [elsewhere("app.example.com"), exact("10.0.0.2", 3000)]
 
     check = fn call ->
       if call[:replace] do
-        n = Agent.get_and_update(checks, &{&1, &1 + 1})
-        # The rewrite after the first candidate check cannot write here.
-        File.chmod!(dir, if(n == 0, do: 0o555, else: 0o755))
+        Agent.update(checks, &(&1 + 1))
+        # The rewrite after the first check of the candidate cannot replace this.
+        {_, candidate} = call[:replace]
+        File.rm!(candidate)
+        File.mkdir!(candidate)
         {:ok, hosts_body(hosts)}
       else
         {:ok, hosts_body([])}
       end
     end
 
-    assert {:error, _} =
+    assert {:error, :eisdir} =
              Publisher.render(
                path: path,
                check: check,
@@ -2218,7 +2223,7 @@ defmodule Mjolnir.Gateway.CutoverTest do
         running <- [@b58, @uuid] do
       File.rm(path)
 
-      assert {:ok, [%{backend: "10.0.0.2:3000"}], {:confirmed, _}} =
+      assert {:ok, [%{address: "10.0.0.2", port: 3000}], {:confirmed, _}} =
                Publisher.render(
                  file_opts(path, check, entries,
                    extra_domains: extra,
@@ -2248,7 +2253,7 @@ defmodule Mjolnir.Gateway.CutoverTest do
 
     assert {:ok, routes, {:confirmed, _}} = Mjolnir.Gateway.Routes.render_and_reload(opts)
     booting = Mjolnir.Network.allocate_ip("vm-new")
-    assert Enum.map(routes, & &1.backend) == [real <> ":3000", booting <> ":3000"]
+    assert Enum.map(routes, &{&1.address, &1.port}) == [{real, 3000}, {booting, 3000}]
   end
 
   test "many blocked VMs do not use up the publication", %{dir: dir} do
@@ -2505,7 +2510,7 @@ defmodule Mjolnir.Gateway.CutoverTest do
   defp exact(ip, port), do: %{"fqdn" => @domain, "kind" => "route", "backend" => "#{ip}:#{port}"}
 
   defp hosts_body(hosts) do
-    hosts = Enum.map(hosts, &Map.put_new(&1, "kind", "route"))
+    hosts = Enum.map(hosts, &Sim.host/1)
 
     %{
       "version" => 1,

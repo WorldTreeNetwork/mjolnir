@@ -298,7 +298,8 @@ defmodule Mjolnir.Gateway.UnchangedTest do
           "fqdn" => @domain,
           "kind" => "route",
           "backend" => "10.0.0.2:3000",
-          "source" => "gateway.d/apps.toml"
+          "source" => "gateway.d/apps.toml",
+          "tcp" => %{"ip" => "10.0.0.2", "port" => 3000}
         }
       ],
       "names" => []
