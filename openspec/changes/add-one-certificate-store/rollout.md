@@ -57,6 +57,14 @@ Checks after it: `status/0` `value: :dormant`, empty `allow_list`, nothing reque
 
 The nightly unit, started by hand at 19:22 (no certificate is inside 30 days; the earliest expiry is 2027-02-02): `Result=success`, exit 0, and `cert renew: none due` in the journal of `mjolnir.service`. That is the line neither release printed before (rehearsal note F2), so the logging rule of steer point 49 works on production. This closes A2. The unresolved case was not provoked on production; it rests on the tests, the review and the local two-node runs.
 
+## Amendment 8 (active 21:31:56)
+
+Bead `mjolnir-08hs.22`: a requests file that was unreadable, or whose claims were still published, could go away and release its names without the gateway's evidence (`steer.md`, points 50 to 52). Contract amendment 8 accepted at its fourth text (`reviews/2026-12-30-advise-15.md`); code `94039d72`, review `reviews/2026-12-30-code-controller-11.md` accepts; Linux OTP 27 run at `56d9775b` fails no test of this change (940 of 945 twice, 2919 of 2931; the failures are those of `980bce60` on that VM). Deployed with `deploy.sh --app-only` from `b66808ae`: release `/opt/mjolnir-releases/b66808ae612f-20261230T212742Z-85737`, evidence `/var/lib/mjolnir/releases/1798666235237501145-3513460`. The test VM was killed first.
+
+Checks after it: log at start `Gateway.CertRequests: dormant, MJOLNIR_CERT_STORE_NAMES holds []`; `status/0` `value: :dormant`, `allow_list: []`, nothing requested, claimed or withdrawing, `durability: :ok`; no requests file; `GET /api/certs` byte-identical to `api-certs.json`; all 33 fingerprints equal; 26 VMs attached; call page 200; the nightly unit by hand: `Result=success`, `cert renew: none due` in the journal of `mjolnir.service`.
+
+To drop only amendment 8: `cutover-release.sh /opt/mjolnir-releases/d0e5289b62df-20261230T191515Z-45687`, with the gateway left as it is.
+
 ## Found during the rollout
 
 - `bin/mjolnir rpc '…'` typed plainly as root answers `RPC failed with reason :noconnection` on production, on `980bce60` as well. It works with the unit's `RELEASE_NODE`, `RELEASE_COOKIE` and `RELEASE_DISTRIBUTION`. D10 writes the `remove_automatic_owner` call in the plain form, so the runbook (A6) has to give the working form before A3.
