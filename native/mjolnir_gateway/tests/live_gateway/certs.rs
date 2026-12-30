@@ -1492,6 +1492,9 @@ fn tg36_an_answer_that_would_be_too_long_is_refused_as_the_socket_does_it() {
     // A shorter list is answered whole, with the domain itself at the end.
     env.write_config(&config(&names[..50]));
     reload(&gw);
+    // The issuer publishes its new list a little after the reload.
+    let fits = || !raw(&sock, line.as_bytes()).starts_with(b"{\"v\":1,\"error\"");
+    assert!(eventually(WAIT, fits), "{}", gw.log());
     let all = report(&sock, None);
     let all: Vec<_> = all["wanted"].as_array().unwrap().iter().collect();
     let all: Vec<_> = all
