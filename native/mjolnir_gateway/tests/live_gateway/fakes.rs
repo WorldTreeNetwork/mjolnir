@@ -8,6 +8,7 @@
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -122,16 +123,21 @@ fn read_request(conn: &mut TcpStream) -> Option<Request> {
 }
 
 /// Serve `handler` on a loopback port. One thread per connection, one request
-/// per connection.
-pub fn serve<F>(handler: F) -> SocketAddr
+/// per connection. The first connection after `stopped` is set closes the port:
+/// a run of all tests would hold more open files than a user is allowed.
+pub fn serve<F>(stopped: &Arc<AtomicBool>, handler: F) -> SocketAddr
 where
     F: Fn(Request) -> Reply + Send + Sync + 'static,
 {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind a loopback port");
     let addr = listener.local_addr().expect("local address");
     let handler = Arc::new(handler);
+    let stopped = Arc::clone(stopped);
     std::thread::spawn(move || {
         for conn in listener.incoming() {
+            if stopped.load(Ordering::SeqCst) {
+                return;
+            }
             let Ok(mut conn) = conn else { continue };
             let handler = Arc::clone(&handler);
             std::thread::spawn(move || {
@@ -380,6 +386,8 @@ pub struct World {
     ca_cert: rcgen::Certificate,
     pub ca: SocketAddr,
     pub cf: SocketAddr,
+    /// The two ports are closed, or about to be.
+    stopped: Arc<AtomicBool>,
 }
 
 impl World {
@@ -395,12 +403,13 @@ impl World {
         let ca_cert = params.self_signed(&ca_key).expect("CA certificate");
         let ca_listener = Arc::new(Mutex::new(None::<Arc<World>>));
         let for_ca = Arc::clone(&ca_listener);
-        let ca = serve(move |request| {
+        let stopped = Arc::new(AtomicBool::new(false));
+        let ca = serve(&stopped, move |request| {
             let world = for_ca.lock().unwrap().clone().expect("world is set");
             world.acme(request)
         });
         let for_cf = Arc::clone(&ca_listener);
-        let cf = serve(move |request| {
+        let cf = serve(&stopped, move |request| {
             let world = for_cf.lock().unwrap().clone().expect("world is set");
             world.cloudflare(request)
         });
@@ -414,6 +423,7 @@ impl World {
             ca_cert,
             ca,
             cf,
+            stopped,
         });
         *ca_listener.lock().unwrap() = Some(Arc::clone(&world));
         world
@@ -664,6 +674,10 @@ impl World {
     pub fn shutdown(&self) {
         self.lock().shutdown = true;
         self.changed.notify_all();
+        self.stopped.store(true, Ordering::SeqCst);
+        for port in [self.ca, self.cf] {
+            let _ = TcpStream::connect(port);
+        }
     }
 
     // ── The CA ───────────────────────────────────────────────────────────────

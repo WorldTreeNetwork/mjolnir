@@ -5,7 +5,7 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
-use std::os::unix::net::UnixListener;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -442,6 +442,9 @@ impl Gate {
         std::thread::spawn(move || {
             // A restarted gateway connects again.
             for conn in listener.incoming() {
+                if shared.0.lock().unwrap_or_else(|e| e.into_inner()).closed {
+                    return;
+                }
                 let Ok(conn) = conn else { continue };
                 let shared = Arc::clone(&shared);
                 std::thread::spawn(move || {
@@ -526,6 +529,8 @@ impl Drop for Gate {
     fn drop(&mut self) {
         self.lock().closed = true;
         self.state.1.notify_all();
+        // The listener's thread sees it at the next connection.
+        let _ = UnixStream::connect(&self.path);
     }
 }
 
