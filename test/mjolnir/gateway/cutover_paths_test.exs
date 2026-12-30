@@ -77,7 +77,10 @@ defmodule Mjolnir.Gateway.CutoverPathsTest do
     {0, "nothing is in the way", :stopped},
     {0, "an alias and a unix route of other names", :stopped},
     {0, "the same route a second time", :stopped},
-    {0, "B's address in its mapped spelling", :stopped}
+    {0, "B's address in its mapped spelling", :stopped},
+    # Row 3 of D5: the one relaxation of remove-elixir-gateway-parser.
+    {0, "an unrelated route to an address with the scope id zero", :stopped},
+    {0, "B's mapped address with the scope id zero, a second time", :stopped}
   ]
 
   # What the answers path does in a case: `:check` before the reload (the files,
@@ -126,6 +129,63 @@ defmodule Mjolnir.Gateway.CutoverPathsTest do
       assert counts(socket.events) == Map.get(@counts, unquote(label), @whole)
       wait_as_deployed(socket.events)
       assert Enum.all?(off.events, &(elem(&1, 0) != :ask))
+    end
+  end
+
+  # D6, row g. The publication is confirmed and the deploy is live; the check
+  # does not say where any route goes, so the previous VM may still be used.
+  for how <- [:socket, :unchanged, :inference, :off] do
+    test "with the check of an earlier binary A is kept, confirmed by #{how}" do
+      ctx = Cutover.start!(base: @base, untyped: true) |> Cutover.on_a!()
+      if unquote(how) == :inference, do: Sim.set(ctx.sim, socket: :absent)
+      mode = if unquote(how) == :off, do: [gateway_serving_query: :off], else: []
+      name = Cutover.reconciler!(ctx, render: [budget: 600] ++ mode)
+
+      log =
+        capture_log(fn ->
+          if unquote(how) == :unchanged do
+            Cutover.seed!(ctx, "app", ctx.b, @domain)
+            assert {:ok, :confirmed, _, [], _} = RouteReconciler.publish(name)
+            Cutover.seed!(ctx, "app", ctx.a, @domain)
+          end
+
+          send(self(), {:run, Cutover.redeploy(ctx, reconciler: name, ops: mode)})
+        end)
+
+      assert_received {:run, run}
+      assert log =~ "untyped"
+
+      case run.reply do
+        {:ok, :confirmed, _, [], {word, _, _, _}} -> assert word == unquote(how)
+        {:ok, :confirmed, _} -> assert unquote(how) in [:inference, :off]
+      end
+
+      assert {:ok, %{service_vm_id: b, route: "pending", route_detail: detail}} = run.result
+      assert b == ctx.b
+      assert detail =~ ctx.a
+      refute detail =~ "conflicting declaration"
+      assert run.a == :kept
+      assert File.read!(ctx.sim.path) =~ "10.0.0.2:3000"
+    end
+  end
+
+  # D4. The veto asks the same question as the body, and port 0 may be anywhere.
+  test "a route to port 0 of another address that is loaded after the confirmation keeps A" do
+    for {backend, a} <- [{"10.0.0.60:0", :kept}, {"10.0.0.60:80", :stopped}] do
+      ctx = Cutover.start!(base: @base) |> Cutover.on_a!()
+
+      later = fn ->
+        hand!(ctx, Sim.route("other.example.com", backend))
+        Sim.signal(ctx.sim)
+      end
+
+      log =
+        capture_log(fn -> send(self(), {:run, Cutover.redeploy(ctx, after_publish: later)}) end)
+
+      assert_received {:run, run}
+      assert {:ok, :confirmed, _, [], {:socket, _, _, _}} = run.reply
+      assert {backend, run.a} == {backend, a}
+      assert log =~ "veto kept the previous VM (points)" == (a == :kept)
     end
   end
 
@@ -694,6 +754,16 @@ defmodule Mjolnir.Gateway.CutoverPathsTest do
       end)
     end)
 
+    []
+  end
+
+  defp arrange("an unrelated route to an address with the scope id zero", ctx, _) do
+    hand!(ctx, Sim.route("other.example.com", "[fe80::9%0]:80"))
+    []
+  end
+
+  defp arrange("B's mapped address with the scope id zero, a second time", ctx, _) do
+    after_candidate(ctx, fn -> hand!(ctx, Sim.route(@domain, "[::ffff:10.0.0.2%0]:3000")) end)
     []
   end
 

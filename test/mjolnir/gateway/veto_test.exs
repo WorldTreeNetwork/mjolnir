@@ -2,7 +2,8 @@ defmodule Mjolnir.Gateway.VetoTest do
   @moduledoc """
   D9. The veto only keeps a VM. The byte comparison allows the added
   `finish_routed` clause, the one conjunct in `maybe_stop`, the
-  `publish_route` clause that keeps the term, and the veto helpers.
+  `publish_route` clause that keeps the term, the veto helpers, and the hunks
+  of `remove-elixir-gateway-parser` that ask typed rows, in their places.
   Everything else in the stop files matches 87eec25f. The router is that of
   87eec25f with the four hunks of `add-one-certificate-store` in their places.
   """
@@ -53,7 +54,13 @@ defmodule Mjolnir.Gateway.VetoTest do
       |> String.replace(publish_clause(), "")
       |> strip_helpers()
 
-    assert stripped == old
+    permitted =
+      Enum.reduce(row_hunks(), old, fn {deployed, now}, text ->
+        assert length(String.split(text, deployed)) == 2, "not one place:\n#{deployed}"
+        String.replace(text, deployed, now)
+      end)
+
+    assert stripped == permitted
   end
 
   # The permitted router is built from 87eec25f, each hunk at the one place that
@@ -296,6 +303,76 @@ defmodule Mjolnir.Gateway.VetoTest do
     """
   end
 
+  # What stood there in 87eec25f, and what asks the rows of `Hosts` now.
+  defp row_hunks do
+    [
+      {"""
+             not Mjolnir.Gateway.Config.serves_unambiguous?(body, domain, new_ip, port) ->
+       """,
+       """
+             not Mjolnir.Gateway.Hosts.served_alone?(
+               Mjolnir.Gateway.Hosts.from_check(body),
+               {domain, new_ip, port}
+             ) ->
+       """},
+      {"""
+                  Mjolnir.Gateway.Config.conflicting_source(body, domain, ip, port) do
+       """,
+       """
+                  Mjolnir.Gateway.Hosts.rival_source(
+                    Mjolnir.Gateway.Hosts.from_check(body),
+                    {domain, ip, port}
+                  ) do
+       """},
+      {"""
+           hosts = Mjolnir.Gateway.Config.hosts_of(body)
+
+           complete? =
+             Enum.all?(hosts, fn host ->
+               Mjolnir.Gateway.Config.host_complete?(host)
+             end)
+
+           complete? and is_binary(new_ip) and is_binary(prev_ip) and is_integer(port) and
+             Mjolnir.Gateway.Config.serves_unambiguous?(body, domain, new_ip, port) and
+             not Enum.any?(hosts, &points_at_previous?(&1, prev_ip))
+       """,
+       """
+           hosts = Mjolnir.Gateway.Hosts.from_check(body)
+
+           Mjolnir.Gateway.Hosts.served_alone?(hosts, {domain, new_ip, port}) and
+             not Mjolnir.Gateway.Hosts.points_to?(hosts, prev_ip)
+       """},
+      {"""
+         # An unparseable TCP backend counts as the previous VM. A unix socket and
+         # an alias never do: production serves the call page that way.
+         defp points_at_previous?(host, prev_ip) do
+           kind = Mjolnir.Gateway.Config.host_field(host, "kind")
+
+           cond do
+             kind in ["alias", :alias] ->
+               false
+
+             true ->
+               case Mjolnir.Gateway.Config.parse_backend(
+                      Mjolnir.Gateway.Config.host_field(host, "backend")
+                    ) do
+                 {:ok, {:unix, _path}} -> false
+                 {:ok, {ip, _port}} when is_binary(ip) -> ip == prev_ip
+                 _ -> true
+               end
+           end
+         end
+
+       """, ""},
+      {"""
+       do: Mjolnir.Gateway.Config.normalize_addr(ip)
+       """,
+       """
+       do: Mjolnir.Gateway.Hosts.address_text(ip)
+       """}
+    ]
+  end
+
   defp strip_helpers(source) do
     start = "  # D9. Asked only for a socket or unchanged confirmation."
     finish = "  # The file that also declares the name, when the confirmed body shows one.\n"
@@ -427,7 +504,8 @@ defmodule Mjolnir.Gateway.VetoTest do
           "fqdn" => @domain,
           "kind" => "route",
           "backend" => "10.0.0.2:3000",
-          "source" => "gateway.d/apps.toml"
+          "source" => "gateway.d/apps.toml",
+          "tcp" => %{"ip" => "10.0.0.2", "port" => 3000}
         }
       ],
       "names" => []

@@ -16,7 +16,7 @@ defmodule Mjolnir.Gateway.Serving do
 
   import Bitwise, only: [&&&: 2]
 
-  alias Mjolnir.Gateway.Config
+  alias Mjolnir.Gateway.Hosts
   alias Mjolnir.Gateway.Serving.Certificates
 
   @frame_max 8 * 1024 * 1024
@@ -54,7 +54,7 @@ defmodule Mjolnir.Gateway.Serving do
     * `:served_alone` — `{fqdn, ip, port}` or a list of them. Each name is served
       by a route, and every route of that name is that endpoint.
     * `:points_to` — an address. Some route goes there, on any port, or has an
-      IPv6 scope, which is not compared.
+      IPv6 scope or port 0, which are not compared.
     * `:generated_equals` — `{source, [{fqdn, ip, port}]}`. The declarations of
       that source are exactly those routes.
 
@@ -490,8 +490,8 @@ defmodule Mjolnir.Gateway.Serving do
          {:ok, digest} <- hex(applied, "digest", 64, "digest"),
          {:ok, suffixes} <- apexes(applied),
          {:ok, hosts} <- hosts(applied, suffixes),
-         by_name = Enum.group_by(hosts, & &1.fqdn),
-         :ok <- winners(by_name) do
+         hosts = Hosts.table(hosts),
+         :ok <- winners(hosts.by_name) do
       head = %{
         instance: instance,
         started: started,
@@ -501,7 +501,7 @@ defmodule Mjolnir.Gateway.Serving do
         rejected: rejected
       }
 
-      {:ok, head, %{list: hosts, by_name: by_name}}
+      {:ok, head, hosts}
     end
   end
 
@@ -714,30 +714,15 @@ defmodule Mjolnir.Gateway.Serving do
     with {:ok, tcp} <- object(value, "type"),
          {:ok, ip} <- fetch(tcp, "ip"),
          {:ok, port} <- fetch(tcp, "port") do
-      scope = Map.get(tcp, "scope", :none)
-      address = address(ip)
-
-      if is_binary(address) and is_integer(port) and port in 0..65_535 and
-           (scope == :none or (is_integer(scope) and scope in 1..0xFFFFFFFF)),
-         do: {:ok, {:tcp, address, port, scope}},
-         else: {:unavailable, "endpoint"}
+      case Hosts.tcp(ip, port, Map.get(tcp, "scope", :none)) do
+        :error -> {:unavailable, "endpoint"}
+        endpoint -> {:ok, endpoint}
+      end
     end
   end
 
   defp endpoint("route", %{"unix" => "/" <> _}), do: {:ok, :unix}
   defp endpoint("route", _), do: {:unavailable, "endpoint"}
-
-  # `:inet` accepts short and octal spellings, and drops a scope.
-  defp address(ip) when is_binary(ip) and byte_size(ip) <= 64 do
-    with false <- String.contains?(ip, "%"),
-         {:ok, _} <- :inet.parse_strict_address(String.to_charlist(ip)) do
-      Config.normalize_addr(ip)
-    else
-      _ -> nil
-    end
-  end
-
-  defp address(_), do: nil
 
   # The loader refuses any rival of a unix route. Otherwise the first route of
   # a name serves it, or its first alias when it has no route.
@@ -758,38 +743,13 @@ defmodule Mjolnir.Gateway.Serving do
   defp answer(hosts, questions) do
     Map.new(questions, fn
       {:served_alone, targets} ->
-        {:served_alone, targets |> List.wrap() |> Enum.all?(&served_alone?(hosts, &1))}
+        {:served_alone, targets |> List.wrap() |> Enum.all?(&Hosts.served_alone?(hosts, &1))}
 
       {:points_to, ip} ->
-        {:points_to, points_to?(hosts, address(ip))}
+        {:points_to, Hosts.points_to?(hosts, ip)}
 
       {:generated_equals, {source, routes}} ->
-        declared = for %{source: ^source} = row <- hosts.list, do: {row.fqdn, row.endpoint}
-        wanted = for {fqdn, ip, port} <- routes, do: {fqdn, {:tcp, address(ip), port, :none}}
-        {:generated_equals, Enum.sort(declared) == Enum.sort(wanted)}
-    end)
-  end
-
-  # The mark is already known to be on the first route when the name has one.
-  defp served_alone?(hosts, {fqdn, ip, port}) do
-    wanted = {:tcp, address(ip), port, :none}
-
-    case for %{endpoint: endpoint} <- Map.get(hosts.by_name, fqdn, []),
-             endpoint != :alias,
-             do: endpoint do
-      [] -> false
-      routes -> Enum.all?(routes, &(&1 == wanted))
-    end
-  end
-
-  # An address we cannot read may be anywhere.
-  defp points_to?(_hosts, nil), do: true
-
-  defp points_to?(hosts, ip) do
-    Enum.any?(hosts.list, fn
-      %{endpoint: {:tcp, _ip, _port, scope}} when scope != :none -> true
-      %{endpoint: {:tcp, ^ip, _port, _scope}} -> true
-      _ -> false
+        {:generated_equals, Hosts.generated_equals?(hosts, source, routes)}
     end)
   end
 end

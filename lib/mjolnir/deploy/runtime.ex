@@ -591,7 +591,10 @@ defmodule Mjolnir.Deploy.Runtime do
       not is_binary(new_ip) ->
         keep_previous(ops, app_name, report, new_vm_id)
 
-      not Mjolnir.Gateway.Config.serves_unambiguous?(body, domain, new_ip, port) ->
+      not Mjolnir.Gateway.Hosts.served_alone?(
+        Mjolnir.Gateway.Hosts.from_check(body),
+        {domain, new_ip, port}
+      ) ->
         source = conflict(ops, app_name, domain, new_vm_id, port, body)
         keep_previous(ops, app_name, report, new_vm_id, source)
 
@@ -715,7 +718,10 @@ defmodule Mjolnir.Deploy.Runtime do
   defp conflict(ops, app_name, domain, new_vm_id, port, body) do
     with ip when is_binary(ip) <- live_ip(ops, new_vm_id),
          source when is_binary(source) <-
-           Mjolnir.Gateway.Config.conflicting_source(body, domain, ip, port) do
+           Mjolnir.Gateway.Hosts.rival_source(
+             Mjolnir.Gateway.Hosts.from_check(body),
+             {domain, ip, port}
+           ) do
       Logger.warning("Deploy.Runtime: #{app_name} #{domain} is also declared in #{source}")
       source
     else
@@ -740,16 +746,10 @@ defmodule Mjolnir.Deploy.Runtime do
   end
 
   defp serves_new_only?(body, domain, new_ip, prev_ip, port) do
-    hosts = Mjolnir.Gateway.Config.hosts_of(body)
+    hosts = Mjolnir.Gateway.Hosts.from_check(body)
 
-    complete? =
-      Enum.all?(hosts, fn host ->
-        Mjolnir.Gateway.Config.host_complete?(host)
-      end)
-
-    complete? and is_binary(new_ip) and is_binary(prev_ip) and is_integer(port) and
-      Mjolnir.Gateway.Config.serves_unambiguous?(body, domain, new_ip, port) and
-      not Enum.any?(hosts, &points_at_previous?(&1, prev_ip))
+    Mjolnir.Gateway.Hosts.served_alone?(hosts, {domain, new_ip, port}) and
+      not Mjolnir.Gateway.Hosts.points_to?(hosts, prev_ip)
   end
 
   # The new VM's address, read before the lock. An id is not hashed into one.
@@ -776,27 +776,7 @@ defmodule Mjolnir.Deploy.Runtime do
     stop_if.(vm_id, fun)
   end
 
-  # An unparseable TCP backend counts as the previous VM. A unix socket and
-  # an alias never do: production serves the call page that way.
-  defp points_at_previous?(host, prev_ip) do
-    kind = Mjolnir.Gateway.Config.host_field(host, "kind")
-
-    cond do
-      kind in ["alias", :alias] ->
-        false
-
-      true ->
-        case Mjolnir.Gateway.Config.parse_backend(
-               Mjolnir.Gateway.Config.host_field(host, "backend")
-             ) do
-          {:ok, {:unix, _path}} -> false
-          {:ok, {ip, _port}} when is_binary(ip) -> ip == prev_ip
-          _ -> true
-        end
-    end
-  end
-
-  defp normalize_ip(ip) when is_binary(ip), do: Mjolnir.Gateway.Config.normalize_addr(ip)
+  defp normalize_ip(ip) when is_binary(ip), do: Mjolnir.Gateway.Hosts.address_text(ip)
   defp normalize_ip(_), do: nil
 
   defp keep_previous(_ops, app_name, report, new_vm_id, source \\ nil) do

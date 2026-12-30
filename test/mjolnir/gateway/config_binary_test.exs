@@ -1,6 +1,8 @@
 defmodule Mjolnir.Gateway.ConfigBinaryTest do
   use ExUnit.Case, async: false
 
+  alias Mjolnir.Gateway.Hosts
+
   @moduletag :gateway_binary
 
   defp bin, do: Mjolnir.Test.GatewayBinary.bin()
@@ -206,14 +208,14 @@ defmodule Mjolnir.Gateway.ConfigBinaryTest do
                replace: {"apps.toml", candidate}
              )
 
-    refute Mjolnir.Gateway.Config.serves_unambiguous?(body, "app.example.com", "10.0.0.2", 3000)
+    refute Hosts.served_alone?(Hosts.from_check(body), {"app.example.com", "10.0.0.2", 3000})
 
-    assert Mjolnir.Gateway.Config.conflicting_source(body, "app.example.com", "10.0.0.2", 3000) ==
+    assert Hosts.rival_source(Hosts.from_check(body), {"app.example.com", "10.0.0.2", 3000}) ==
              "gateway.toml"
 
-    refute Mjolnir.Gateway.Config.serves_unambiguous?(body, "other.example.com", "10.0.0.3", 3000)
+    refute Hosts.served_alone?(Hosts.from_check(body), {"other.example.com", "10.0.0.3", 3000})
 
-    assert Mjolnir.Gateway.Config.conflicting_source(body, "other.example.com", "10.0.0.3", 3000) ==
+    assert Hosts.rival_source(Hosts.from_check(body), {"other.example.com", "10.0.0.3", 3000}) ==
              "gateway.d/00-early.toml"
 
     File.write!(base, """
@@ -246,7 +248,7 @@ defmodule Mjolnir.Gateway.ConfigBinaryTest do
                replace: {"apps.toml", candidate}
              )
 
-    assert Mjolnir.Gateway.Config.serves_unambiguous?(alone, "app.example.com", "10.0.0.2", 3000)
+    assert Hosts.served_alone?(Hosts.from_check(alone), {"app.example.com", "10.0.0.2", 3000})
   end
 
   test "a new apex is visible to a bind only after the fixture gains it", %{dir: dir} do
