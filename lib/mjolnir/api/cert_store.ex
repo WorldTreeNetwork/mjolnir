@@ -31,10 +31,15 @@ defmodule Mjolnir.API.CertStore do
   What bound a listed name: an app, or else a live site alias. Nil for a name
   that is not on the list. The order and the errors are those of
   `Mjolnir.API.Certs.resolve/2`; the class of the host is looked up in `issue/3`.
+
+  Nil also for every name while the certificate requests are unresolved: the call
+  then goes through the lookup and the authorization of the old path to the refusal
+  that `Mjolnir.API.Certs.issue/2` has for all names.
   """
   @spec subject(String.t()) :: nil | {:store, subject()} | {:error, atom()}
   def subject(fqdn) do
-    if CertRequests.listed?(fqdn), do: find(CertRequests.normalize(fqdn), ops())
+    if CertRequests.unresolved() == nil and CertRequests.listed?(fqdn),
+      do: find(CertRequests.normalize(fqdn), ops())
   end
 
   defp find(name, ops) do

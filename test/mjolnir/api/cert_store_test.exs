@@ -1505,6 +1505,42 @@ defmodule Mjolnir.API.CertStoreTest do
       end)
     end
 
+    test "are the word of the gateway also while the requests are unresolved", %{sim: sim} do
+      File.write!(sim.path, "broken")
+
+      capture_log(fn ->
+        stand(sim, [@shop], fn dir ->
+          # A block that says nothing about what is served.
+          OldCertPath.block!(dir, @shop)
+          assert CertRequests.unresolved() == :unreadable
+
+          for {changes, present, state} <- [
+                {[], false, "absent"},
+                {[stored: %{@shop => Sim.expiry()}], true, "served"},
+                {[answer: :absent], false, "unknown"},
+                {[answer: :bad_request], false, "unknown"}
+              ] do
+            Sim.set(sim, changes)
+            assert %{"cert_present" => ^present, "cert_state" => ^state} = our_app()
+
+            assert {200, %{"cert_present" => ^present, "cert_state" => ^state}} =
+                     set_domain(@shop)
+          end
+
+          # And a post is refused before the gateway or its loader is asked.
+          Sim.set(sim, answer: nil)
+          Sim.clear(sim)
+
+          assert {503, %{"error" => "certificate_requests_unresolved", "reason" => "unreadable"}} =
+                   issue(@shop)
+
+          assert Sim.events(sim) == []
+          refute_received {:classified, _}
+          assert calls() == []
+        end)
+      end)
+    end
+
     test "one question covers a listing, and none is asked without a listed domain", %{sim: sim} do
       stand(sim, [@shop], fn _ ->
         our_app()

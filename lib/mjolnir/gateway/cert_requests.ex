@@ -96,16 +96,12 @@ defmodule Mjolnir.Gateway.CertRequests do
   @spec allow_list() :: [String.t()]
   def allow_list, do: last().allow
 
-  @doc """
-  Whether this controller uses the gateway's store for `fqdn`. While the value is
-  unresolved it uses it for no name, so a request for a listed one is looked up,
-  authorized and then refused as every other is.
-  """
+  @doc "Whether this controller uses the gateway's store for `fqdn`."
   @spec listed?(term()) :: boolean()
   def listed?(fqdn) do
-    case last() do
-      %{state: :resolved, allow: [_ | _] = names} -> is_binary(fqdn) and normalize(fqdn) in names
-      _ -> false
+    case allow_list() do
+      [] -> false
+      names -> is_binary(fqdn) and normalize(fqdn) in names
     end
   end
 
