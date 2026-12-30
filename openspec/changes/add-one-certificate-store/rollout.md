@@ -1,0 +1,63 @@
+# Rollout record: add-one-certificate-store
+
+Host `45.76.77.97`. Times are UTC. Steps A0 to A2 were done by the orchestrator on 2026-12-30 under the owner's grant for this campaign ("deploy each change once it's accepted & tested"). A3 and later are the owner's.
+
+## Before the rollout
+
+- Reviews: gateway accepted at `053cfd78` (`reviews/2026-12-30-code-gateway-4.md`), controller at `a9ec7123` (`reviews/2026-12-30-code-controller-9.md`). Test-only commits after that: `1d0676c9`, `eeb56799`.
+- Linux, OTP 27.3 (production's): six runs of the controller suites at `eeb56799` fail no test of this change. The suite as a whole is not green on that VM: it fails the same families of tests on the live release `980bce60` (bead `mjolnir-08hs.16`).
+- Rehearsal: `rehearsal.md` (`b88df5b2`), TR1 to TR13 pass. Finding F1 (bead `mjolnir-08hs.18`) blocks A3.
+
+## A0, saved state (17:20)
+
+`/var/lib/mjolnir/rollback/cert-store-2026-12-30/` (mode 0700, root):
+
+| File | What |
+|---|---|
+| `mjolnir-gateway` | the running gateway binary of `980bce60`, SHA-256 `a4cefdac43f115390fd7dc05762df9f9ebe91e1b3f2d24b1f3eb1a76aeac7fa3` |
+| `mjolnir-gateway.service` | its unit file |
+| `gateway.toml`, `gateway.d/` | configuration; `gateway.toml` SHA-256 `1093f3bc1b36043443388761987e4a2885bf2c462410e3381cc2f4b9b8e83fdc` |
+| `controller-release.txt` | `/opt/mjolnir-releases/980bce60b4e0-20261229T231638Z-61439` |
+| `fingerprints.txt` | SHA-256 fingerprint and expiry served on port 443 for 33 names: the six pinned names (wildcards probed as `probe.<apex>`) and the 27 `[[cert]]` hosts |
+| `api-certs.json` | the body of `GET /api/certs` |
+
+No requests file existed; `MJOLNIR_CERT_STORE_NAMES` is not set in the environment file.
+
+## A1, gateway (active 17:37:53)
+
+`./scripts/deploy.sh root@45.76.77.97 --gateway` from `b88df5b2`; build 8 min 39 s. Checks, all against A0:
+
+- unit active, `NRestarts=0`; `mjolnir-gateway serving` answered by the unit's main process (pid 3417017)
+- `config check --json`: the same six `names`; 42 certificate rows: 27 `manual` by `cert`, 6 `dns-01` by `pin`, 9 `[[domain]]` rows with no issuer; none requested; `http01` true
+- issuer log: requests `source="missing"`, then `state="idle"`, "no certificate is due"; no order; nothing new under `acme/names/`
+- all 33 fingerprints and expiries equal `fingerprints.txt`; hash of `gateway.toml` unchanged
+
+The live controller `980bce60` ran beside this gateway from 17:37 to 17:53.
+
+## A2, controller (active 17:53:17)
+
+`deploy.sh --app-only` with the call page variables, from `b88df5b2`; staged tree `/opt/mjolnir-releases/b88df5b24f54-20261230T173831Z-39313`.
+
+The activation stopped twice before its switch on `TimeoutError` in the guest check of `release_control.py` (`GET /api/vms/<id>`, limit 35 s). Nothing had changed. Cause: that call took 12 to 19 s for every VM and 31 to 33 s for the test VM of this campaign (`VyZZgiYCybEnNJDxKkPv7y`, 25 GB of builds). The VM was checkpointed as snapshot `gateway-restructure-test-vm-2026-12-30` and killed; the third activation passed (`/var/lib/mjolnir/releases/1798653112288418237-3424502`).
+
+Checks:
+
+- log at start: `Gateway.CertRequests: dormant, MJOLNIR_CERT_STORE_NAMES holds []`
+- `CertRequests.status/0`: `value: :dormant`, `allow_list: []`, `requested: []`, `claimed: []`, `withdrawing: []`, `durability: :ok`
+- `/etc/mjolnir/cert-requests.json` does not exist
+- `GET /api/certs` is byte-identical to `api-certs.json`; all 33 fingerprints equal; hash of `gateway.toml` unchanged; gateway not restarted
+- Reconcile attached the VMs; 26 listed; call page answers 200; `mj doctor` clean; the only `[error]` lines are the old release's Postgres stopping at 17:53:15
+- `mjolnir-cert-renew.timer` next runs 2026-12-31 00:25. **Open:** its run is to be read the next day (exit 0, value still `dormant`; neither release prints a "none due" line, rehearsal note F2).
+
+## Found during the rollout
+
+- `bin/mjolnir rpc '…'` typed plainly as root answers `RPC failed with reason :noconnection` on production, on `980bce60` as well. It works with the unit's `RELEASE_NODE`, `RELEASE_COOKIE` and `RELEASE_DISTRIBUTION`. D10 writes the `remove_automatic_owner` call in the plain form, so the runbook (A6) has to give the working form before A3.
+- `GET /api/vms/<id>` takes 12 s and more per VM on this host, which is what makes the activation's guest check fragile.
+
+## Way back from here
+
+Zero claims, no requests file, so D10's plain order holds: the saved controller release first (`cutover-release.sh /opt/mjolnir-releases/980bce60b4e0-20261229T231638Z-61439`), then the saved gateway binary and unit, then compare with `fingerprints.txt`.
+
+## Not done
+
+A3 (proof with a real Let's Encrypt order), A4, A5: the owner's, and A3 waits on `mjolnir-08hs.18`. A6: documentation.
