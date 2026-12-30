@@ -1,0 +1,16 @@
+{
+  "certs": [
+    {
+      "host": "blog.example.com",
+      "issuer": "C=US, O=Test CA, CN=Block R1",
+      "not_after": "Mar  5 12:00:00 2027 GMT",
+      "sans": ["*.block.example.com", "block.example.com"]
+    },
+    {
+      "host": "shop.example.com",
+      "issuer": "C=US, O=Let's Encrypt, CN=R11",
+      "not_after": "Mar  5 12:00:00 2027 GMT",
+      "sans": ["shop.example.com"]
+    }
+  ]
+}

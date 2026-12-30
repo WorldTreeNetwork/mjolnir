@@ -23,6 +23,9 @@ struct DomainSetResponse {
     backend: Option<String>,
     apex_registered: bool,
     cert_present: bool,
+    /// Only for a name whose certificate the gateway obtains itself.
+    #[serde(default)]
+    cert_state: Option<String>,
 }
 
 /// Response from `DELETE /api/apps/:app/domain`.
@@ -46,6 +49,9 @@ struct AppSummary {
     #[allow(dead_code)]
     port: Option<u16>,
     cert_present: Option<bool>,
+    /// As in `DomainSetResponse`.
+    #[serde(default)]
+    cert_state: Option<String>,
     apex_registered: Option<bool>,
     http01_ready: Option<bool>,
 }
@@ -98,10 +104,10 @@ pub async fn cmd_domain_set(
     );
     println!(
         "Cert:     {}",
-        if resp.cert_present {
-            "\x1b[32mpresent\x1b[0m"
-        } else {
-            "\x1b[33mmissing\x1b[0m"
+        match resp.cert_state.as_deref() {
+            Some(state) => state,
+            None if resp.cert_present => "\x1b[32mpresent\x1b[0m",
+            None => "\x1b[33mmissing\x1b[0m",
         }
     );
 
@@ -113,7 +119,7 @@ pub async fn cmd_domain_set(
             resp.fqdn
         );
     }
-    if !resp.cert_present {
+    if !resp.cert_present && resp.cert_state.as_deref() != Some("unknown") {
         eprintln!(
             "\x1b[33mwarning: no TLS certificate is present for '{}' — it must be \
              provisioned before HTTPS will work.\x1b[0m",
@@ -219,11 +225,12 @@ pub async fn cmd_domain_ls(
             a.app_name,
             domain,
             a.backend.as_deref().unwrap_or("-"),
-            flag(a.cert_present),
+            a.cert_state.as_deref().unwrap_or(flag(a.cert_present)),
             flag(a.apex_registered),
             flag(a.http01_ready),
         );
-        if a.custom_domain.is_some() && a.cert_present != Some(true) {
+        let unknown = a.cert_state.as_deref() == Some("unknown");
+        if a.custom_domain.is_some() && a.cert_present != Some(true) && !unknown {
             missing.push(a.custom_domain.as_deref().unwrap());
         }
     }

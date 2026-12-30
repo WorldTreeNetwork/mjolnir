@@ -1,0 +1,16 @@
+{
+  "apps": [
+    {
+      "app_name": "oldpath-app",
+      "url": "https://x",
+      "custom_domain": "shop.example.com",
+      "service_vm_id": "svc-x",
+      "port": 3000,
+      "backend": null,
+      "apex_registered": true,
+      "cert_present": false,
+      "cert_state": "unknown",
+      "http01_ready": true
+    }
+  ]
+}

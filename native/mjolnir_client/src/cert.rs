@@ -71,6 +71,13 @@ pub async fn cmd_cert_issue(
     println!("Domain:    {}", resp.fqdn);
     println!("Status:    {}", resp.status);
     println!("Not after: {}", resp.not_after.as_deref().unwrap_or("-"));
+    if resp.status == "pending" {
+        println!(
+            "\nThe gateway has the request and does not serve the certificate yet.\n\
+             Run `mj cert issue {}` again to look.",
+            resp.fqdn
+        );
+    }
     Ok(())
 }
 
@@ -111,4 +118,40 @@ pub async fn cmd_cert_ls(
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The bodies of the controller. Its own suite compares them with its router
+    // (`test/mjolnir/api/cert_store_test.exs`).
+    macro_rules! body {
+        ($name:literal) => {
+            include_str!(concat!("../tests/fixtures/cert_", $name))
+        };
+    }
+
+    #[test]
+    fn issue_answers_parse() {
+        let done: CertIssueResponse = serde_json::from_str(body!("issue.json")).unwrap();
+        assert_eq!(done.fqdn, "shop.example.com");
+        assert_eq!(done.status, "installed");
+        assert_eq!(done.not_after.as_deref(), Some("2027-03-20T12:00:00Z"));
+
+        let pending: CertIssueResponse = serde_json::from_str(body!("issue_pending.json")).unwrap();
+        assert_eq!(pending.status, "pending");
+        assert_eq!(pending.not_after, None);
+    }
+
+    #[test]
+    fn list_entries_of_a_block_and_of_the_store_parse() {
+        let list: CertsList = serde_json::from_str(body!("list.json")).unwrap();
+        assert_eq!(list.certs.len(), 2);
+        for cert in &list.certs {
+            assert_eq!(cert.not_after.as_deref(), Some("Mar  5 12:00:00 2027 GMT"));
+            assert!(cert.issuer.as_deref().unwrap().starts_with("C=US, O="));
+            assert!(!cert.sans.as_ref().unwrap().is_empty());
+        }
+    }
 }

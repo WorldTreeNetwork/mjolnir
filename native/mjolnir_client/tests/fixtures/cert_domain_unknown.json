@@ -1,0 +1,8 @@
+{
+  "app": "oldpath-app",
+  "fqdn": "shop.example.com",
+  "backend": "10.228.108.31:3000",
+  "apex_registered": true,
+  "cert_present": false,
+  "cert_state": "unknown"
+}
