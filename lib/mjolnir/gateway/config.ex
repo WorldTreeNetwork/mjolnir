@@ -12,6 +12,8 @@ defmodule Mjolnir.Gateway.Config do
 
   require Logger
 
+  alias Mjolnir.Gateway.Hosts
+
   @default_toml "/etc/mjolnir/gateway.toml"
   @default_bin "/usr/local/bin/mjolnir-gateway"
   @default_state "/var/lib/mjolnir-gateway"
@@ -431,7 +433,7 @@ defmodule Mjolnir.Gateway.Config do
     case Jason.decode(String.trim(stdout)) do
       {:ok, %{"version" => 1, "apexes" => apexes, "hosts" => hosts, "digest" => digest} = body}
       when is_list(apexes) and is_list(hosts) and is_binary(digest) ->
-        if digest =~ ~r/^[0-9a-f]{64}$/ and Enum.all?(hosts, &host_complete?/1) do
+        if digest =~ ~r/^[0-9a-f]{64}$/ and match?({:ok, _}, Hosts.from_check(body)) do
           {:ok, body}
         else
           {:error, :gateway_config_unreadable}

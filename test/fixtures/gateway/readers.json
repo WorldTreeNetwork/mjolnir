@@ -1,0 +1,6932 @@
+{
+  "cases": 65,
+  "differences": 24,
+  "loaded": [
+    {
+      "backend": "127.0.0.1:9",
+      "hosts": [
+        {
+          "backend": "127.0.0.1:9",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "127.0.0.1",
+            "port": 9
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": true,
+          "of": [
+            "app.example.com",
+            "127.0.0.1",
+            9
+          ],
+          "old": true
+        },
+        {
+          "ask": "rival_source",
+          "new": null,
+          "of": [
+            "app.example.com",
+            "127.0.0.1",
+            9
+          ],
+          "old": null
+        },
+        {
+          "ask": "rivals",
+          "new": [],
+          "of": [
+            "app.example.com",
+            "127.0.0.1",
+            9
+          ],
+          "old": []
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            9
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            9
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            9
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "127.0.0.1",
+            10
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "127.0.0.1",
+            10
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "127.0.0.1",
+            10
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "127.0.0.1",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": false,
+          "of": "10.9.9.9",
+          "old": false
+        }
+      ],
+      "row": 4,
+      "shape": "alone"
+    },
+    {
+      "backend": "127.0.0.1:9",
+      "hosts": [
+        {
+          "backend": "127.0.0.1:9",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "127.0.0.1",
+            "port": 9
+          }
+        },
+        {
+          "backend": "127.0.0.1:9",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "127.0.0.1",
+            "port": 9
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": true,
+          "of": [
+            "app.example.com",
+            "127.0.0.1",
+            9
+          ],
+          "old": true
+        },
+        {
+          "ask": "rival_source",
+          "new": null,
+          "of": [
+            "app.example.com",
+            "127.0.0.1",
+            9
+          ],
+          "old": null
+        },
+        {
+          "ask": "rivals",
+          "new": [],
+          "of": [
+            "app.example.com",
+            "127.0.0.1",
+            9
+          ],
+          "old": []
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            9
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            9
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            9
+          ],
+          "old": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "127.0.0.1",
+            10
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "127.0.0.1",
+            10
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "127.0.0.1",
+            10
+          ],
+          "old": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "127.0.0.1",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": false,
+          "of": "10.9.9.9",
+          "old": false
+        }
+      ],
+      "row": 4,
+      "shape": "exact duplicate"
+    },
+    {
+      "backend": "127.0.0.1:9",
+      "hosts": [
+        {
+          "backend": "127.0.0.1:9",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/apps.toml",
+          "tcp": {
+            "ip": "127.0.0.1",
+            "port": 9
+          }
+        },
+        {
+          "backend": "127.0.0.1:9",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "127.0.0.1",
+            "port": 9
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": true,
+          "of": [
+            "app.example.com",
+            "127.0.0.1",
+            9
+          ],
+          "old": true
+        },
+        {
+          "ask": "rival_source",
+          "new": null,
+          "of": [
+            "app.example.com",
+            "127.0.0.1",
+            9
+          ],
+          "old": null
+        },
+        {
+          "ask": "rivals",
+          "new": [],
+          "of": [
+            "app.example.com",
+            "127.0.0.1",
+            9
+          ],
+          "old": []
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "127.0.0.1",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": false,
+          "of": "10.9.9.9",
+          "old": false
+        }
+      ],
+      "row": 4,
+      "shape": "second declaration"
+    },
+    {
+      "backend": "127.0.0.1:3000",
+      "hosts": [
+        {
+          "backend": "127.0.0.1:3000",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "127.0.0.1",
+            "port": 3000
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": true,
+          "of": [
+            "app.example.com",
+            "127.0.0.1",
+            3000
+          ],
+          "old": true
+        },
+        {
+          "ask": "rival_source",
+          "new": null,
+          "of": [
+            "app.example.com",
+            "127.0.0.1",
+            3000
+          ],
+          "old": null
+        },
+        {
+          "ask": "rivals",
+          "new": [],
+          "of": [
+            "app.example.com",
+            "127.0.0.1",
+            3000
+          ],
+          "old": []
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            3000
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            3000
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            3000
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "127.0.0.1",
+            3001
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "127.0.0.1",
+            3001
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "127.0.0.1",
+            3001
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "127.0.0.1",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": false,
+          "of": "10.9.9.9",
+          "old": false
+        }
+      ],
+      "row": 4,
+      "shape": "alone"
+    },
+    {
+      "backend": "127.0.0.1:3000",
+      "hosts": [
+        {
+          "backend": "127.0.0.1:3000",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "127.0.0.1",
+            "port": 3000
+          }
+        },
+        {
+          "backend": "127.0.0.1:3000",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "127.0.0.1",
+            "port": 3000
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": true,
+          "of": [
+            "app.example.com",
+            "127.0.0.1",
+            3000
+          ],
+          "old": true
+        },
+        {
+          "ask": "rival_source",
+          "new": null,
+          "of": [
+            "app.example.com",
+            "127.0.0.1",
+            3000
+          ],
+          "old": null
+        },
+        {
+          "ask": "rivals",
+          "new": [],
+          "of": [
+            "app.example.com",
+            "127.0.0.1",
+            3000
+          ],
+          "old": []
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            3000
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            3000
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            3000
+          ],
+          "old": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "127.0.0.1",
+            3001
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "127.0.0.1",
+            3001
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "127.0.0.1",
+            3001
+          ],
+          "old": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "127.0.0.1",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": false,
+          "of": "10.9.9.9",
+          "old": false
+        }
+      ],
+      "row": 4,
+      "shape": "exact duplicate"
+    },
+    {
+      "backend": "127.0.0.1:3000",
+      "hosts": [
+        {
+          "backend": "127.0.0.1:3000",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/apps.toml",
+          "tcp": {
+            "ip": "127.0.0.1",
+            "port": 3000
+          }
+        },
+        {
+          "backend": "127.0.0.1:3000",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "127.0.0.1",
+            "port": 3000
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": true,
+          "of": [
+            "app.example.com",
+            "127.0.0.1",
+            3000
+          ],
+          "old": true
+        },
+        {
+          "ask": "rival_source",
+          "new": null,
+          "of": [
+            "app.example.com",
+            "127.0.0.1",
+            3000
+          ],
+          "old": null
+        },
+        {
+          "ask": "rivals",
+          "new": [],
+          "of": [
+            "app.example.com",
+            "127.0.0.1",
+            3000
+          ],
+          "old": []
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "127.0.0.1",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": false,
+          "of": "10.9.9.9",
+          "old": false
+        }
+      ],
+      "row": 4,
+      "shape": "second declaration"
+    },
+    {
+      "backend": "10.0.0.2:3000",
+      "hosts": [
+        {
+          "backend": "10.0.0.2:3000",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "10.0.0.2",
+            "port": 3000
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": true,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": true
+        },
+        {
+          "ask": "rival_source",
+          "new": null,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": null
+        },
+        {
+          "ask": "rivals",
+          "new": [],
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": []
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            3000
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            3000
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            3000
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3001
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3001
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3001
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "10.0.0.2",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": false,
+          "of": "10.9.9.9",
+          "old": false
+        }
+      ],
+      "row": 4,
+      "shape": "alone"
+    },
+    {
+      "backend": "10.0.0.2:3000",
+      "hosts": [
+        {
+          "backend": "10.0.0.2:3000",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "10.0.0.2",
+            "port": 3000
+          }
+        },
+        {
+          "backend": "10.0.0.2:3000",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "10.0.0.2",
+            "port": 3000
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": true,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": true
+        },
+        {
+          "ask": "rival_source",
+          "new": null,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": null
+        },
+        {
+          "ask": "rivals",
+          "new": [],
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": []
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            3000
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            3000
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            3000
+          ],
+          "old": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3001
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3001
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3001
+          ],
+          "old": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "10.0.0.2",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": false,
+          "of": "10.9.9.9",
+          "old": false
+        }
+      ],
+      "row": 4,
+      "shape": "exact duplicate"
+    },
+    {
+      "backend": "10.0.0.2:3000",
+      "hosts": [
+        {
+          "backend": "10.0.0.2:3000",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/apps.toml",
+          "tcp": {
+            "ip": "10.0.0.2",
+            "port": 3000
+          }
+        },
+        {
+          "backend": "10.0.0.2:3000",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "10.0.0.2",
+            "port": 3000
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": true,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": true
+        },
+        {
+          "ask": "rival_source",
+          "new": null,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": null
+        },
+        {
+          "ask": "rivals",
+          "new": [],
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": []
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "10.0.0.2",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": false,
+          "of": "10.9.9.9",
+          "old": false
+        }
+      ],
+      "row": 4,
+      "shape": "second declaration"
+    },
+    {
+      "backend": "10.0.0.2:0003000",
+      "hosts": [
+        {
+          "backend": "10.0.0.2:0003000",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "10.0.0.2",
+            "port": 3000
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": true,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": true
+        },
+        {
+          "ask": "rival_source",
+          "new": null,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": null
+        },
+        {
+          "ask": "rivals",
+          "new": [],
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": []
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            3000
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            3000
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            3000
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3001
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3001
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3001
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "10.0.0.2",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": false,
+          "of": "10.9.9.9",
+          "old": false
+        }
+      ],
+      "row": 4,
+      "shape": "alone"
+    },
+    {
+      "backend": "10.0.0.2:0003000",
+      "hosts": [
+        {
+          "backend": "10.0.0.2:0003000",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "10.0.0.2",
+            "port": 3000
+          }
+        },
+        {
+          "backend": "10.0.0.2:0003000",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "10.0.0.2",
+            "port": 3000
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": true,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": true
+        },
+        {
+          "ask": "rival_source",
+          "new": null,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": null
+        },
+        {
+          "ask": "rivals",
+          "new": [],
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": []
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            3000
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            3000
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            3000
+          ],
+          "old": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3001
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3001
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3001
+          ],
+          "old": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "10.0.0.2",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": false,
+          "of": "10.9.9.9",
+          "old": false
+        }
+      ],
+      "row": 4,
+      "shape": "exact duplicate"
+    },
+    {
+      "backend": "10.0.0.2:0003000",
+      "hosts": [
+        {
+          "backend": "10.0.0.2:3000",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/apps.toml",
+          "tcp": {
+            "ip": "10.0.0.2",
+            "port": 3000
+          }
+        },
+        {
+          "backend": "10.0.0.2:0003000",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "10.0.0.2",
+            "port": 3000
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": true,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": true
+        },
+        {
+          "ask": "rival_source",
+          "new": null,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": null
+        },
+        {
+          "ask": "rivals",
+          "new": [],
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": []
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "10.0.0.2",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": false,
+          "of": "10.9.9.9",
+          "old": false
+        }
+      ],
+      "row": 4,
+      "shape": "second declaration"
+    },
+    {
+      "backend": "127.0.0.1:0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000080",
+      "hosts": [
+        {
+          "backend": "127.0.0.1:0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000080",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "127.0.0.1",
+            "port": 80
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": true,
+          "of": [
+            "app.example.com",
+            "127.0.0.1",
+            80
+          ],
+          "old": true
+        },
+        {
+          "ask": "rival_source",
+          "new": null,
+          "of": [
+            "app.example.com",
+            "127.0.0.1",
+            80
+          ],
+          "old": null
+        },
+        {
+          "ask": "rivals",
+          "new": [],
+          "of": [
+            "app.example.com",
+            "127.0.0.1",
+            80
+          ],
+          "old": []
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            80
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            80
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            80
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "127.0.0.1",
+            81
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "127.0.0.1",
+            81
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "127.0.0.1",
+            81
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "127.0.0.1",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": false,
+          "of": "10.9.9.9",
+          "old": false
+        }
+      ],
+      "row": 4,
+      "shape": "alone"
+    },
+    {
+      "backend": "127.0.0.1:0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000080",
+      "hosts": [
+        {
+          "backend": "127.0.0.1:0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000080",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "127.0.0.1",
+            "port": 80
+          }
+        },
+        {
+          "backend": "127.0.0.1:0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000080",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "127.0.0.1",
+            "port": 80
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": true,
+          "of": [
+            "app.example.com",
+            "127.0.0.1",
+            80
+          ],
+          "old": true
+        },
+        {
+          "ask": "rival_source",
+          "new": null,
+          "of": [
+            "app.example.com",
+            "127.0.0.1",
+            80
+          ],
+          "old": null
+        },
+        {
+          "ask": "rivals",
+          "new": [],
+          "of": [
+            "app.example.com",
+            "127.0.0.1",
+            80
+          ],
+          "old": []
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            80
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            80
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            80
+          ],
+          "old": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "127.0.0.1",
+            81
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "127.0.0.1",
+            81
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "127.0.0.1",
+            81
+          ],
+          "old": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "127.0.0.1",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": false,
+          "of": "10.9.9.9",
+          "old": false
+        }
+      ],
+      "row": 4,
+      "shape": "exact duplicate"
+    },
+    {
+      "backend": "127.0.0.1:0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000080",
+      "hosts": [
+        {
+          "backend": "127.0.0.1:80",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/apps.toml",
+          "tcp": {
+            "ip": "127.0.0.1",
+            "port": 80
+          }
+        },
+        {
+          "backend": "127.0.0.1:0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000080",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "127.0.0.1",
+            "port": 80
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": true,
+          "of": [
+            "app.example.com",
+            "127.0.0.1",
+            80
+          ],
+          "old": true
+        },
+        {
+          "ask": "rival_source",
+          "new": null,
+          "of": [
+            "app.example.com",
+            "127.0.0.1",
+            80
+          ],
+          "old": null
+        },
+        {
+          "ask": "rivals",
+          "new": [],
+          "of": [
+            "app.example.com",
+            "127.0.0.1",
+            80
+          ],
+          "old": []
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "127.0.0.1",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": false,
+          "of": "10.9.9.9",
+          "old": false
+        }
+      ],
+      "row": 4,
+      "shape": "second declaration"
+    },
+    {
+      "backend": "[::ffff:10.0.0.2]:3000",
+      "hosts": [
+        {
+          "backend": "[::ffff:10.0.0.2]:3000",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "10.0.0.2",
+            "port": 3000
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": true,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": true
+        },
+        {
+          "ask": "rival_source",
+          "new": null,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": null
+        },
+        {
+          "ask": "rivals",
+          "new": [],
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": []
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            3000
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            3000
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            3000
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3001
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3001
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3001
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "10.0.0.2",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": false,
+          "of": "10.9.9.9",
+          "old": false
+        }
+      ],
+      "row": 4,
+      "shape": "alone"
+    },
+    {
+      "backend": "[::ffff:10.0.0.2]:3000",
+      "hosts": [
+        {
+          "backend": "[::ffff:10.0.0.2]:3000",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "10.0.0.2",
+            "port": 3000
+          }
+        },
+        {
+          "backend": "[::ffff:10.0.0.2]:3000",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "10.0.0.2",
+            "port": 3000
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": true,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": true
+        },
+        {
+          "ask": "rival_source",
+          "new": null,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": null
+        },
+        {
+          "ask": "rivals",
+          "new": [],
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": []
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            3000
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            3000
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            3000
+          ],
+          "old": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3001
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3001
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3001
+          ],
+          "old": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "10.0.0.2",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": false,
+          "of": "10.9.9.9",
+          "old": false
+        }
+      ],
+      "row": 4,
+      "shape": "exact duplicate"
+    },
+    {
+      "backend": "[::ffff:10.0.0.2]:3000",
+      "hosts": [
+        {
+          "backend": "10.0.0.2:3000",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/apps.toml",
+          "tcp": {
+            "ip": "10.0.0.2",
+            "port": 3000
+          }
+        },
+        {
+          "backend": "[::ffff:10.0.0.2]:3000",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "10.0.0.2",
+            "port": 3000
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": true,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": true
+        },
+        {
+          "ask": "rival_source",
+          "new": null,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": null
+        },
+        {
+          "ask": "rivals",
+          "new": [],
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": []
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "10.0.0.2",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": false,
+          "of": "10.9.9.9",
+          "old": false
+        }
+      ],
+      "row": 4,
+      "shape": "second declaration"
+    },
+    {
+      "backend": "[::ffff:10.1.2.3]:9",
+      "hosts": [
+        {
+          "backend": "[::ffff:10.1.2.3]:9",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "10.1.2.3",
+            "port": 9
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": true,
+          "of": [
+            "app.example.com",
+            "10.1.2.3",
+            9
+          ],
+          "old": true
+        },
+        {
+          "ask": "rival_source",
+          "new": null,
+          "of": [
+            "app.example.com",
+            "10.1.2.3",
+            9
+          ],
+          "old": null
+        },
+        {
+          "ask": "rivals",
+          "new": [],
+          "of": [
+            "app.example.com",
+            "10.1.2.3",
+            9
+          ],
+          "old": []
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            9
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            9
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            9
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.1.2.3",
+            10
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.1.2.3",
+            10
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.1.2.3",
+            10
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "10.1.2.3",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": false,
+          "of": "10.9.9.9",
+          "old": false
+        }
+      ],
+      "row": 4,
+      "shape": "alone"
+    },
+    {
+      "backend": "[::ffff:10.1.2.3]:9",
+      "hosts": [
+        {
+          "backend": "[::ffff:10.1.2.3]:9",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "10.1.2.3",
+            "port": 9
+          }
+        },
+        {
+          "backend": "[::ffff:10.1.2.3]:9",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "10.1.2.3",
+            "port": 9
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": true,
+          "of": [
+            "app.example.com",
+            "10.1.2.3",
+            9
+          ],
+          "old": true
+        },
+        {
+          "ask": "rival_source",
+          "new": null,
+          "of": [
+            "app.example.com",
+            "10.1.2.3",
+            9
+          ],
+          "old": null
+        },
+        {
+          "ask": "rivals",
+          "new": [],
+          "of": [
+            "app.example.com",
+            "10.1.2.3",
+            9
+          ],
+          "old": []
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            9
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            9
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            9
+          ],
+          "old": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.1.2.3",
+            10
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.1.2.3",
+            10
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.1.2.3",
+            10
+          ],
+          "old": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "10.1.2.3",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": false,
+          "of": "10.9.9.9",
+          "old": false
+        }
+      ],
+      "row": 4,
+      "shape": "exact duplicate"
+    },
+    {
+      "backend": "[::ffff:10.1.2.3]:9",
+      "hosts": [
+        {
+          "backend": "10.1.2.3:9",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/apps.toml",
+          "tcp": {
+            "ip": "10.1.2.3",
+            "port": 9
+          }
+        },
+        {
+          "backend": "[::ffff:10.1.2.3]:9",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "10.1.2.3",
+            "port": 9
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": true,
+          "of": [
+            "app.example.com",
+            "10.1.2.3",
+            9
+          ],
+          "old": true
+        },
+        {
+          "ask": "rival_source",
+          "new": null,
+          "of": [
+            "app.example.com",
+            "10.1.2.3",
+            9
+          ],
+          "old": null
+        },
+        {
+          "ask": "rivals",
+          "new": [],
+          "of": [
+            "app.example.com",
+            "10.1.2.3",
+            9
+          ],
+          "old": []
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "10.1.2.3",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": false,
+          "of": "10.9.9.9",
+          "old": false
+        }
+      ],
+      "row": 4,
+      "shape": "second declaration"
+    },
+    {
+      "backend": "[::FFFF:a00:2]:3000",
+      "hosts": [
+        {
+          "backend": "[::FFFF:a00:2]:3000",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "10.0.0.2",
+            "port": 3000
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": true,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": true
+        },
+        {
+          "ask": "rival_source",
+          "new": null,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": null
+        },
+        {
+          "ask": "rivals",
+          "new": [],
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": []
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            3000
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            3000
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            3000
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3001
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3001
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3001
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "10.0.0.2",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": false,
+          "of": "10.9.9.9",
+          "old": false
+        }
+      ],
+      "row": 4,
+      "shape": "alone"
+    },
+    {
+      "backend": "[::FFFF:a00:2]:3000",
+      "hosts": [
+        {
+          "backend": "[::FFFF:a00:2]:3000",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "10.0.0.2",
+            "port": 3000
+          }
+        },
+        {
+          "backend": "[::FFFF:a00:2]:3000",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "10.0.0.2",
+            "port": 3000
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": true,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": true
+        },
+        {
+          "ask": "rival_source",
+          "new": null,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": null
+        },
+        {
+          "ask": "rivals",
+          "new": [],
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": []
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            3000
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            3000
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            3000
+          ],
+          "old": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3001
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3001
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3001
+          ],
+          "old": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "10.0.0.2",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": false,
+          "of": "10.9.9.9",
+          "old": false
+        }
+      ],
+      "row": 4,
+      "shape": "exact duplicate"
+    },
+    {
+      "backend": "[::FFFF:a00:2]:3000",
+      "hosts": [
+        {
+          "backend": "10.0.0.2:3000",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/apps.toml",
+          "tcp": {
+            "ip": "10.0.0.2",
+            "port": 3000
+          }
+        },
+        {
+          "backend": "[::FFFF:a00:2]:3000",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "10.0.0.2",
+            "port": 3000
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": true,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": true
+        },
+        {
+          "ask": "rival_source",
+          "new": null,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": null
+        },
+        {
+          "ask": "rivals",
+          "new": [],
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": []
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "10.0.0.2",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": false,
+          "of": "10.9.9.9",
+          "old": false
+        }
+      ],
+      "row": 4,
+      "shape": "second declaration"
+    },
+    {
+      "backend": "[0:0:0:0:0:ffff:10.0.0.2]:3000",
+      "hosts": [
+        {
+          "backend": "[0:0:0:0:0:ffff:10.0.0.2]:3000",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "10.0.0.2",
+            "port": 3000
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": true,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": true
+        },
+        {
+          "ask": "rival_source",
+          "new": null,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": null
+        },
+        {
+          "ask": "rivals",
+          "new": [],
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": []
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            3000
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            3000
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            3000
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3001
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3001
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3001
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "10.0.0.2",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": false,
+          "of": "10.9.9.9",
+          "old": false
+        }
+      ],
+      "row": 4,
+      "shape": "alone"
+    },
+    {
+      "backend": "[0:0:0:0:0:ffff:10.0.0.2]:3000",
+      "hosts": [
+        {
+          "backend": "[0:0:0:0:0:ffff:10.0.0.2]:3000",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "10.0.0.2",
+            "port": 3000
+          }
+        },
+        {
+          "backend": "[0:0:0:0:0:ffff:10.0.0.2]:3000",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "10.0.0.2",
+            "port": 3000
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": true,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": true
+        },
+        {
+          "ask": "rival_source",
+          "new": null,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": null
+        },
+        {
+          "ask": "rivals",
+          "new": [],
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": []
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            3000
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            3000
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            3000
+          ],
+          "old": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3001
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3001
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3001
+          ],
+          "old": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "10.0.0.2",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": false,
+          "of": "10.9.9.9",
+          "old": false
+        }
+      ],
+      "row": 4,
+      "shape": "exact duplicate"
+    },
+    {
+      "backend": "[0:0:0:0:0:ffff:10.0.0.2]:3000",
+      "hosts": [
+        {
+          "backend": "10.0.0.2:3000",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/apps.toml",
+          "tcp": {
+            "ip": "10.0.0.2",
+            "port": 3000
+          }
+        },
+        {
+          "backend": "[0:0:0:0:0:ffff:10.0.0.2]:3000",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "10.0.0.2",
+            "port": 3000
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": true,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": true
+        },
+        {
+          "ask": "rival_source",
+          "new": null,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": null
+        },
+        {
+          "ask": "rivals",
+          "new": [],
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": []
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "10.0.0.2",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": false,
+          "of": "10.9.9.9",
+          "old": false
+        }
+      ],
+      "row": 4,
+      "shape": "second declaration"
+    },
+    {
+      "backend": "[fe80::1]:9",
+      "hosts": [
+        {
+          "backend": "[fe80::1]:9",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "fe80::1",
+            "port": 9
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": true,
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            9
+          ],
+          "old": true
+        },
+        {
+          "ask": "rival_source",
+          "new": null,
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            9
+          ],
+          "old": null
+        },
+        {
+          "ask": "rivals",
+          "new": [],
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            9
+          ],
+          "old": []
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            9
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            9
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            9
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            10
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            10
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            10
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "fe80::1",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": false,
+          "of": "10.9.9.9",
+          "old": false
+        }
+      ],
+      "row": 4,
+      "shape": "alone"
+    },
+    {
+      "backend": "[fe80::1]:9",
+      "hosts": [
+        {
+          "backend": "[fe80::1]:9",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "fe80::1",
+            "port": 9
+          }
+        },
+        {
+          "backend": "[fe80::1]:9",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "fe80::1",
+            "port": 9
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": true,
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            9
+          ],
+          "old": true
+        },
+        {
+          "ask": "rival_source",
+          "new": null,
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            9
+          ],
+          "old": null
+        },
+        {
+          "ask": "rivals",
+          "new": [],
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            9
+          ],
+          "old": []
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            9
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            9
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            9
+          ],
+          "old": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            10
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            10
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            10
+          ],
+          "old": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "fe80::1",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": false,
+          "of": "10.9.9.9",
+          "old": false
+        }
+      ],
+      "row": 4,
+      "shape": "exact duplicate"
+    },
+    {
+      "backend": "[fe80::1]:9",
+      "hosts": [
+        {
+          "backend": "[fe80::1]:9",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/apps.toml",
+          "tcp": {
+            "ip": "fe80::1",
+            "port": 9
+          }
+        },
+        {
+          "backend": "[fe80::1]:9",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "fe80::1",
+            "port": 9
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": true,
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            9
+          ],
+          "old": true
+        },
+        {
+          "ask": "rival_source",
+          "new": null,
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            9
+          ],
+          "old": null
+        },
+        {
+          "ask": "rivals",
+          "new": [],
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            9
+          ],
+          "old": []
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "fe80::1",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": false,
+          "of": "10.9.9.9",
+          "old": false
+        }
+      ],
+      "row": 4,
+      "shape": "second declaration"
+    },
+    {
+      "backend": "[FE80:0::1]:9",
+      "hosts": [
+        {
+          "backend": "[FE80:0::1]:9",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "fe80::1",
+            "port": 9
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": true,
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            9
+          ],
+          "old": true
+        },
+        {
+          "ask": "rival_source",
+          "new": null,
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            9
+          ],
+          "old": null
+        },
+        {
+          "ask": "rivals",
+          "new": [],
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            9
+          ],
+          "old": []
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            9
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            9
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            9
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            10
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            10
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            10
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "fe80::1",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": false,
+          "of": "10.9.9.9",
+          "old": false
+        }
+      ],
+      "row": 4,
+      "shape": "alone"
+    },
+    {
+      "backend": "[FE80:0::1]:9",
+      "hosts": [
+        {
+          "backend": "[FE80:0::1]:9",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "fe80::1",
+            "port": 9
+          }
+        },
+        {
+          "backend": "[FE80:0::1]:9",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "fe80::1",
+            "port": 9
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": true,
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            9
+          ],
+          "old": true
+        },
+        {
+          "ask": "rival_source",
+          "new": null,
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            9
+          ],
+          "old": null
+        },
+        {
+          "ask": "rivals",
+          "new": [],
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            9
+          ],
+          "old": []
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            9
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            9
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            9
+          ],
+          "old": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            10
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            10
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            10
+          ],
+          "old": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "fe80::1",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": false,
+          "of": "10.9.9.9",
+          "old": false
+        }
+      ],
+      "row": 4,
+      "shape": "exact duplicate"
+    },
+    {
+      "backend": "[FE80:0::1]:9",
+      "hosts": [
+        {
+          "backend": "[fe80::1]:9",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/apps.toml",
+          "tcp": {
+            "ip": "fe80::1",
+            "port": 9
+          }
+        },
+        {
+          "backend": "[FE80:0::1]:9",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "fe80::1",
+            "port": 9
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": true,
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            9
+          ],
+          "old": true
+        },
+        {
+          "ask": "rival_source",
+          "new": null,
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            9
+          ],
+          "old": null
+        },
+        {
+          "ask": "rivals",
+          "new": [],
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            9
+          ],
+          "old": []
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "fe80::1",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": false,
+          "of": "10.9.9.9",
+          "old": false
+        }
+      ],
+      "row": 4,
+      "shape": "second declaration"
+    },
+    {
+      "backend": "[::1.2.3.4]:80",
+      "hosts": [
+        {
+          "backend": "[::1.2.3.4]:80",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "::102:304",
+            "port": 80
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": true,
+          "of": [
+            "app.example.com",
+            "::102:304",
+            80
+          ],
+          "old": true
+        },
+        {
+          "ask": "rival_source",
+          "new": null,
+          "of": [
+            "app.example.com",
+            "::102:304",
+            80
+          ],
+          "old": null
+        },
+        {
+          "ask": "rivals",
+          "new": [],
+          "of": [
+            "app.example.com",
+            "::102:304",
+            80
+          ],
+          "old": []
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            80
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            80
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            80
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "::102:304",
+            81
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "::102:304",
+            81
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "::102:304",
+            81
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "::102:304",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": false,
+          "of": "10.9.9.9",
+          "old": false
+        }
+      ],
+      "row": 4,
+      "shape": "alone"
+    },
+    {
+      "backend": "[::1.2.3.4]:80",
+      "hosts": [
+        {
+          "backend": "[::1.2.3.4]:80",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "::102:304",
+            "port": 80
+          }
+        },
+        {
+          "backend": "[::1.2.3.4]:80",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "::102:304",
+            "port": 80
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": true,
+          "of": [
+            "app.example.com",
+            "::102:304",
+            80
+          ],
+          "old": true
+        },
+        {
+          "ask": "rival_source",
+          "new": null,
+          "of": [
+            "app.example.com",
+            "::102:304",
+            80
+          ],
+          "old": null
+        },
+        {
+          "ask": "rivals",
+          "new": [],
+          "of": [
+            "app.example.com",
+            "::102:304",
+            80
+          ],
+          "old": []
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            80
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            80
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            80
+          ],
+          "old": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "::102:304",
+            81
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "::102:304",
+            81
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "::102:304",
+            81
+          ],
+          "old": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "::102:304",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": false,
+          "of": "10.9.9.9",
+          "old": false
+        }
+      ],
+      "row": 4,
+      "shape": "exact duplicate"
+    },
+    {
+      "backend": "[::1.2.3.4]:80",
+      "hosts": [
+        {
+          "backend": "[::102:304]:80",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/apps.toml",
+          "tcp": {
+            "ip": "::102:304",
+            "port": 80
+          }
+        },
+        {
+          "backend": "[::1.2.3.4]:80",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "::102:304",
+            "port": 80
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": true,
+          "of": [
+            "app.example.com",
+            "::102:304",
+            80
+          ],
+          "old": true
+        },
+        {
+          "ask": "rival_source",
+          "new": null,
+          "of": [
+            "app.example.com",
+            "::102:304",
+            80
+          ],
+          "old": null
+        },
+        {
+          "ask": "rivals",
+          "new": [],
+          "of": [
+            "app.example.com",
+            "::102:304",
+            80
+          ],
+          "old": []
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "::102:304",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": false,
+          "of": "10.9.9.9",
+          "old": false
+        }
+      ],
+      "row": 4,
+      "shape": "second declaration"
+    },
+    {
+      "backend": "[fe80::1%1]:9",
+      "hosts": [
+        {
+          "backend": "[fe80::1%1]:9",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "fe80::1",
+            "port": 9,
+            "scope": 1
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            9
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            9
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            9
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            9
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            9
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            9
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            10
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            10
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            10
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "fe80::1",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "10.9.9.9",
+          "old": true
+        }
+      ],
+      "row": 2,
+      "shape": "alone"
+    },
+    {
+      "backend": "[fe80::1%1]:9",
+      "hosts": [
+        {
+          "backend": "[fe80::1%1]:9",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "fe80::1",
+            "port": 9,
+            "scope": 1
+          }
+        },
+        {
+          "backend": "[fe80::1%1]:9",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "fe80::1",
+            "port": 9,
+            "scope": 1
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            9
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            9
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            9
+          ],
+          "old": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            9
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            9
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            9
+          ],
+          "old": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            10
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            10
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            10
+          ],
+          "old": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "fe80::1",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "10.9.9.9",
+          "old": true
+        }
+      ],
+      "row": 2,
+      "shape": "exact duplicate"
+    },
+    {
+      "backend": "[fe80::1%1]:9",
+      "hosts": [
+        {
+          "backend": "[fe80::1]:9",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/apps.toml",
+          "tcp": {
+            "ip": "fe80::1",
+            "port": 9
+          }
+        },
+        {
+          "backend": "[fe80::1%1]:9",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "fe80::1",
+            "port": 9,
+            "scope": 1
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            9
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            9
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            9
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "fe80::1",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "10.9.9.9",
+          "old": true
+        }
+      ],
+      "row": 2,
+      "shape": "second declaration"
+    },
+    {
+      "backend": "[fe80::1%3]:80",
+      "hosts": [
+        {
+          "backend": "[fe80::1%3]:80",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "fe80::1",
+            "port": 80,
+            "scope": 3
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            80
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            80
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            80
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            80
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            80
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            80
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            81
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            81
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            81
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "fe80::1",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "10.9.9.9",
+          "old": true
+        }
+      ],
+      "row": 2,
+      "shape": "alone"
+    },
+    {
+      "backend": "[fe80::1%3]:80",
+      "hosts": [
+        {
+          "backend": "[fe80::1%3]:80",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "fe80::1",
+            "port": 80,
+            "scope": 3
+          }
+        },
+        {
+          "backend": "[fe80::1%3]:80",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "fe80::1",
+            "port": 80,
+            "scope": 3
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            80
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            80
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            80
+          ],
+          "old": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            80
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            80
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            80
+          ],
+          "old": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            81
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            81
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            81
+          ],
+          "old": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "fe80::1",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "10.9.9.9",
+          "old": true
+        }
+      ],
+      "row": 2,
+      "shape": "exact duplicate"
+    },
+    {
+      "backend": "[fe80::1%3]:80",
+      "hosts": [
+        {
+          "backend": "[fe80::1]:80",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/apps.toml",
+          "tcp": {
+            "ip": "fe80::1",
+            "port": 80
+          }
+        },
+        {
+          "backend": "[fe80::1%3]:80",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "fe80::1",
+            "port": 80,
+            "scope": 3
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            80
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            80
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            80
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "fe80::1",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "10.9.9.9",
+          "old": true
+        }
+      ],
+      "row": 2,
+      "shape": "second declaration"
+    },
+    {
+      "backend": "[::ffff:10.0.0.2%3]:3000",
+      "hosts": [
+        {
+          "backend": "[::ffff:10.0.0.2%3]:3000",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "10.0.0.2",
+            "port": 3000,
+            "scope": 3
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            3000
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            3000
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            3000
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3001
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3001
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3001
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "10.0.0.2",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "10.9.9.9",
+          "old": true
+        }
+      ],
+      "row": 2,
+      "shape": "alone"
+    },
+    {
+      "backend": "[::ffff:10.0.0.2%3]:3000",
+      "hosts": [
+        {
+          "backend": "[::ffff:10.0.0.2%3]:3000",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "10.0.0.2",
+            "port": 3000,
+            "scope": 3
+          }
+        },
+        {
+          "backend": "[::ffff:10.0.0.2%3]:3000",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "10.0.0.2",
+            "port": 3000,
+            "scope": 3
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            3000
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            3000
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            3000
+          ],
+          "old": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3001
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3001
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3001
+          ],
+          "old": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "10.0.0.2",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "10.9.9.9",
+          "old": true
+        }
+      ],
+      "row": 2,
+      "shape": "exact duplicate"
+    },
+    {
+      "backend": "[::ffff:10.0.0.2%3]:3000",
+      "hosts": [
+        {
+          "backend": "10.0.0.2:3000",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/apps.toml",
+          "tcp": {
+            "ip": "10.0.0.2",
+            "port": 3000
+          }
+        },
+        {
+          "backend": "[::ffff:10.0.0.2%3]:3000",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "10.0.0.2",
+            "port": 3000,
+            "scope": 3
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "10.0.0.2",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "10.9.9.9",
+          "old": true
+        }
+      ],
+      "row": 2,
+      "shape": "second declaration"
+    },
+    {
+      "backend": "[::ffff:10.0.0.30%3]:80",
+      "hosts": [
+        {
+          "backend": "[::ffff:10.0.0.30%3]:80",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "10.0.0.30",
+            "port": 80,
+            "scope": 3
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.0.0.30",
+            80
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.0.0.30",
+            80
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.0.0.30",
+            80
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            80
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            80
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            80
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.0.0.30",
+            81
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.0.0.30",
+            81
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.0.0.30",
+            81
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "10.0.0.30",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "10.9.9.9",
+          "old": true
+        }
+      ],
+      "row": 2,
+      "shape": "alone"
+    },
+    {
+      "backend": "[::ffff:10.0.0.30%3]:80",
+      "hosts": [
+        {
+          "backend": "[::ffff:10.0.0.30%3]:80",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "10.0.0.30",
+            "port": 80,
+            "scope": 3
+          }
+        },
+        {
+          "backend": "[::ffff:10.0.0.30%3]:80",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "10.0.0.30",
+            "port": 80,
+            "scope": 3
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.0.0.30",
+            80
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.0.0.30",
+            80
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.0.0.30",
+            80
+          ],
+          "old": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            80
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            80
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            80
+          ],
+          "old": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.0.0.30",
+            81
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.0.0.30",
+            81
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.0.0.30",
+            81
+          ],
+          "old": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "10.0.0.30",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "10.9.9.9",
+          "old": true
+        }
+      ],
+      "row": 2,
+      "shape": "exact duplicate"
+    },
+    {
+      "backend": "[::ffff:10.0.0.30%3]:80",
+      "hosts": [
+        {
+          "backend": "10.0.0.30:80",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/apps.toml",
+          "tcp": {
+            "ip": "10.0.0.30",
+            "port": 80
+          }
+        },
+        {
+          "backend": "[::ffff:10.0.0.30%3]:80",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "10.0.0.30",
+            "port": 80,
+            "scope": 3
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.0.0.30",
+            80
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.0.0.30",
+            80
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.0.0.30",
+            80
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "10.0.0.30",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "10.9.9.9",
+          "old": true
+        }
+      ],
+      "row": 2,
+      "shape": "second declaration"
+    },
+    {
+      "backend": "[fe80::1%0]:80",
+      "hosts": [
+        {
+          "backend": "[fe80::1%0]:80",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "fe80::1",
+            "port": 80
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": true,
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            80
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": null,
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            80
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [],
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            80
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            80
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            80
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            80
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            81
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            81
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            81
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "fe80::1",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": false,
+          "of": "10.9.9.9",
+          "old": true
+        }
+      ],
+      "row": 3,
+      "shape": "alone"
+    },
+    {
+      "backend": "[fe80::1%0]:80",
+      "hosts": [
+        {
+          "backend": "[fe80::1%0]:80",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "fe80::1",
+            "port": 80
+          }
+        },
+        {
+          "backend": "[fe80::1%0]:80",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "fe80::1",
+            "port": 80
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": true,
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            80
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": null,
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            80
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [],
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            80
+          ],
+          "old": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            80
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            80
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            80
+          ],
+          "old": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            81
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            81
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            81
+          ],
+          "old": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "fe80::1",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": false,
+          "of": "10.9.9.9",
+          "old": true
+        }
+      ],
+      "row": 3,
+      "shape": "exact duplicate"
+    },
+    {
+      "backend": "[fe80::1%0]:80",
+      "hosts": [
+        {
+          "backend": "[fe80::1]:80",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/apps.toml",
+          "tcp": {
+            "ip": "fe80::1",
+            "port": 80
+          }
+        },
+        {
+          "backend": "[fe80::1%0]:80",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "fe80::1",
+            "port": 80
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": true,
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            80
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": null,
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            80
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [],
+          "of": [
+            "app.example.com",
+            "fe80::1",
+            80
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "fe80::1",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": false,
+          "of": "10.9.9.9",
+          "old": true
+        }
+      ],
+      "row": 3,
+      "shape": "second declaration"
+    },
+    {
+      "backend": "[::ffff:10.0.0.2%0]:3000",
+      "hosts": [
+        {
+          "backend": "[::ffff:10.0.0.2%0]:3000",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "10.0.0.2",
+            "port": 3000
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": true,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": null,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [],
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            3000
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            3000
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            3000
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3001
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3001
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3001
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "10.0.0.2",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": false,
+          "of": "10.9.9.9",
+          "old": true
+        }
+      ],
+      "row": 3,
+      "shape": "alone"
+    },
+    {
+      "backend": "[::ffff:10.0.0.2%0]:3000",
+      "hosts": [
+        {
+          "backend": "[::ffff:10.0.0.2%0]:3000",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "10.0.0.2",
+            "port": 3000
+          }
+        },
+        {
+          "backend": "[::ffff:10.0.0.2%0]:3000",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "10.0.0.2",
+            "port": 3000
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": true,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": null,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [],
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            3000
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            3000
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.9.9.9",
+            3000
+          ],
+          "old": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3001
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3001
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3001
+          ],
+          "old": [
+            "gateway.d/hand.toml",
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "10.0.0.2",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": false,
+          "of": "10.9.9.9",
+          "old": true
+        }
+      ],
+      "row": 3,
+      "shape": "exact duplicate"
+    },
+    {
+      "backend": "[::ffff:10.0.0.2%0]:3000",
+      "hosts": [
+        {
+          "backend": "10.0.0.2:3000",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/apps.toml",
+          "tcp": {
+            "ip": "10.0.0.2",
+            "port": 3000
+          }
+        },
+        {
+          "backend": "[::ffff:10.0.0.2%0]:3000",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "10.0.0.2",
+            "port": 3000
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": true,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": null,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [],
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "10.0.0.2",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": false,
+          "of": "10.9.9.9",
+          "old": true
+        }
+      ],
+      "row": 3,
+      "shape": "second declaration"
+    },
+    {
+      "backend": "10.0.0.2:0",
+      "hosts": [
+        {
+          "backend": "10.0.0.2:0",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "10.0.0.2",
+            "port": 0
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "10.0.0.2",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "10.9.9.9",
+          "old": true
+        }
+      ],
+      "row": 1,
+      "shape": "alone"
+    },
+    {
+      "backend": "10.0.0.2:0",
+      "hosts": [
+        {
+          "backend": "10.0.0.2:3000",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/apps.toml",
+          "tcp": {
+            "ip": "10.0.0.2",
+            "port": 3000
+          }
+        },
+        {
+          "backend": "10.0.0.2:0",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "10.0.0.2",
+            "port": 0
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "10.0.0.2",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "10.9.9.9",
+          "old": true
+        }
+      ],
+      "row": 1,
+      "shape": "second declaration"
+    },
+    {
+      "backend": "127.0.0.1:0",
+      "hosts": [
+        {
+          "backend": "127.0.0.1:0",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "127.0.0.1",
+            "port": 0
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "127.0.0.1",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "10.9.9.9",
+          "old": true
+        }
+      ],
+      "row": 1,
+      "shape": "alone"
+    },
+    {
+      "backend": "127.0.0.1:0",
+      "hosts": [
+        {
+          "backend": "10.0.0.2:3000",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/apps.toml",
+          "tcp": {
+            "ip": "10.0.0.2",
+            "port": 3000
+          }
+        },
+        {
+          "backend": "127.0.0.1:0",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "127.0.0.1",
+            "port": 0
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "127.0.0.1",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "10.9.9.9",
+          "old": true
+        }
+      ],
+      "row": 1,
+      "shape": "second declaration"
+    },
+    {
+      "backend": "[fe80::1%0]:0",
+      "hosts": [
+        {
+          "backend": "[fe80::1%0]:0",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "fe80::1",
+            "port": 0
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "fe80::1",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "10.9.9.9",
+          "old": true
+        }
+      ],
+      "row": 1,
+      "shape": "alone"
+    },
+    {
+      "backend": "[fe80::1%0]:0",
+      "hosts": [
+        {
+          "backend": "10.0.0.2:3000",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/apps.toml",
+          "tcp": {
+            "ip": "10.0.0.2",
+            "port": 3000
+          }
+        },
+        {
+          "backend": "[fe80::1%0]:0",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "fe80::1",
+            "port": 0
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "fe80::1",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "10.9.9.9",
+          "old": true
+        }
+      ],
+      "row": 1,
+      "shape": "second declaration"
+    },
+    {
+      "backend": "[fe80::1%3]:0",
+      "hosts": [
+        {
+          "backend": "[fe80::1%3]:0",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "fe80::1",
+            "port": 0,
+            "scope": 3
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "fe80::1",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "10.9.9.9",
+          "old": true
+        }
+      ],
+      "row": 1,
+      "shape": "alone"
+    },
+    {
+      "backend": "[fe80::1%3]:0",
+      "hosts": [
+        {
+          "backend": "10.0.0.2:3000",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/apps.toml",
+          "tcp": {
+            "ip": "10.0.0.2",
+            "port": 3000
+          }
+        },
+        {
+          "backend": "[fe80::1%3]:0",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "fe80::1",
+            "port": 0,
+            "scope": 3
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "fe80::1",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "10.9.9.9",
+          "old": true
+        }
+      ],
+      "row": 1,
+      "shape": "second declaration"
+    },
+    {
+      "backend": "[::ffff:10.0.0.2]:0",
+      "hosts": [
+        {
+          "backend": "[::ffff:10.0.0.2]:0",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "10.0.0.2",
+            "port": 0
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "10.0.0.2",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "10.9.9.9",
+          "old": true
+        }
+      ],
+      "row": 1,
+      "shape": "alone"
+    },
+    {
+      "backend": "[::ffff:10.0.0.2]:0",
+      "hosts": [
+        {
+          "backend": "10.0.0.2:3000",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/apps.toml",
+          "tcp": {
+            "ip": "10.0.0.2",
+            "port": 3000
+          }
+        },
+        {
+          "backend": "[::ffff:10.0.0.2]:0",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "10.0.0.2",
+            "port": 0
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "10.0.0.2",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "10.9.9.9",
+          "old": true
+        }
+      ],
+      "row": 1,
+      "shape": "second declaration"
+    },
+    {
+      "backend": "unix:/run/mjolnir-call/ingress.sock",
+      "hosts": [
+        {
+          "backend": "unix:/run/mjolnir-call/ingress.sock",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "unix": "/run/mjolnir-call/ingress.sock"
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "points_to",
+          "new": false,
+          "of": "10.0.0.2",
+          "old": false
+        },
+        {
+          "ask": "points_to",
+          "new": false,
+          "of": "10.9.9.9",
+          "old": false
+        }
+      ],
+      "row": 5,
+      "shape": "alone"
+    }
+  ],
+  "probes": 526,
+  "synthetic": [
+    {
+      "hosts": [
+        {
+          "backend": "unix:/x.sock",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "unix": "/x.sock"
+        },
+        {
+          "backend": "10.0.0.2:3000",
+          "fqdn": "app.example.com",
+          "kind": "route",
+          "source": "gateway.d/hand.toml",
+          "tcp": {
+            "ip": "10.0.0.2",
+            "port": 3000
+          }
+        }
+      ],
+      "probes": [
+        {
+          "ask": "served_alone",
+          "new": false,
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": false
+        },
+        {
+          "ask": "rival_source",
+          "new": "gateway.d/hand.toml",
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": "gateway.d/hand.toml"
+        },
+        {
+          "ask": "rivals",
+          "new": [
+            "gateway.d/hand.toml"
+          ],
+          "of": [
+            "app.example.com",
+            "10.0.0.2",
+            3000
+          ],
+          "old": [
+            "gateway.d/hand.toml"
+          ]
+        },
+        {
+          "ask": "points_to",
+          "new": true,
+          "of": "10.0.0.2",
+          "old": true
+        },
+        {
+          "ask": "points_to",
+          "new": false,
+          "of": "10.9.9.9",
+          "old": false
+        }
+      ]
+    }
+  ]
+}
