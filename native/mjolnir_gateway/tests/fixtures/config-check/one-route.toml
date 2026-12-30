@@ -1,0 +1,10 @@
+listen = "127.0.0.1:0"
+
+[[domain]]
+suffix = "example.com"
+fallthrough = "none"
+
+[[route]]
+apex = "example.com"
+subdomain = "git"
+backend = "127.0.0.1:9"

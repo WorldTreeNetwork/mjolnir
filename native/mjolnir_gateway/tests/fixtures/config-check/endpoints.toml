@@ -1,0 +1,66 @@
+listen = "127.0.0.1:0"
+
+[[domain]]
+suffix = "example.com"
+fallthrough = "none"
+
+[[route]]
+apex = "example.com"
+subdomain = "plain"
+backend = "10.0.0.2:3000"
+
+[[route]]
+apex = "example.com"
+subdomain = "mapped"
+backend = "[::ffff:10.0.0.2]:3000"
+
+[[route]]
+apex = "example.com"
+subdomain = "scope"
+backend = "[fe80::1%3]:80"
+
+[[route]]
+apex = "example.com"
+subdomain = "scope-zero"
+backend = "[fe80::1%0]:80"
+
+[[route]]
+apex = "example.com"
+subdomain = "mapped-scope"
+backend = "[::ffff:10.0.0.2%3]:3000"
+
+[[route]]
+apex = "example.com"
+subdomain = "mapped-scope-zero"
+backend = "[::ffff:10.0.0.2%0]:3000"
+
+[[route]]
+apex = "example.com"
+subdomain = "port-zero"
+backend = "10.0.0.2:0"
+
+[[route]]
+apex = "example.com"
+subdomain = "scope-zero-port-zero"
+backend = "[fe80::1%0]:0"
+
+[[route]]
+apex = "example.com"
+subdomain = "padded"
+backend = "10.0.0.2:0003000"
+
+[[route]]
+apex = "example.com"
+subdomain = "six"
+backend = "[::1.2.3.4]:80"
+
+[[route]]
+apex = "example.com"
+subdomain = "socket"
+backend = "unix:/run/mjolnir-call/ingress.sock"
+require_tls = true
+
+[[alias]]
+apex = "example.com"
+subdomain = "shop"
+node = "ybndrfg8ejkmcpqxot1uwisza345h769ybndrfg8ejkmcpqxot1u"

@@ -1,0 +1,28 @@
+# Warnings of 'mix compile --force' at 4acf8ce9 (steer 14): file:line, a tab, the first line of the text.
+# Elixir 1.20.4 on OTP 29, macOS. 26 in 19 files.
+lib/mjolnir/api/adopt.ex:11	unused require Logger
+lib/mjolnir/api/domains.ex:35	unused require Logger
+lib/mjolnir/auth/edge_keys.ex:125	the following clause will never match:
+lib/mjolnir/auth/edge_keys.ex:145	the following clause will never match:
+lib/mjolnir/auth/edge_keys.ex:320	the following clause will never match:
+lib/mjolnir/deploy/runtime.ex:847	function present_inherited/1 is unused
+lib/mjolnir/entropy/probe.ex:26	unused require Logger
+lib/mjolnir/gateway/classify.ex:432	the variable "nbytes" is accessed inside size(...) of a bitstring but it was defined outside of the match. You must precede it with the pin operator
+lib/mjolnir/git_signing.ex:62	the following clause is redundant:
+lib/mjolnir/git_signing.ex:62	this clause cannot match because a previous clause at line 58 matches the same pattern as this clause
+lib/mjolnir/health/iroh_connection.ex:19	unused require Logger
+lib/mjolnir/health/vsock_connection.ex:14	unused require Logger
+lib/mjolnir/identity.ex:78	the following clause will never match:
+lib/mjolnir/mcp/server.ex:391	clauses with the same name and arity (number of arguments) should be grouped together, "def handle_tool_call/3" was previously defined (lib/mjolnir/mcp/server.ex:334)
+lib/mjolnir/postgres/tenants.ex:92	this clause of defp validate_ident/1 is never used (or it will always fail/warn when invoked)
+lib/mjolnir/runner/config_writer.ex:10	unused require Logger
+lib/mjolnir/secret_store.ex:677	the following clause will never match:
+lib/mjolnir/secrets/quiesce.ex:20	unused require Logger
+lib/mjolnir/sites/storage/recrypt.ex:50	unused require Logger
+lib/mjolnir/sites/wrap_shape.ex:112	the variable "i" is accessed inside size(...) of a bitstring but it was defined outside of the match. You must precede it with the pin operator
+lib/mjolnir/sites/wrap_shape.ex:129	the variable "n" is accessed inside size(...) of a bitstring but it was defined outside of the match. You must precede it with the pin operator
+lib/mjolnir/vm.ex:1890	comparison between distinct types found:
+lib/mjolnir/vm.ex:2799	this clause of defp cid_or_nil/1 is never used (or it will always fail/warn when invoked)
+lib/mjolnir/vm.ex:3646	the following clause will never match:
+lib/mjolnir/vm.ex:4668	this clause of defp maybe_unlock_secrets/2 is never used (or it will always fail/warn when invoked)
+lib/mjolnir/vsock/protocol.ex:53	the variable "length" is accessed inside size(...) of a bitstring but it was defined outside of the match. You must precede it with the pin operator

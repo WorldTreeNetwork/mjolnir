@@ -119,18 +119,18 @@ defmodule Mjolnir.Gateway.ServingBinaryTest do
 
     checked = Mjolnir.Gateway.Config.check(bin: bin(), config: gw.config, routes_enabled: true)
     assert {:ok, %{"hosts" => [host]}} = checked
-    assert Map.keys(host) |> Enum.sort() == ["backend", "fqdn", "kind", "source"]
+    assert host == answer["applied"]["hosts"] |> hd() |> Map.delete("serving")
 
     stop(gw)
   end
 
-  test "config check --json has no typed endpoint", %{dir: dir} do
+  test "config check --json has the typed endpoint and no serving mark", %{dir: dir} do
     base = write_config(dir)
 
     assert {:ok, %{"hosts" => [host]}} =
              Mjolnir.Gateway.Config.check(bin: bin(), config: base, routes_enabled: true)
 
-    refute Map.has_key?(host, "tcp")
+    assert host["tcp"] == %{"ip" => "10.1.2.3", "port" => 3000}
     refute Map.has_key?(host, "unix")
     refute Map.has_key?(host, "serving")
   end

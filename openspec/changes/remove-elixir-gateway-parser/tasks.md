@@ -4,10 +4,10 @@ A box is work this change owes. `D1` to `D11` are the decisions in [`design.md`]
 
 ## Gateway (`native/mjolnir_gateway/`)
 
-- [ ] G1 `CheckHost` prints the endpoint of `CheckedHost` as `tcp` or `unix` (D3). `version` stays 1. With it, the migrations of D9 step 1.
-- [ ] TG1 (second text, 2026-12-30) For a TCP route, an IPv4-mapped route, a route with a scope id that is not zero, one with scope id zero, each of those two also on a mapped address, one to port 0, `[fe80::1%0]:0`, a unix route and an alias: the printed endpoint is the one D3 describes, and it equals, field for field, the endpoint of the same declaration in the socket's answer of a gateway started on the same files. Fails without G1.
-- [ ] TG2 The digest, `apexes`, `names`, `http01`, `certificates` and the four existing fields of every host are byte-equal to the output of the binary before G1, over the fixture configurations of the serving contract's task G1. Fails if G1 changes anything but the added keys.
-- [ ] TG3 `config check --json --replace` prints the endpoints of the candidate's routes. Fails without G1 on that path.
+- [x] G1 `CheckHost` prints the endpoint of `CheckedHost` as `tcp` or `unix` (D3). `version` stays 1. With it, the migrations of D9 step 1.
+- [x] TG1 (second text, 2026-12-30) For a TCP route, an IPv4-mapped route, a route with a scope id that is not zero, one with scope id zero, each of those two also on a mapped address, one to port 0, `[fe80::1%0]:0`, a unix route and an alias: the printed endpoint is the one D3 describes, and it equals, field for field, the endpoint of the same declaration in the socket's answer of a gateway started on the same files. Fails without G1.
+- [x] TG2 The digest, `apexes`, `names`, `http01`, `certificates` and the four existing fields of every host are byte-equal to the output of the binary before G1, over the fixture configurations of the serving contract's task G1. Fails if G1 changes anything but the added keys.
+- [x] TG3 `config check --json --replace` prints the endpoints of the candidate's routes. Fails without G1 on that path.
 
 ## Controller (`lib/`, `test/`)
 

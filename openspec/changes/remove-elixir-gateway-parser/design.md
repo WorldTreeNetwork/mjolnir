@@ -168,7 +168,7 @@ What remains in Elixir:
 
 ## D9. Order
 
-**The invariant** (third text, 2026-12-30) (steer point 9). Every commit of the sequence, on its own, compiles with `mix compile --warnings-as-errors` and passes the gateway and API suites, the tagged tests included, on macOS and on Linux; the known-failure allowance of task TC10 applies to every one of those runs. A test, a fixture or a caller is migrated in the commit that breaks it. A private function or an alias leaves in the commit that removes its last caller. This paragraph binds. The builder owes it, and the code review checks it commit by commit.
+**The invariant** (third text, 2026-12-30) (steer point 9). Every commit of the sequence, on its own, compiles, adds in a forced compile no warning to the set at `4acf8ce9` ([`logs/warnings-4acf8ce9.txt`](logs/warnings-4acf8ce9.txt)) (steer 14), and passes the gateway and API suites, the tagged tests included, on macOS and on Linux; the known-failure allowance of task TC10 applies to every one of those runs. A test, a fixture or a caller is migrated in the commit that breaks it. A private function or an alias leaves in the commit that removes its last caller. This paragraph binds. The builder owes it, and the code review checks it commit by commit.
 
 The "Migrates" sentences below are a **starting inventory and are not exhaustive**: they hold what two reviews found by reading, and a build will find more. An entry that is missing is the builder's to add in the commit it belongs to.
 

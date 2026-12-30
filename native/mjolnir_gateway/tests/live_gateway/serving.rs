@@ -924,6 +924,144 @@ fn g6_addresses_and_names_are_reported_as_parsed() {
     env.finish();
 }
 
+const ENDPOINTS: &str = include_str!("../fixtures/config-check/endpoints.toml");
+
+/// The table of the fixture without its listener: `write_config` adds one.
+fn endpoint_routes() -> String {
+    let (listen, routes) = ENDPOINTS.split_once("\n\n").unwrap();
+    assert_eq!(listen, "listen = \"127.0.0.1:0\"");
+    routes.to_owned()
+}
+
+/// Only what D3 adds or keeps of a declaration.
+fn declared(host: &serde_json::Value) -> serde_json::Value {
+    let mut host = host.clone();
+    host.as_object_mut().unwrap().remove("serving");
+    host
+}
+
+/// `config check --json` and the socket name the same endpoint for each
+/// declaration of the same files.
+#[test]
+fn tg1_the_check_prints_the_endpoint_the_running_gateway_reports() {
+    let dir = sock_dir();
+    let (env, sock) = env_with_socket(&dir);
+    env.write_config(&endpoint_routes());
+    let gw = env.start();
+    wait_ready(&gw);
+    let check = config_check(&gw.config).unwrap();
+    assert_eq!(check["version"], 1);
+    let checked = check["hosts"].as_array().unwrap();
+
+    let tcp = |ip: &str, port: u16| serde_json::json!({"ip": ip, "port": port});
+    let scoped = |ip: &str, port: u16| serde_json::json!({"ip": ip, "port": port, "scope": 3});
+    for (subdomain, expected) in [
+        ("plain", tcp("10.0.0.2", 3000)),
+        ("mapped", tcp("10.0.0.2", 3000)),
+        ("scope", scoped("fe80::1", 80)),
+        ("scope-zero", tcp("fe80::1", 80)),
+        ("mapped-scope", scoped("10.0.0.2", 3000)),
+        ("mapped-scope-zero", tcp("10.0.0.2", 3000)),
+        ("port-zero", tcp("10.0.0.2", 0)),
+        ("scope-zero-port-zero", tcp("fe80::1", 0)),
+        ("padded", tcp("10.0.0.2", 3000)),
+        ("six", tcp("::102:304", 80)),
+    ] {
+        let fqdn = format!("{subdomain}.example.com");
+        let row = checked.iter().find(|row| row["fqdn"] == fqdn).unwrap();
+        assert_eq!(row["tcp"], expected, "{subdomain}");
+        assert!(row.get("unix").is_none(), "{subdomain}");
+    }
+    let row = |name: &str| checked.iter().find(|row| row["fqdn"] == name).unwrap();
+    let socket = row("socket.example.com");
+    assert_eq!(socket["unix"], "/run/mjolnir-call/ingress.sock");
+    assert!(socket.get("tcp").is_none());
+    let alias = row("shop.example.com");
+    assert!(alias.get("tcp").is_none() && alias.get("unix").is_none());
+
+    let answer = ask(&sock, None);
+    assert_eq!(answer["applied"]["digest"], check["digest"]);
+    let live = answer["applied"]["hosts"].as_array().unwrap();
+    assert_eq!(live.iter().map(declared).collect::<Vec<_>>(), *checked);
+    assert_eq!(checked.len(), 12);
+    env.finish();
+}
+
+/// The text of a check without the two keys G1 adds.
+fn without_endpoints(mut text: String) -> (String, usize) {
+    let mut removed = 0;
+    for (start, end) in [(",\"tcp\":{", '}'), (",\"unix\":\"", '"')] {
+        while let Some(at) = text.find(start) {
+            let from = at + start.len();
+            let to = from + text[from..].find(end).unwrap() + 1;
+            text.replace_range(at..to, "");
+            removed += 1;
+        }
+    }
+    (text, removed)
+}
+
+/// `*.before-g1.json` is what the binary before G1 printed for these files.
+#[test]
+fn tg2_the_check_is_byte_equal_to_before_apart_from_the_endpoints() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/config-check");
+    let env = Env::new();
+    for (name, routes) in [
+        ("one-route", 1),
+        ("one-domain", 0),
+        ("parked-alias", 0),
+        ("endpoints", 11),
+    ] {
+        let config = fixtures.join(format!("{name}.toml"));
+        let config = config.to_str().unwrap();
+        let out = env.run(&["config", "check", "--json", "--config", config]);
+        assert!(out.status.success(), "{name}");
+        let before = std::fs::read_to_string(fixtures.join(format!("{name}.before-g1.json")));
+        let (now, endpoints) = without_endpoints(String::from_utf8(out.stdout).unwrap());
+        assert_eq!(now, before.unwrap(), "{name}");
+        assert_eq!(endpoints, routes, "{name}");
+    }
+    env.finish();
+}
+
+#[test]
+fn tg3_a_check_with_a_candidate_prints_the_endpoints_of_its_routes() {
+    let env = Env::new();
+    env.write_config(&domain("example.com", "none", Some(false)));
+    let dropins = env.dir().join("gateway.d");
+    std::fs::create_dir(&dropins).unwrap();
+    let route = |backend: &str| {
+        format!("[[route]]\napex = \"example.com\"\nsubdomain = \"app\"\nbackend = \"{backend}\"\n")
+    };
+    std::fs::write(dropins.join("apps.toml"), route("10.0.0.1:3000")).unwrap();
+    let candidate = dropins.join("apps.toml.1.candidate");
+    std::fs::write(&candidate, route("[::ffff:10.0.0.2]:3000")).unwrap();
+    let config = env.config_path();
+    let replace = format!("apps.toml={}", candidate.display());
+    let out = env.run(&[
+        "config",
+        "check",
+        "--json",
+        "--config",
+        config.to_str().unwrap(),
+        "--replace",
+        &replace,
+    ]);
+    assert!(out.status.success());
+    let check: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        check["hosts"],
+        serde_json::json!([{
+            "fqdn": "app.example.com",
+            "kind": "route",
+            "source": "gateway.d/apps.toml",
+            "backend": "[::ffff:10.0.0.2]:3000",
+            "tcp": {"ip": "10.0.0.2", "port": 3000},
+        }])
+    );
+    env.finish();
+}
+
 #[test]
 fn g6_a_panicking_handler_ends_its_own_connection_only() {
     let dir = sock_dir();

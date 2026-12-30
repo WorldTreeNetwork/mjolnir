@@ -1,0 +1,10 @@
+listen = "127.0.0.1:0"
+
+[[domain]]
+suffix = "a.com"
+fallthrough = "parked"
+
+[[alias]]
+apex = "a.com"
+subdomain = "shop"
+node = "ybndrfg8ejkmcpqxot1uwisza345h769ybndrfg8ejkmcpqxot1u"

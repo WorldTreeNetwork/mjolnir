@@ -1939,7 +1939,48 @@ pub struct CheckHost {
     pub fqdn: String,
     pub kind: &'static str,
     pub source: String,
+    /// As written.
     pub backend: String,
+    /// The endpoint as the loader parsed it, in the shape of the serving
+    /// answer: `tcp` or `unix` for a route, neither for an alias.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tcp: Option<CheckTcp>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unix: Option<String>,
+}
+
+#[derive(Debug, Serialize, PartialEq)]
+pub struct CheckTcp {
+    pub ip: String,
+    pub port: u16,
+    /// Only an IPv6 scope id that is not zero.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scope: Option<u32>,
+}
+
+impl CheckHost {
+    fn new(host: &CheckedHost) -> Self {
+        let (tcp, unix) = match &host.endpoint {
+            Some(ParsedEndpoint::Tcp { ip, port, scope }) => (
+                Some(CheckTcp {
+                    ip: ip.clone(),
+                    port: *port,
+                    scope: *scope,
+                }),
+                None,
+            ),
+            Some(ParsedEndpoint::Unix(path)) => (None, Some(path.clone())),
+            None => (None, None),
+        };
+        Self {
+            fqdn: host.fqdn.clone(),
+            kind: host.kind,
+            source: host.source.clone(),
+            backend: host.backend.clone(),
+            tcp,
+            unix,
+        }
+    }
 }
 
 /// The JSON object `config check --json` prints on success.
@@ -1963,16 +2004,7 @@ pub fn check_file_with(cfg: &Loaded, requested: &[String]) -> CheckFile {
             })
             .collect(),
         names: cfg.names.clone(),
-        hosts: cfg
-            .hosts
-            .iter()
-            .map(|host| CheckHost {
-                fqdn: host.fqdn.clone(),
-                kind: host.kind,
-                source: host.source.clone(),
-                backend: host.backend.clone(),
-            })
-            .collect(),
+        hosts: cfg.hosts.iter().map(CheckHost::new).collect(),
         http01: cfg.acme.enabled,
         certificates: declared
             .rows()
@@ -2006,36 +2038,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn check_json_host_is_the_four_fields_from_0b0029e3() {
-        // G1 asks for byte-identical `config check --json` against the
-        // binary of 0b0029e3. That binary is not in the tree, and this
-        // change does not build a second target directory to reconstruct
-        // it. What replaced that run: `CheckHost` at 0b0029e3 is exactly
-        // `fqdn`, `kind`, `source`, `backend` (config.rs there, the
-        // `CheckHost` struct), and `check_file` still maps only those.
-        // These fixtures fail if a fifth field is serialized.
-        let fixtures = [
-            "[[domain]]\nsuffix = \"example.com\"\nfallthrough = \"none\"\n\n[[route]]\napex = \"example.com\"\nsubdomain = \"git\"\nbackend = \"127.0.0.1:9\"\n",
-            "[[domain]]\nsuffix = \"vm.worldtree.network\"\n",
-            "[[domain]]\nsuffix = \"a.com\"\nfallthrough = \"parked\"\n\n[[alias]]\napex = \"a.com\"\nsubdomain = \"shop\"\nnode = \"ybndrfg8ejkmcpqxot1uwisza345h769ybndrfg8ejkmcpqxot1u\"\n",
-        ];
-        for text in fixtures {
-            let cfg = load_from_toml_str(text).unwrap();
-            let json = serde_json::to_string(&check_file(&cfg)).unwrap();
-            assert!(!json.contains("endpoint"), "{json}");
-            assert!(!json.contains("\"tcp\""), "{json}");
-            let value: serde_json::Value = serde_json::from_str(&json).unwrap();
-            for host in value["hosts"].as_array().unwrap() {
-                let raw = serde_json::to_string(host).unwrap();
-                assert!(
-                    raw.contains("\"fqdn\"")
-                        && raw.contains("\"kind\"")
-                        && raw.contains("\"source\"")
-                        && raw.contains("\"backend\""),
-                    "{raw}"
-                );
-                assert_eq!(host.as_object().unwrap().len(), 4, "{raw}");
-            }
+    fn check_json_host_is_four_fields_and_the_endpoint_of_a_route() {
+        let text = include_str!("../tests/fixtures/config-check/endpoints.toml");
+        let check = check_file(&load_from_toml_str(text).unwrap());
+        assert_eq!(check.version, 1);
+        let value = serde_json::to_value(&check).unwrap();
+        let hosts = value["hosts"].as_array().unwrap();
+        assert_eq!(hosts.len(), 12);
+        for host in hosts {
+            let mut keys: Vec<_> = host.as_object().unwrap().keys().cloned().collect();
+            keys.sort();
+            let expected: &[&str] = match host["fqdn"].as_str().unwrap() {
+                "shop.example.com" => &["backend", "fqdn", "kind", "source"],
+                "socket.example.com" => &["backend", "fqdn", "kind", "source", "unix"],
+                _ => &["backend", "fqdn", "kind", "source", "tcp"],
+            };
+            assert_eq!(keys, expected, "{host}");
         }
     }
 
