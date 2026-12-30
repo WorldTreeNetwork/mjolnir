@@ -7,8 +7,10 @@ defmodule Mjolnir.Gateway.CertSupervisor do
   The controller does not start it again (`restart: :temporary`), and a start that
   fails is logged and passed over. Without the process nothing is requested or
   withdrawn, calls to it say so, and what it published last stays in force: the
-  one-shot issue goes on refusing the claimed names. A restart of the controller
-  brings it back, and so does, on the node,
+  one-shot issue goes on as that value says. Each start of the process publishes
+  one before the process exists: with an empty allow-list and no requests file it
+  permits every name, and otherwise none. A restart of the controller brings the
+  process back, and so does, on the node,
 
       Supervisor.start_child(Mjolnir.Supervisor, Mjolnir.Gateway.CertSupervisor)
   """

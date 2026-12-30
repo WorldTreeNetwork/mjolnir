@@ -215,6 +215,13 @@ defmodule Mjolnir.Gateway.ServingCertificatesTest do
     end
   end
 
+  # A name that is not asked about, and that a request declares, is said to be there.
+  test "whether there are other requested names is one word [TC29]", %{sim: sim} do
+    for {names, others?} <- [{[@a], false}, {[@b], true}, {[], true}] do
+      assert {:ok, %{answers: %{others: ^others?}}} = ask(sim, others: names)
+    end
+  end
+
   defp elem_or_ok({:ok, _}), do: :ok
   defp elem_or_ok({:unavailable, word}), do: word
 
@@ -225,17 +232,29 @@ defmodule Mjolnir.Gateway.ServingCertificatesTest do
           [row] = reply["wanted"]
           rows = for name <- Enum.take([@a, @b], 1 + extra), do: %{row | "name" => name}
 
-          %{reply | "wanted" => Enum.map(rows, &%{&1 | "state" => state})}
-          |> put(["requests", "in_force", "count"], count)
+          # The issuer has one turn at a time.
+          rows = List.update_at(rows, 0, &%{&1 | "state" => state})
+          put(%{reply | "wanted" => rows}, ["requests", "in_force", "count"], count)
         end
       )
 
       # The entry of a turn is not of the moment of the list.
-      right? = state == "running" or 1 + extra <= count
+      due = if state == "running", do: extra, else: 1 + extra
+      right? = due <= count
       expected = if right?, do: :ok, else: "contradiction"
 
       assert {count, state, extra, elem_or_ok(ask(sim, requests: true))} ==
                {count, state, extra, expected}
+    end
+  end
+
+  test "the issuer has one turn at a time [TC29]", %{sim: sim} do
+    for {states, expected} <- [
+          {%{@a => "running"}, :ok},
+          {%{@a => "running", @b => "running"}, "contradiction"}
+        ] do
+      Sim.set(sim, base: %{@b => {"dns-01", "domain"}}, states: states)
+      assert elem_or_ok(ask(sim, @everything)) == expected
     end
   end
 

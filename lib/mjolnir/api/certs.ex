@@ -58,6 +58,8 @@ defmodule Mjolnir.API.Certs do
     - `{:error, :wildcard_not_supported}` — `*.` names are refused
     - `{:error, {:name_has_certificate_request, state}}` — the gateway's own
       issuer has the name (`Mjolnir.Gateway.CertRequests`); nothing was started
+    - `{:error, {:refused, 503, body}}` — it is not known which names the
+      gateway's issuer has; nothing was started
     - `{:error, {:issue_failed, code, output}}` — the one-shot failed
     - `{:error, {:ensure_failed, reason}}` — issued but `[[cert]]` install failed
   """
@@ -74,13 +76,28 @@ defmodule Mjolnir.API.Certs do
       wildcard?(fqdn) ->
         {:error, :wildcard_not_supported}
 
-      state = CertRequests.claim(fqdn) ->
-        {:error, {:name_has_certificate_request, state}}
+      claim = CertRequests.claim(fqdn) ->
+        refuse(claim)
 
       true ->
         do_issue(fqdn, ops, domain?)
     end
   end
+
+  @unresolved "certificate_requests_unresolved"
+
+  defp refuse({:unresolved, reason}) do
+    detail =
+      case reason do
+        :not_read -> "the requests file has not been read, or cannot be"
+        :unreadable -> "the requests file is no valid list"
+        :not_durable -> "the requests file could not be synced to the disk"
+      end
+
+    {:error, {:refused, 503, %{error: @unresolved, reason: reason, detail: detail}}}
+  end
+
+  defp refuse(claim), do: {:error, {:name_has_certificate_request, claim}}
 
   @doc """
   Resolve an fqdn to an app custom domain, a live site alias, or an error.
@@ -159,7 +176,8 @@ defmodule Mjolnir.API.Certs do
   When several are due, the soonest (or undated) one is the only one issued
   this call — the timer runs daily, so the rest drain one per day instead of
   hitting Let's Encrypt all at once. A host with a certificate request is left
-  out, so that it cannot stand at the head of the queue.
+  out, so that it cannot stand at the head of the queue. While it is not known
+  which hosts have one, nothing is renewed and the run logs one error.
 
   Returns `{:ok, :none}` or the same map as `issue/2`.
   """
@@ -169,6 +187,20 @@ defmodule Mjolnir.API.Certs do
     within = Keyword.get(opts, :within_seconds, @renew_before_seconds)
     ops = merged_ops(opts)
 
+    if reason = CertRequests.unresolved(),
+      do: none_renewed(reason),
+      else: renew_due(ops, now, within, opts)
+  end
+
+  defp none_renewed(reason) do
+    Logger.error(
+      "cert renew: nothing is renewed, the certificate requests are unresolved: #{reason}"
+    )
+
+    {:ok, :none}
+  end
+
+  defp renew_due(ops, now, within, opts) do
     case ops.list_certs.() do
       {:ok, certs} ->
         case next_due(certs, now, within) do
@@ -180,7 +212,15 @@ defmodule Mjolnir.API.Certs do
             case renew_allowed?(host, ops) do
               :ok ->
                 Logger.info("cert renew: issuing #{host}")
-                issue(host, Keyword.put(opts, :domain, false))
+
+                # The value can have changed since the hosts were chosen.
+                case issue(host, Keyword.put(opts, :domain, false)) do
+                  {:error, {:refused, _, %{error: @unresolved, reason: reason}}} ->
+                    none_renewed(reason)
+
+                  result ->
+                    result
+                end
 
               {:error, :alias_index_unreadable} = err ->
                 Logger.error("cert renew: alias index unreadable for #{host}")
@@ -406,7 +446,7 @@ defmodule Mjolnir.API.Certs do
   end
 
   defp claimed?(host) do
-    if CertRequests.claim(host) do
+    if CertRequests.claim(host) in [:requested, :withdrawing] do
       Logger.error("cert renew: #{host} has a certificate request, its [[cert]] is not renewed")
       true
     else

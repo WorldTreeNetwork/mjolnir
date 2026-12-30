@@ -16,8 +16,8 @@ defmodule Mjolnir.Gateway.Serving.Certificates do
       served
     * `outranked: names` — those that something else than a request declares
     * `missing: names` — those the issuer has no word on
-    * `others: names` — the names that a request declares and that are not among
-      these, without one whose turn is running
+    * `others: names` — whether a request declares a name that is not among these,
+      without one whose turn is running
 
   An answer about one host is no answer about the others, and one that says two
   things that cannot both hold says nothing. The gateway takes the catalog part
@@ -74,6 +74,7 @@ defmodule Mjolnir.Gateway.Serving.Certificates do
          :ok <- one_selected(certificates),
          {:ok, wanted} <- list(reply, "wanted", @wanted_max, &wanted/1),
          :ok <- one_entry(wanted),
+         :ok <- one_turn(wanted),
          :ok <- numbered(wanted, seq),
          :ok <- scope(reply, host, certificates, wanted, requests),
          {:ok, asked} <- host(reply, host, tls),
@@ -240,6 +241,13 @@ defmodule Mjolnir.Gateway.Serving.Certificates do
   defp one_entry(wanted) do
     names = Enum.map(wanted, & &1.name)
     if Enum.uniq(names) == names, do: :ok, else: {:unavailable, "duplicate"}
+  end
+
+  # The issuer has one turn at a time, and one answer is of one moment.
+  defp one_turn(wanted) do
+    if Enum.count(wanted, &(&1.state == "running")) > 1,
+      do: {:unavailable, "contradiction"},
+      else: :ok
   end
 
   # The issuer numbers its attempts by that counter.
@@ -533,9 +541,9 @@ defmodule Mjolnir.Gateway.Serving.Certificates do
   end
 
   def answer(view, :others, names) do
-    for {name, entry} <- view.wanted,
-        by_request?(entry) and entry.state != "running" and name not in names,
-        do: :binary.copy(name)
+    Enum.any?(view.wanted, fn {name, entry} ->
+      by_request?(entry) and entry.state != "running" and name not in names
+    end)
   end
 
   defp by_request?(%{declared: %{declared_by: "request"}}), do: true
