@@ -54,3 +54,7 @@ After advise round 3 (`reviews/2026-12-31-advise-3.md`, send-back, six points, f
 30. (orchestrator) **No promise about when the worker dies (round 3 point 2).** The spec's SHALL on the worker's death at the deadline is removed; the kill is scheduled at the end and is best effort. The quiet interval is computed from the deployed settings, 31 s with the defaults.
 31. (orchestrator) **The count read and the veto are not wrapped (round 3 point 3).** Each keeps its own limit of today, five seconds and one second, inside held code, and logs as today. The worker does not start a process per call and does not cut them short: a late answer fails step 8, which is what the decide limit is for. The veto's journal line therefore stays exactly as on `main`.
 32. (orchestrator) **Round 3 points 4 and 6 and the three should-change items are taken as the review states them,** for the hunks and scenarios that remain after steer 27 to 31: the mutants for Q1, Q2, Q4, Q5 and W3 it names; `registry` and `untyped` conditioned on reaching and failing their own checks; historical warnings apart from current errors; a VM outcome scenario conditioned on its report reaching the deploy.
+
+After the fifth text (`7e9b96ba`):
+
+33. (orchestrator) **`kept` as the author wrote it:** no request of this decision was sent, or the VM refused it. A VM that refuses goes on running, so the wider reading cannot make `kept` false, and the narrow one would report a known refusal as `unknown`. Steer 27's third promise is read so.
