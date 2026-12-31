@@ -7,7 +7,8 @@ defmodule Mjolnir.Gateway.VetoTest do
   Everything else in the stop files matches 87eec25f. The router is that of
   87eec25f with the four hunks of `add-one-certificate-store` and the two actors
   of `add-domain-edit-on-current-row` in their places, and the deploy registry with
-  the hunks of the second in theirs. `api/domains.ex` is not compared any more:
+  the hunks of the second, and after them those of `add-registry-complete-load`, in
+  theirs. `api/domains.ex` is not compared any more:
   `Mjolnir.API.DomainEditTest` holds what it guards.
   """
 
@@ -92,6 +93,37 @@ defmodule Mjolnir.Gateway.VetoTest do
           any_action: String.replace(new, guard, ", _from, state) do\n"),
           moved: moved,
           untyped: String.replace(new, typed, " <- map"),
+          longer: new <> "\n"
+        ] do
+      assert other != new, "#{what}: nothing was changed"
+      refute other == permitted, "#{what}"
+    end
+  end
+
+  test "a registry with an altered hunk of the complete load is not permitted" do
+    {old, 0} = System.cmd("git", ["show", "87eec25f:lib/mjolnir/deploy/registry.ex"])
+    new = File.read!("lib/mjolnir/deploy/registry.ex")
+    permitted = permitted(old, registry_hunks())
+    assert new == permitted
+
+    {_, clause, _, _} = Enum.find(registry_hunks(), &(elem(&1, 1) =~ "{:generation, _vm_id}"))
+    internals = "  ## Internals\n"
+    moved = new |> String.replace(clause, "") |> String.replace(internals, clause <> internals)
+
+    for {what, other} <- [
+          # The count of this epoch, although a record was skipped.
+          counted:
+            String.replace(
+              new,
+              "{:reply, {:error, :incomplete_load}, state}",
+              "{:reply, {:ok, %{count: 0, epoch: state.epoch}}, state}"
+            ),
+          no_clause: String.replace(new, clause, ""),
+          # After the clause that answers the count.
+          moved: moved,
+          # The lines after the inserted clause, which no hunk touches.
+          spelling:
+            String.replace(new, "Map.get(counts, canonical(vm_id), 0)", "counts[vm_id] || 0"),
           longer: new <> "\n"
         ] do
       assert other != new, "#{what}: nothing was changed"
@@ -729,6 +761,142 @@ defmodule Mjolnir.Gateway.VetoTest do
        ''',
        ~S'''
          defp entry_to_json(%Entry{} = entry) do
+       ''', ""},
+      # `add-registry-complete-load`, D3, after the hunks above.
+      # The answer in the spec.
+      {~S'''
+         @spec generation(GenServer.server(), String.t()) ::
+       ''',
+       ~S'''
+                 {:ok, %{count: non_neg_integer(), epoch: reference()}} | {:error, :incomplete_load}
+       ''',
+       ~S'''
+         def generation(server \\ __MODULE__, vm_id) when is_binary(vm_id) do
+       ''',
+       ~S'''
+                 {:ok, %{count: non_neg_integer(), epoch: reference()}}
+       '''},
+      # The load, with the listing it is given.
+      {~S'''
+           :ok = ensure_dir(dir)
+       ''',
+       ~S'''
+           load = load_from_disk(dir, table, Keyword.get(opts, :ls, &File.ls/1))
+       ''',
+       ~S'''
+
+           {:ok,
+       ''',
+       ~S'''
+           load_from_disk(dir, table)
+       '''},
+      # Its result in the state that P2 above left.
+      {~S'''
+              epoch: make_ref(),
+       ''',
+       ~S'''
+              load: load,
+       ''',
+       ~S'''
+              rename: Keyword.get(opts, :rename, &File.rename/2)
+       ''', ""},
+      # The clause for an incomplete load. It is only inserted: the lines after it stay.
+      {~S'''
+           {:reply, remove_record(dir, table, app_name), state}
+         end
+
+       ''',
+       ~S'''
+         # A record that did not load may name any VM, so this epoch vouches for none.
+         def handle_call({:generation, _vm_id}, _from, %{load: {:incomplete, _skipped}} = state) do
+           {:reply, {:error, :incomplete_load}, state}
+         end
+
+       ''',
+       ~S'''
+         def handle_call({:generation, vm_id}, _from, %{counts: counts, epoch: epoch} = state) do
+           {:reply, {:ok, %{count: Map.get(counts, canonical(vm_id), 0), epoch: epoch}}, state}
+         end
+
+       ''', ""},
+      # What the load reports.
+      {~S'''
+             _ -> {:error, :invalid_record}
+           end
+         end
+
+       ''',
+       ~S'''
+         # `:complete`, or `{:incomplete, skipped}` when the listing failed, whatever the
+         # error, or when `skipped` of the listed records gave no row.
+         defp load_from_disk(dir, table, ls) do
+           case ls.(dir) do
+             {:ok, entries} ->
+               entries
+               |> Enum.filter(&String.ends_with?(&1, ".json"))
+               |> Enum.count(&(not load_one(Path.join(dir, &1), table)))
+               |> case do
+                 0 -> :complete
+                 skipped -> incomplete(skipped)
+               end
+
+             {:error, reason} ->
+               Logger.error("Deploy.Registry could not list #{dir}: #{inspect(reason)}")
+               incomplete(0)
+           end
+         end
+
+         defp incomplete(skipped) do
+           Logger.error(
+             "Deploy.Registry: load incomplete (#{skipped} skipped); a routed deploy that has not " <>
+               "yet read its write count keeps its previous VM, until the registry starts with a " <>
+               "complete load"
+           )
+
+           {:incomplete, skipped}
+         end
+
+       ''',
+       ~S'''
+         defp record_problem(%Jason.DecodeError{position: pos}), do: "invalid json at #{pos}"
+       ''',
+       ~S'''
+         defp load_from_disk(dir, table) do
+           case File.ls(dir) do
+             {:ok, entries} ->
+               entries
+               |> Enum.filter(&String.ends_with?(&1, ".json"))
+               |> Enum.each(&load_one(Path.join(dir, &1), table))
+
+             {:error, :enoent} ->
+               :ok
+
+             {:error, reason} ->
+               Logger.error("Deploy.Registry could not list #{dir}: #{inspect(reason)}")
+           end
+         end
+
+       '''},
+      {~S'''
+         defp record_problem(_reason), do: "invalid record"
+
+       ''',
+       ~S'''
+         # Whether the file gave a row.
+       ''',
+       ~S'''
+         defp load_one(path, table) do
+       ''', ""},
+      {~S'''
+               Logger.warning("Deploy.Registry skipping #{path}: #{record_problem(reason)}")
+       ''',
+       ~S'''
+               false
+       ''',
+       ~S'''
+           end
+         end
+       end
        ''', ""}
     ]
   end

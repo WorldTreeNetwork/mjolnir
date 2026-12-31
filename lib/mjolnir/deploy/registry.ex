@@ -137,7 +137,7 @@ defmodule Mjolnir.Deploy.Registry do
   A restarted registry has a new epoch and a zero count.
   """
   @spec generation(GenServer.server(), String.t()) ::
-          {:ok, %{count: non_neg_integer(), epoch: reference()}}
+          {:ok, %{count: non_neg_integer(), epoch: reference()}} | {:error, :incomplete_load}
   def generation(server \\ __MODULE__, vm_id) when is_binary(vm_id) do
     GenServer.call(server, {:generation, vm_id})
   end
@@ -156,7 +156,7 @@ defmodule Mjolnir.Deploy.Registry do
     table = :ets.new(:deploy_registry, [:set, :protected, read_concurrency: true])
 
     :ok = ensure_dir(dir)
-    load_from_disk(dir, table)
+    load = load_from_disk(dir, table, Keyword.get(opts, :ls, &File.ls/1))
 
     {:ok,
      %{
@@ -164,6 +164,7 @@ defmodule Mjolnir.Deploy.Registry do
        table: table,
        counts: %{},
        epoch: make_ref(),
+       load: load,
        rename: Keyword.get(opts, :rename, &File.rename/2)
      }}
   end
@@ -251,6 +252,11 @@ defmodule Mjolnir.Deploy.Registry do
 
   def handle_call({:delete, app_name}, _from, %{dir: dir, table: table} = state) do
     {:reply, remove_record(dir, table, app_name), state}
+  end
+
+  # A record that did not load may name any VM, so this epoch vouches for none.
+  def handle_call({:generation, _vm_id}, _from, %{load: {:incomplete, _skipped}} = state) do
+    {:reply, {:error, :incomplete_load}, state}
   end
 
   def handle_call({:generation, vm_id}, _from, %{counts: counts, epoch: epoch} = state) do
@@ -465,25 +471,40 @@ defmodule Mjolnir.Deploy.Registry do
     end
   end
 
-  defp load_from_disk(dir, table) do
-    case File.ls(dir) do
+  # `:complete`, or `{:incomplete, skipped}` when the listing failed, whatever the
+  # error, or when `skipped` of the listed records gave no row.
+  defp load_from_disk(dir, table, ls) do
+    case ls.(dir) do
       {:ok, entries} ->
         entries
         |> Enum.filter(&String.ends_with?(&1, ".json"))
-        |> Enum.each(&load_one(Path.join(dir, &1), table))
-
-      {:error, :enoent} ->
-        :ok
+        |> Enum.count(&(not load_one(Path.join(dir, &1), table)))
+        |> case do
+          0 -> :complete
+          skipped -> incomplete(skipped)
+        end
 
       {:error, reason} ->
         Logger.error("Deploy.Registry could not list #{dir}: #{inspect(reason)}")
+        incomplete(0)
     end
+  end
+
+  defp incomplete(skipped) do
+    Logger.error(
+      "Deploy.Registry: load incomplete (#{skipped} skipped); a routed deploy that has not " <>
+        "yet read its write count keeps its previous VM, until the registry starts with a " <>
+        "complete load"
+    )
+
+    {:incomplete, skipped}
   end
 
   defp record_problem(%Jason.DecodeError{position: pos}), do: "invalid json at #{pos}"
   defp record_problem(reason) when is_atom(reason), do: Atom.to_string(reason)
   defp record_problem(_reason), do: "invalid record"
 
+  # Whether the file gave a row.
   defp load_one(path, table) do
     with {:ok, bin} <- File.read(path),
          {:ok, map} <- Jason.decode(bin),
@@ -492,6 +513,7 @@ defmodule Mjolnir.Deploy.Registry do
     else
       {:error, reason} ->
         Logger.warning("Deploy.Registry skipping #{path}: #{record_problem(reason)}")
+        false
     end
   end
 end
