@@ -58,3 +58,13 @@ After advise round 3 (`reviews/2026-12-31-advise-3.md`, send-back, six points, f
 After the fifth text (`7e9b96ba`):
 
 33. (orchestrator) **`kept` as the author wrote it:** no request of this decision was sent, or the VM refused it. A VM that refuses goes on running, so the wider reading cannot make `kept` false, and the narrow one would report a known refusal as `unknown`. Steer 27's third promise is read so.
+
+After advise round 4 (`reviews/2026-12-31-advise-4.md`, send-back, five points, two of them repeats; all nine round-3 items answered; the tables T2 to T4 have no missing or conflicting result, the hunks fit, the commit order holds). The rounds went eleven, seven, six, five; one of the five is against the design.
+
+34. (orchestrator) **Nothing in this change ends a worker while a request of its decision can still be accepted (round 4 point 1).** The reviewer's schedule needs the worker to die between its send and A's acceptance, so that A's lock is free while the request is still live; an adopter then names A, and A accepts. The fix is to remove the cause, not to rely on an ordering between senders:
+    - The worker holds A's lock from the state read until A has answered the request or the request's expiry has passed, whichever is first. A call that times out before the expiry does not release the lock early.
+    - The keeper kills the worker only at the end, which lies after every expiry of the decision. It does not kill when the deploy is gone and does not watch the deploy. A worker that outlives its deploy finishes or is ended at the end; that is harmless.
+    - The deploy kills the worker only at or after the end (steer 28's "its own bound").
+    - C6 is restated on that footing, and its premise is named: no process outside this change kills the worker. A kill from outside, or a fault in the worker between send and answer, is outside the first promise, as a killed VM process is.
+    TB3 gains the case the reviewer describes with the worker held alive, showing the adopter waits; the mutants are "the lock released at the call's timeout before the expiry" and "the keeper kills on the deploy's `DOWN`".
+35. (orchestrator) **Round 4 points 2 to 5 and the two should-change items are taken as the review states them.** One absolute cutoff, end plus cleanup, computed at *t0*; every receive of the deploy capped by what is left of it; return at the first opportunity at the cutoff. The spec's loss scenarios scoped to proof observed by the cutoff, with T3 governing missing proof everywhere. The mutants it names for Q2, Q4 and W3 and dispatch before announcement in M14. The proposal's sentence that the deploy no longer watches the worker is removed.
