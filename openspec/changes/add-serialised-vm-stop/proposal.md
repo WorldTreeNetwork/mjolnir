@@ -12,6 +12,8 @@
 
 > **Sixth text (2026-12-31): advise round 4 (send-back, five points) and steer 33 to 35 are written in; not yet reviewed again.** Nothing of this change ends a worker while its request can still be accepted, and the deploy has one cutoff. Amended places carry "(sixth text, 2026-12-31)".
 
+> **Seventh text (2026-12-31): advise round 5 (send-back, five points) and steer 36 to 40 are written in; not yet reviewed again.** The deploy's wait is one armed wake-up; the mutant list is a floor; a registry write that commits after its lock is excluded as bug `mjolnir-08hs.35`.
+
 **Rigor:** architecture (deploy cutover, VM stop)
 **Capability:** serialised-vm-stop (new)
 **Node:** `mjolnir-08hs.9`
@@ -68,7 +70,7 @@ Checked in the code at `57d0f93d`. Paths are under `lib/mjolnir/`. The facts und
 - Tests: `test/mjolnir/gateway/veto_test.exs` goes on comparing `vm.ex` and `deploy/runtime.ex` with `87eec25f`, outside the hunks design D8 names; what is inside them, and the new module, has tests and named mutants (fourth text, 2026-12-31; steer 17).
 - Not edited: `lib/mjolnir/gateway/route_reconciler.ex`, `publisher.ex`, `certs.ex`, `serving.ex`, `hosts.ex`, `lib/mjolnir/deploy/vm_lock.ex`, `lib/mjolnir/deploy/registry.ex`, `lib/mjolnir/api/domains.ex`, the router, the gateway, the deploy scripts.
 - Depends on: `add-domain-edit-on-current-row` and `add-registry-complete-load` built and deployed (design D2, D12; third text, 2026-12-31); through them, on the controller half of `remove-elixir-gateway-parser` being deployed; and on `add-gateway-serving-query` (live). Deployed only under `../add-registry-complete-load/rollout-plan.md`, after that plan is accepted (design D12; fifth text, 2026-12-31).
-- Related: `mjolnir-k9rm`, `mjolnir-migo`, both out (steer 4; design D9); bug `mjolnir-08hs.34`, the allocator's fallback address, out with its premise stated (steer 26; design D1).
+- Related: `mjolnir-k9rm`, `mjolnir-migo`, both out (steer 4; design D9); bug `mjolnir-08hs.34`, the allocator's fallback address, and bug `mjolnir-08hs.35`, a registry write that commits after its lock, each out with its premise stated (steer 26, 37; design D1).
 
 ## User journey & surfaces
 
