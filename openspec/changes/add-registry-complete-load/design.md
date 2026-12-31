@@ -6,6 +6,8 @@ Third text, 2026-12-31, after advise round 2 (`reviews/2026-12-31-advise-2.md`, 
 
 Fourth text, 2026-12-31, after advise round 3 (`reviews/2026-12-31-advise-3.md`, send-back, four points, all in the rollout) and steer 21 and 22. D6 moved to [`rollout-plan.md`](rollout-plan.md), which is advised by itself and answers round 3 there. D1 to D5 and D7 are as they were.
 
+Fifth text, 2026-12-31, after advise round 4 of the contract (`reviews/2026-12-31-advise-4-contract.md`, send-back, one point) and steer 23. D3 and L3 say that the generation hunk only inserts; two references are mended. Places amended carry "(fifth text, 2026-12-31)"; the last section answers the review. Nothing else is changed.
+
 The change was split out of `add-serialised-vm-stop` (node `mjolnir-08hs.9`) by point 15 of that change's `steer.md`, and is node `mjolnir-08hs.31`. There it was: the rule in D1, condition R13 of D8, commit 0 of D10, tasks B0, TB10 and RH10, and a precondition in D12, all of its second text (commit `9cf0042f`).
 
 **Steer n** is point n of [`steer.md`](steer.md) of this directory (second text, 2026-12-31: the first text was written before it existed and cited other changes' steers). Every rule is stated here once (steer 4); [`proposal.md`](proposal.md), [`tasks.md`](tasks.md) and the [spec delta](specs/registry-complete-load/spec.md) cite decisions by number.
@@ -50,7 +52,7 @@ When the restart comes only after the stop, J's row comes back but A and its rec
 
 *Decided* (steer 2). `test/mjolnir/gateway/veto_test.exs:21–30` holds `deploy/registry.ex` byte-equal to commit `87eec25f` (line 25). The byte entry becomes a comparison with permitted hunks: a test builds the permitted file from `87eec25f`, each hunk put at the one place its surrounding lines name, and compares the whole with the file, as the same test file does for the router (`veto_test.exs:66–106`). It also holds altered files that must not pass, among them: the `generation` clause answering a count on an incomplete load; a hunk in another place; a file that is longer. Everything this change does not add stays held to `87eec25f`.
 
-This change's hunks, by function: the spec of `generation/1` (`registry.ex:121–122`); `init/1`, which keeps the result of the load in the state and reads the `:ls` option (`:138–143`); the `generation` clause (`:184–186`); `load_from_disk/2` and `load_one/2`, which report what they skipped (`:383–411`).
+This change's hunks, by function: the spec of `generation/1` (`registry.ex:121–122`); `init/1`, which keeps the result of the load in the state and reads the `:ls` option (`:138–143`); one clause for an incomplete load, inserted before the `generation` clause (fifth text, 2026-12-31; steer 23: the hunk only inserts. Lines `:184–186` are unchanged and stay held by the comparison, the lookup through `canonical/1` at `:185` with them, as `DE` already treats them in its D3); `load_from_disk/2` and `load_one/2`, which report what they skipped (`:383–411`).
 
 **Beside `DE`** (second text, 2026-12-31; `DE` steer 14 and 16. The first text said `DE` lifts this comparison and re-tests L1 to L4; it does neither). `DE` also keeps the file compared, with permitted hunks of its own, P1 to P5 of its D3. The two sets stand side by side in one comparison. They share one place, the last line of `init/1` (`:143`), where each puts a member into the state; there the hunk of whichever change lands second is applied after the first's and has the text the first leaves as its context. Each change owes tests for its own rules only.
 
@@ -69,14 +71,14 @@ The rules are those of D1. They guard a route: a wrong answer stops a VM that a 
 |---|---|---|
 | L1 | A file ending in `.json` that gave no row makes the load incomplete, whatever the cause and wherever it comes in the listing | `registry.ex:402–411` |
 | L2 | A listing that failed makes it incomplete, whatever the error; a directory created at the start, an empty one and one whose records all load are complete; other file names are not looked at | `registry.ex:383–396` |
-| L3 | On an incomplete load `generation/1` answers the error for every VM id, for the whole epoch; on a complete load it answers as before | `registry.ex:184–186` |
+| L3 | On an incomplete load `generation/1` answers the error for every VM id, for the whole epoch; on a complete load it answers as before | a clause inserted before `registry.ex:184–186`; those lines are unchanged (fifth text, 2026-12-31) |
 | L4 | The start logs the line of D1 with the number skipped when the load is incomplete, and no such line when it is complete | new |
 
 Mutants that must be caught:
 
 - L1: an unreadable file not counted; a file that is not JSON not counted; a file that is no valid record not counted; only the first skipped file counted, seen in the number; (second text, 2026-12-31; steer 12) completeness taken from the last file alone, so that a bad file followed by a good one is complete, tried in both orders of the two files; a restart with one of two bad files repaired taken as complete.
 - L2 (second text, 2026-12-31; steer 9): a failed listing not counted; a listing that answers "does not exist" not counted; an absent directory, created at the start and listed empty, counted as incomplete; a file ending in `.json.tmp` counted.
-- L3: `generation/1` answering as on `main` after an incomplete load; the error answered only for a VM id that some row names; the state cleared by a `put` of the skipped app's name; cleared by any `put`; cleared by a `delete`; cleared by the first read; the error answered after a complete load; a restarted registry keeping the state of the process before it.
+- L3: `generation/1` answering as on `main` after an incomplete load; the error answered only for a VM id that some row names; the state cleared by a `put` of the skipped app's name; cleared by any `put`; cleared by a `delete`; cleared by the first read; the error answered after a complete load; a restarted registry keeping the state of the process before it. (Fifth text, 2026-12-31; steer 23.) The answer of a complete load has no mutant here: its lines, the lookup through `canonical/1` among them, are held to `87eec25f` by the comparison of D3, and a file that alters them does not pass it.
 - L4: the line missing; the line logged on a complete load; the number wrong.
 
 **The deploy test** (TL2; second text, 2026-12-31; steer 12). Two fixtures.
@@ -96,7 +98,7 @@ One commit is expected: the rule in `deploy/registry.ex`, the comparison of D3, 
 
 ## D6. The rollout is a plan of its own
 
-(Fourth text, 2026-12-31; steer 21.) What stood here, the two preconditions, the hold, the second certificate read, the deploy command, what follows the deploy and the way back, is [`rollout-plan.md`](rollout-plan.md), which serves this change, `DE` and `ST` and is advised and accepted by itself. This change may be built when this contract is accepted; nothing is deployed before the plan is accepted too. This change's own part of a rollout is its test step, a routed redeploy of the owner's test app, in task R3. The way back is the controller release that was live before, because whether a load was complete lives in memory and this change writes no row. Where an earlier answer below cites a part of D6, the plan's section of that name is meant.
+(Fourth text, 2026-12-31; steer 21.) What stood here, the two preconditions, the hold, the second certificate read, the deploy command, what follows the deploy and the way back, is [`rollout-plan.md`](rollout-plan.md), which serves this change, `DE` and `ST` and is advised and accepted by itself. This change may be built when this contract is accepted; nothing is deployed before the plan is accepted too. This change's own part of a rollout is its test step, a routed redeploy of the owner's test app, in task R3. The way back is the controller release that was live before, because whether a load was complete lives in memory and this change writes no row. Where an earlier answer below cites a part of D6, the plan's section of that name is meant; the title "No return to the old controller with a known registry fault", which the plan does not have, is its "After the deploy" (fifth text, 2026-12-31).
 
 ## D7. What a deployer and the journal show when a file stays unreadable
 
@@ -160,3 +162,16 @@ Read from the code and the reviews, not run. No suite, build or host was used fo
 - *The test app's resulting row: taken.* D6, "The base line"; task R3. No step of the rollout touches a registry file (D6, "A finding").
 
 **What left with the procedure** (steer 14): D7's steps; the last part of rehearsal line RH2, which followed them; the runbook entry of O1; the proposal's pointers.
+
+## Answers to advise round 4
+
+`reviews/2026-12-31-advise-4-contract.md`; steer 23. Read before the answer: `deploy/registry.ex:184–186` at `0bf37fbb`, which is the one `generation` clause with `canonical(vm_id)` on line 185.
+
+**Must change**
+
+1. *Taken, by the review's smaller way (steer 23).* D3: the hunk inserts one clause before lines 184–186 and changes none of them. L3's row and its mutants say that those lines are held by the comparison; no mutant is added and TL1 gains no second spelling. `tasks.md`, B1 and TL1.
+
+**Should change**
+
+- *The dangling title: taken.* D6: it is the plan's "After the deploy".
+- *The driver's needs in the test VM: taken.* `tasks.md`, RH5.
