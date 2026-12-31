@@ -4,7 +4,9 @@ Second text of this change after its review, 2026-12-31: advise round 1 (`review
 
 Third text, 2026-12-31: the split of steer 15, and nothing else. The registry's load rule moved to [`add-registry-complete-load`](../add-registry-complete-load/design.md) (`RL`, node `mjolnir-08hs.31`), which ships first: the rule of D1, condition R13 of D8, commit 0 of D10, tasks B0, TB10 and RH10, and the journal precondition of D12. What stays here is what this change relies on from it (D2) and the word a deploy gives a VM kept for that reason (D7). `lib/`, `test/` and `scripts/` are still those of `0bf37fbb`. Places amended now carry "(third text, 2026-12-31)".
 
-**Steer n** is point n of [`steer.md`](steer.md). `DE` is [`add-domain-edit-on-current-row`](../add-domain-edit-on-current-row/design.md) at its second text (`57d0f93d`), which ships first (steer 1). Every rule is stated here once (steer 8); [`proposal.md`](proposal.md), [`tasks.md`](tasks.md) and the [spec delta](specs/serialised-vm-stop/spec.md) cite decisions by number.
+Fourth text, 2026-12-31: advise round 2 (`reviews/2026-12-31-advise-2.md`, send-back, seven points, five of them repeats) and steer 17 to 23. D8 is rewritten: `vm.ex` and `deploy/runtime.ex` stay compared, by permitted hunks. D7's classification is rewritten as one total table. D5 has the guard as the reviewer states it and the bound the deploy holds itself. `lib/`, `test/` and `scripts/` are still those of `0bf37fbb`. Places amended now carry "(fourth text, 2026-12-31)"; the last section answers round 2. One fork is reported with this text, on the division of D8.
+
+**Steer n** is point n of [`steer.md`](steer.md). `DE` is [`add-domain-edit-on-current-row`](../add-domain-edit-on-current-row/design.md), now at its fifth text (`e2081653`; fourth text, 2026-12-31: this line named its second), which ships first (steer 1). `RL` is at its second text (`fa989d9f`). Every rule is stated here once (steer 8); [`proposal.md`](proposal.md), [`tasks.md`](tasks.md) and the [spec delta](specs/serialised-vm-stop/spec.md) cite decisions by number.
 
 **Numbering.** The decisions keep the numbers of the first text (`c0dcf4ca`), so that the steer's references hold. D2 states what this change relies on from `DE` and, since the third text, from `RL`.
 
@@ -53,7 +55,7 @@ From C1 to C6: after the count read, under those conditions, no row names A and 
 
 *Decided (steer 1).* The rule that a domain edit changes the row as it is, with the actor, is `DE` D1 and is not restated here. `DE` is built, reviewed and deployed before this change.
 
-This change relies on three things of it (second text, 2026-12-31: the step numbers and the list are those of `DE`'s second text):
+This change relies on three things of it (second text, 2026-12-31: the step numbers and the list are those of `DE`'s second text; fourth text, 2026-12-31: they are the same in its fifth, `DE` D1 steps 5 and 6):
 
 1. A domain edit writes no VM id but the one the current row names (`DE` D1, step 5). C6 of D1 uses it.
 2. A domain edit raises the count of the VM its row names, after the file is in place (`DE` D1, step 6). C4 of D1 uses it.
@@ -77,18 +79,18 @@ The deploy's steps before the decision are those of `main` and stay in the deplo
 
 The decision runs in one process, **the stop worker**, started for this one decision, which does nothing else. Its home is a new module, `Mjolnir.Deploy.Stop`. In this order:
 
-1. Take A's lock (`Mjolnir.Deploy.VmLock.transact/2`, unchanged). The worker holds it until its function returns.
+1. Take A's lock (`Mjolnir.Deploy.VmLock.transact/2`, unchanged). The worker holds it until its function returns. Nothing of A is read before the lock is held (fourth text, 2026-12-31).
 2. Resolve A's registered process once, by the exact id and then by the canonical one (`vm.ex:2781–2790`). Read the state from that process. Then, in this order: that process is still the registered one; the state is `running`; its address normalises. *(as `vm.ex:506–516`, `runtime.ex:614–616`)* When the first of these fails, nothing further is read.
 3. In the body of the publication's check: the name served alone at B, and no route that points to A's address. *(as `runtime.ex:616–617`, `748–753`)*
 4. Read the clock: *t_e*. Ask the veto. *(as `runtime.ex:632–680`: only for a `socket` or `unchanged` confirmation, not under `off`; evidence that is not of that shape keeps, `:634–636`, `677–680`)*
 5. The base-file activity equals the note, and the note shows none in flight (D6).
-6. A's registry count and epoch equal those of the displacement. A read that fails, for an incomplete load or for any other reason, keeps. *(as `runtime.ex:732–746`; read last among the evidence)*
+6. A's registry count and epoch equal those of the displacement. A read that fails, for an incomplete load or for any other reason, keeps. *(as `runtime.ex:732–746`; read last among the evidence)* The read is bounded from the worker's side (D5; fourth text, 2026-12-31).
 7. A's registered process is still the one of step 2. *(as `vm.ex:518`)*
 8. Read the clock: *t_c*. It must be before the decide limit, and less than the evidence window after *t_e* (D5).
-9. Announce to the guard, with the expiry *t_c* plus the accept window (D5). Then send the stop request to that one process (D4).
+9. Announce to the guard, with the expiry *t_c* plus the accept window (D5). Then send the stop request to the process of step 2 (D4). The id is not looked up again for the send (fourth text, 2026-12-31; round 2 point 5).
 10. Wait for the VM's answer and for its end (D4), and report.
 
-A failed condition ends the worker with `kept` and the word of D7; nothing was sent. Steps 2, 3, 4, 6 and 7 are the conditions of `main` in the order of `main`. Steps 5 and 8 are new and can only keep. Step 9 replaces `GenServer.stop/3`. The worker never retries, and never calls `Mjolnir.VM.stop/1`, whose fallback kills the hypervisor by id (`vm.ex:469–495`).
+A failed condition ends the worker with `kept` and the word of D7; no stop was sent by this decision. The first condition that fails gives the word, and nothing after it is read (fourth text, 2026-12-31; steer 20; the order is table T4 of D7). Where the code of each step lives, and what the deploy hands the worker, is D8, "What Q2 hands the worker". Steps 2, 3, 4, 6 and 7 are the conditions of `main` in the order of `main`. Steps 5 and 8 are new and can only keep. Step 9 replaces `GenServer.stop/3`. The worker never retries, and never calls `Mjolnir.VM.stop/1`, whose fallback kills the hypervisor by id (`vm.ex:469–495`).
 
 **What each observation is tied to** (second text, 2026-12-31; steer 10). Identity is what step 7 saw: a loss of the registered process that is visible at that lookup keeps, and one that happens after it is not seen. Base-file overlap is what step 5 saw: an edit that begins after step 5 is not seen, and D6 says why that is enough. Time is what step 8 read. Acceptance is the VM's own check (D4).
 
@@ -120,7 +122,7 @@ A reading equal to the expiry accepts; one millisecond later refuses. A request 
 | the `DOWN` and no answer (the process ended some other way) | `unknown`, `gone` |
 | nothing by expiry + 1 s | `unknown`, `no_answer` |
 
-`stopped` therefore needs both: the VM's acceptance of this request, and after it the normal end of the process that accepted.
+`stopped` therefore needs both: the VM's acceptance of this request, and after it the normal end of the process that accepted. The VM compares the clock before the state, so a request that is late for a VM that is not running is `expired` (fourth text, 2026-12-31; steer 20). The six rows are rows 15 to 21 of table T4 in D7, which gives their order.
 
 `VM.stop_if/2` has no other caller in `lib` (Fact 4) and leaves with its last caller, and its helper `same_process?/2` with it. The lookup `registered/1` stays, used throughout `vm.ex`; the worker reaches it through one public function that returns the registered process of an id (second text, 2026-12-31). `Mjolnir.VM.stop/1` and `mj kill` are not changed.
 
@@ -150,21 +152,36 @@ On `main` nothing bounds the decision: `:global.trans/3` retries without limit (
 
 *On the inference path* no veto is asked, so *t_e* is the time of no observation of the gateway. There the evidence window bounds only the age of the worker's own later reads, steps 5 to 7, and says nothing about the gateway (D9, limit 3).
 
-**The guard.** The deploy does not watch the worker itself. It starts one process, the guard, without a link, and monitors it. The guard starts the worker linked to itself, monitors it with one monitor, monitors the deploy, and arms one timer for one absolute time, **the end**: decide limit + accept window + 1 s + `:vm_stop_timeout_ms` + 1 s, which is *t0* + 29 s with the defaults.
+**What the deploy keeps itself** (fourth text, 2026-12-31; steer 19; round 2 point 2). Before it starts the guard, the deploy reads *t0*, makes the decision's reference (D7), and computes two absolute times from the settings:
 
-- The worker tells the guard twice at most: the announcement of step 9, which carries the expiry, and one terminal report. Both carry the reference the deploy made for this decision.
-- The guard passes the terminal report to the deploy as soon as it has it. The worker reports before its lock function returns, so the deploy does not wait for the release.
-- The guard stays until it has the worker's `DOWN`, also after it has passed a report on and also when the deploy is gone. At the end, and when the deploy's `DOWN` arrives, it kills the worker if that still lives. After a kill it waits for the `DOWN` no longer than the cleanup bound.
-- The one `DOWN` of the worker is taken in one place of the guard and recorded; nothing waits for it a second time.
-- The worker is linked to the guard, so a guard that dies takes the worker with it.
+- **the acceptance bound**, *t0* + decide + accept, 17 s with the defaults. Every expiry of this decision lies before it, because *t_c* is before the decide limit. After it no request of this decision can be accepted, whatever became of the guard and the worker.
+- **the end**, decide limit + accept window + 1 s + `:vm_stop_timeout_ms` + 1 s, which is *t0* + 29 s with the defaults.
+
+It hands both to the guard and keeps both.
+
+**The guard** (fourth text, 2026-12-31; steer 18; round 2 point 1: built as the reviewer states it). The deploy does not watch the worker itself. It starts one process, the guard, without a link, and monitors it. The guard, in this order:
+
+1. traps exits;
+2. monitors the deploy;
+3. arms one timer for the end, the absolute time it was given. A guard that gets to run late arms it for that same time. One that reaches this step at or after the end starts no worker and classifies at once (D7);
+4. starts the worker, linked and monitored in the one act of starting it. The worker does not trap exits.
+
+Then:
+
+- The worker tells the guard twice at most: the announcement of step 9, which carries the expiry, and one terminal report. Both carry the reference.
+- **`EXIT` and `DOWN`.** The link gives the guard an `EXIT` message when the worker ends. The guard takes it and does nothing with it. The one record of the worker's end is the `DOWN` of its one monitor, taken in one place. The guard classifies once, by D7.
+- **The kill.** At the end, and when the deploy's `DOWN` arrives, the guard kills the worker if it still lives, unconditionally. Before a kill at the end, and only then, it writes down "killed at the end" (D7 tells `deadline` from `died` by it). After a kill it waits for the `DOWN` no longer than the cleanup bound. A kill waits for nothing: not for a journal line, not for a message to the deploy.
+- **When the guard may end.** Only after it has the worker's `DOWN`, or after it issued a kill and the cleanup bound has passed. It never returns while the worker lives and no kill is issued: a normal end of a guard that traps exits would leave its worker running. It stays after it has passed a result on, and when the deploy is gone.
+- **When the guard dies.** The worker is linked and does not trap exits, so it dies with the guard. A request already in A's mailbox does not die with them; that is what the acceptance bound is for.
+- The guard passes a result to the deploy when it has classified, with the one delay D7 names. The worker reports before its lock function returns, so the deploy does not wait for the release.
 
 So 29 s is the time at which the kill is **scheduled**. The kill itself, the worker's death and the release of its lock follow as the scheduler and OTP's lock server get to them: OTP removes the locks of a dead holder when its own monitor fires, which is after the death and not at the moment the guard sees the `DOWN`. A lock held by a killed worker is therefore free *eventually*, and no time is promised for it.
 
-**What is cut short and what is not.** Every call the worker makes before step 8 keeps its timeout of today, cut to what is left before the decide limit. The waits after the send, for the answer and for the end (D4), are not cut. Taking the lock cannot be cut by the worker, because `vm_lock.ex` is not edited: a worker that waits for the lock waits until the guard's end. A late lock is harmless: step 8 fails.
+**What is cut short and what is not.** Every call the worker makes before step 8 keeps its timeout of today, cut to what is left before the decide limit. When nothing is left, the call is not made and the worker reports `deadline`. (Fourth text, 2026-12-31; round 2, note under "Commit order".) Two of those calls have a limit their caller cannot set: the count read, because `Registry.generation/1` calls with the default timeout (`deploy/registry.ex:123–125`) and `deploy/registry.ex` is not edited here; and the veto, whose question has one second inside a held function (`runtime.ex:706–707`). The worker makes each of the two in a process started for that one call, monitored and not linked, and waits for its answer or its `DOWN` no longer than the smaller of today's limit and what is left before the decide limit. Without an answer in that time it kills that process and keeps, with the word of the step, `veto` or `count`. Such a process that outlives a killed worker only finishes a read. The waits after the send, for the answer and for the end (D4), are not cut. Taking the lock cannot be cut by the worker, because `vm_lock.ex` is not edited: a worker that waits for the lock waits until the guard's end. A late lock is harmless: step 8 fails.
 
 **Why late work cannot be accepted.** Step 8 makes one clock reading serve twice: it allows the decision only before the decide limit, and the expiry is computed from that same reading. A worker that stalls anywhere before step 8 fails step 8. A worker that stalls between step 8 and the send delivers a request that the VM accepts only until the expiry. A killed worker sends nothing after its death.
 
-**The deploy's own wait** is for the guard's message or the guard's `DOWN`, until the end plus the cleanup bound plus one second. What it reports is D7.
+**The deploy's own wait** (fourth text, 2026-12-31; steer 19) is for the guard's result, until the outer cutoff: the end plus the cleanup bound plus one second. When the guard's `DOWN` arrives first and no result has, the deploy waits on until the acceptance bound and then reports; a result of the guard that was already in its mailbox counts. When the outer cutoff passes, it reports. Both cases are row c of table T1 in D7.
 
 The deploy's wait for its publication (up to 45 s, `route_reconciler.ex:76`) is before all this and unchanged.
 
@@ -184,9 +201,11 @@ Steps 1 and 3 need a person who edits the base file twice within the seconds of 
 
 **The rule.** `BaseFile.transact/1` counts. Two counters, `began` and `finished`, live in one `:atomics` reference. Once `transact/1` holds the lock it sets `finished` to `began` (a holder that was killed left them apart, and under the lock nobody else is in flight), adds one to `began`, runs the function, and on every way out sets `finished` to `began`. `BaseFile.activity/0` returns `{reference, began, finished}`, or `:unknown` when no reference exists.
 
+**The instant of a sample** (fourth text, 2026-12-31; round 2, should-change 1). The two counters are two reads. `activity/0` reads `began`, then `finished`, then `began` again, and returns `:unknown` when the two readings of `began` differ. `began` only grows, so a sample that is returned is exact for one instant, that of its read of `finished`. "The note" and "step 5" below mean those instants. An edit that finished just before the note's instant is one that finished before the note, and the fourth case below covers it.
+
 **One reference per node's life** (second text, 2026-12-31; round 1 notes). `Mjolnir.Application` creates the reference before it starts any child, and only when none exists. A start of the application inside a node that already has one keeps it: a process that came in by `rpc` and is inside `transact/1` outlives the application's stop, and a new reference under it would lose its edit. A new node has no such process and gets a new reference.
 
-**The two samples.** The note is the activity read by the deploy immediately before it asks for its publication, which is after its registry write (D3). Step 5 reads the activity again. It passes only when the note is a reference with two equal numbers and the second read is the same reference with the same two numbers. `:unknown`, another reference, or any difference keeps, with the word `base`, and nothing is sent. This holds on every confirmation path, inference included, and under every value of the serving setting.
+**The two samples.** The note is the activity read by the deploy immediately before it asks for its publication, which is after its registry write (D3). Step 5 reads the activity again. It passes only when the note is a reference with two equal numbers and the second read is the same reference with the same two numbers. `:unknown`, another reference, or any difference keeps, with the word `base`, and no stop is sent. A busy pair that did not change does not pass, and neither does another reference with equal numbers (fourth text, 2026-12-31; mutant M9 of D8). This holds on every confirmation path, inference included, and under every value of the serving setting.
 
 **Why this is enough.** The publication's check reads the disk after the note. Take any base-file edit of the controller:
 
@@ -204,7 +223,7 @@ The accepted cost (steer 2) is a kept VM whenever a deploy's cutover overlaps an
 
 ## D7. What the deploy reports is what it observed
 
-*Decided (steer 6, steer 11, steer 12). (Second text, 2026-12-31: the scope, the classification, two words for S1 and both other sentences are new.)*
+*Decided (steer 6, steer 11, steer 12, steer 20, steer 22). (Second text, 2026-12-31: the scope, two words for S1 and both other sentences. Fourth text, 2026-12-31: "How one decision is classified", the words and the owner of the journal line are rewritten as one total table; round 2 points 3 and 6.)*
 
 **Scope: a distinct displacement only.** The three results below, their fields, words, sentences and journal lines exist only for a routed deploy that displaced a distinct VM. Everything else is as on `main`:
 
@@ -213,56 +232,104 @@ The accepted cost (steer 2) is a kept VM whenever a deploy's cutover overlaps an
 
 **The results.**
 
-| Result | When | Deploy's result | Journal |
+| Result | Meaning | Word | Deploy's result | Decision line |
+|---|---|---|---|---|
+| **stopped** | the VM accepted this request, and its process was then seen to end normally (D4) | none | no `route` field, as today | info `Deploy.Runtime: <app> previous VM <id> stopped ref=<reference>` |
+| **kept** | no stop was sent by this decision, or the VM refused it | one | `route: "pending"`, `route_detail` with the sentence, `previous_vm: "kept"`, `previous_vm_id`, `previous_vm_reason` | warning `Deploy.Runtime: <app> previous VM <id> kept (<word>) ref=<reference>` |
+| **unknown** | a request was or may have been sent, and neither a refusal nor an accepted, normal end was seen | one | the same with `previous_vm: "unknown"` | warning `Deploy.Runtime: <app> previous VM <id> unknown (<word>) ref=<reference>` |
+
+`kept` says what this decision did, not that A runs: with `process` or `state`, A may already have been absent or not running (fourth text, 2026-12-31). `route: "pending"` keeps its place and means that the cutover is not complete; the sentence says what is. `route_detail` reaches the deployer as a progress line, as today (`deploy/orchestrator.ex:669–671`). The three `previous_vm` fields are carried into the orchestrator's result and so into the last line of the deploy API's answer (`deploy/orchestrator.ex:77–82`, `156–168`, `624–628`; `api/router.ex:2973–2994`), beside `route` and `route_detail`. The existing lines `Deploy.Runtime: veto kept the previous VM (<word>)` stay, because the runbook counts them.
+
+**The reference.** The deploy makes one fresh reference per decision, printable, before it starts the guard. Every message of the decision carries it, and so does every decision line. A message with another reference, or one that arrives after the decision is classified, is discarded.
+
+**How one decision gets its result** (fourth text, 2026-12-31; steer 20). Exactly one row of table T1 applies. The rows are read from the top, and the first whose condition holds gives the result; T2 and T3 say the same of the two rows that need it. No row can apply together with an earlier one, and the last row has no condition.
+
+*T1: who classifies.*
+
+| | Condition | Result and word | Sentence | Who writes the decision line |
+|---|---|---|---|---|
+| a | a condition the deploy tests before a worker exists fails (T2) | kept, the word of T2 | S1a, S1b or S2 by the word | the deploy |
+| b | the deploy has a result from the guard | the guard's (T3) | by the word | the guard |
+| c | the guard's `DOWN` reached the deploy, or the deploy's own wait ended (D5), and no result from the guard had arrived | unknown, `unproven` | S3 | the deploy, as the fallback |
+
+In row c the deploy reports only when the acceptance bound of D5 has passed. What the guard or the worker saw and did not deliver does not count.
+
+*T2: before a worker exists.* The conditions in the order in which the deploy tests them (`runtime.ex:559–607`); the first that fails gives the word.
+
+| Order | What failed | Word | Sentence |
 |---|---|---|---|
-| **stopped** | the worker saw this request accepted and then the normal end of that process (D4) | no `route` field, as today | info `Deploy.Runtime: <app> previous VM <id> stopped` |
-| **kept** | it is proven that nothing was sent, or the VM refused | `route: "pending"`, `route_detail`, `previous_vm: "kept"`, `previous_vm_id`, `previous_vm_reason` | warning `Deploy.Runtime: <app> previous VM <id> kept (<word>)`, then the sentence |
-| **unknown** | a request was or may have been sent, and neither a refusal nor an accepted, normal end was seen | the same with `previous_vm: "unknown"` | warning `Deploy.Runtime: <app> previous VM <id> unknown (<word>)`, then the sentence |
+| 1 | the publication was not confirmed | `route` | S1a |
+| 2 | the name is among those the publication left out | `omitted` | S1b, with the conflicting file as today |
+| 3 | the new VM's address is unknown | `target` | S1b |
+| 4 | the name is not served alone at B in the publication's check | `served` | S1b, with the conflicting file as today |
+| 5 | another row or an extra named A at the displacement | `named` | S2 |
 
-`route: "pending"` keeps its place and means that the cutover is not complete; the sentence says what is. `route_detail` reaches the deployer as a progress line, as today (`deploy/orchestrator.ex:669–671`). The three `previous_vm` fields are carried into the orchestrator's result and so into the last line of the deploy API's answer (`deploy/orchestrator.ex:77–82`, `156–168`, `624–628`; `api/router.ex:2973–2994`), beside `route` and `route_detail`. The existing lines `Deploy.Runtime: veto kept the previous VM (<word>)` stay, because the runbook counts them.
+*T3: the guard's result.* The guard classifies once, at the first of three moments: it takes a valid terminal report; it takes the worker's `DOWN`; the cleanup bound passes after a kill it issued. At the second and third moment it first takes whatever report and announcement already wait in its mailbox. The `DOWN` of a process arrives after every message that process sent to the same receiver, so at a `DOWN` the guard knows whether a report or an announcement was made. These are the reviewer's four classes (round 2, notes).
 
-**How one decision is classified.** The deploy makes one fresh reference per decision; a message that carries another reference, or that arrives after the decision is classified, is discarded. The guard classifies by what it has seen, in this precedence, and when several things are waiting at once it looks for them in this order:
+| Class | Valid report | Announcement | The worker's end | Result and word | Sentence |
+|---|---|---|---|---|---|
+| 1 | yes | either | any, seen or not | the report's (T4) | by the word |
+| 2 | no | no | `DOWN` seen | kept; `deadline` when the guard had recorded its kill at the end before this `DOWN`, otherwise `died` | S2 |
+| 3 | no | yes | `DOWN` seen | unknown; the same two words by the same record | S3 |
+| 4 | no | either | no `DOWN` within the cleanup bound after a kill | unknown, `unproven` | S3 |
 
-1. **A valid terminal report of the worker wins**, whatever else has happened: a `DOWN`, the end, or the loss of the deploy. Valid means a result with a word that the tables below pair with it.
-2. Otherwise the worker's `DOWN` is seen. The `DOWN` of a process arrives after every message that process sent to the same receiver, so the guard then knows whether an announcement was made.
-   - No announcement: nothing was sent, which is proven. `kept`, with `died` when the worker ended by itself and `deadline` when the guard killed it at the end.
-   - An announcement: a request may have been sent. `unknown`, with the same two words. When the worker ended by itself, the guard first waits until one second after the expiry the announcement carried, and only then tells the deploy.
-3. Otherwise, after a kill, no `DOWN` came within the cleanup bound: it is not proven that nothing was sent. `unknown`, `unproven`.
+- **Valid** means: the message carries the decision's reference, comes from the worker this guard started, and holds a pair of T4, or `stopped` without a word. Anything else is no report, and the decision is classified by classes 2 to 4. No word outside the list is ever logged (fourth text, 2026-12-31: the word `internal` of the second text is gone from decision lines; the veto's own line keeps its).
+- **`deadline` and `died`.** The guard writes down "killed at the end" before it sends that kill, and at no other time. A `DOWN` that follows this record is `deadline`. Every other observed end of the worker is `died`: an exit of its own, a kill by anything else, and the guard's kill after the loss of the deploy.
+- **A valid report wins** over everything that comes with it or after it: a `DOWN`, the end, a stalled release of the lock, the loss of the deploy.
+- **In class 4** a proof that arrives within the cleanup bound moves the decision to class 2 or 3; one that arrives later is discarded.
+- **A guard that starts no worker** because the end has already passed (D5) classifies as class 2 with `deadline`.
 
-When the guard itself ends without a message, or the deploy's own wait ends, the deploy reports `unknown`, `unproven`.
+*T4: the worker's report.* One pair per decision: the first failure in the order of D3 gives it, and nothing after that failure is read. In the VM the clock is compared before the state, so a late request to a VM that is not running is `expired`.
 
-**Decided here: the deploy waits through the latest possible acceptance** (second text, 2026-12-31; the review left the choice to this text). An `unknown` is reported only after the request's expiry has passed: on every path but the worker's own death the end or the worker's wait already lies after it, and on that path the guard waits. The cost is at most the accept window plus one second, on a path that needs a crashed worker. In return the sentence does not have to say that the request may still take effect later: when the deployer reads it, the request either has been accepted or never will be.
+| Order | Step of D3 | What was observed | Result, word | Sentence |
+|---|---|---|---|---|
+| 1 | 2 | no registered process, or the VM registry is restarting | kept, `process` | S2 |
+| 2 | 2 | the state read failed or timed out | kept, `state` | S2 |
+| 3 | 2 | the process is no longer the registered one | kept, `process` | S2 |
+| 4 | 2 | the state is not `running`, or its address does not normalise | kept, `state` | S2 |
+| 5 | 3 | the check's rows carry no endpoint (`Hosts.untyped?/1`, `gateway/hosts.ex:129–132`) | kept, `untyped` | S2 |
+| 6 | 3 | a route in the check may point to A's address | kept, `points` | S2 |
+| 7 | 3 | the body check fails for neither reason | kept, `served` | S1b |
+| 8 | 4 | the veto does not pass; its own word is in the veto's line | kept, `veto` | S2 |
+| 9 | 5 | the base-file samples (D6) | kept, `base` | S2 |
+| 10 | 6 | the registry answered `{:error, :incomplete_load}` (`RL` D1) | kept, `registry` | S2 |
+| 11 | 6 | the count or the epoch differs, or the read failed or timed out | kept, `count` | S2 |
+| 12 | 7 | A's registered process is missing or another | kept, `process` | S2 |
+| 13 | 2 to 8 | no time is left before the decide limit when a call is to be made, or *t_c* is not before it | kept, `deadline` | S2 |
+| 14 | 8 | *t_c* − *t_e* is not less than the evidence window | kept, `stale` | S2 |
+| 15 | 10 | the VM refused, its clock past the expiry | kept, `expired` | S2 |
+| 16 | 10 | the VM refused, not `running` | kept, `not_running` | S2 |
+| 17 | 10 | `:accepted`, then `DOWN` with `:normal` within `:vm_stop_timeout_ms` | stopped | none |
+| 18 | 10 | `:accepted`, then `DOWN` with another reason | unknown, `abnormal` | S3 |
+| 19 | 10 | `:accepted`, and no `DOWN` in that time | unknown, `ending` | S3 |
+| 20 | 10 | `DOWN` and no answer | unknown, `gone` | S3 |
+| 21 | 10 | neither by expiry + 1 s | unknown, `no_answer` | S3 |
+
+Rows 5 to 7 name one failure, of the one check of step 3: the check decides, and the word is chosen after it failed and cannot make it pass. Row 13 stands where the worker meets it: before each call of steps 2, 4 and 6, and at step 8 before row 14. Rows 15 to 21 are the six rows of D4's table, by answer and end: a refusal stands whatever follows it; an answer of a process precedes its `DOWN`, so "no answer" at a `DOWN` is known. A `DOWN` after row 21's wait changes nothing. The word `registry` therefore needs a decision that reached step 6 in an incomplete epoch; an earlier row wins (round 2, should-change 2).
+
+The pair `died` and `deadline` appears twice, in classes 2 and 3 of T3, with different results; rows 13 and class 2 both say `kept`, `deadline`, for the same fact seen by the worker or by the guard.
+
+**When an `unknown` is told** (fourth text, 2026-12-31; steer 19; this narrows "the deploy waits through the latest possible acceptance" of the second text, steer 16). The deployer is told `unknown` only when no acceptance of this request can follow:
+
+- `abnormal`, `gone`: A's process is dead. Told at once.
+- `ending`: the request was accepted already. Told at once.
+- `no_answer`: the worker's wait ended after the expiry.
+- class 3: the guard tells the deploy not before one second after the expiry the announcement carried.
+- class 4, and row c of T1: after the end, or after the acceptance bound, both of which lie after every possible expiry (D5).
+
+So the sentence S3 does not have to say that the request may still take effect later. A `kept` and a `stopped` are told as soon as the guard has them.
 *Not chosen: return at once and say until when the request may still be accepted.* The sentence would be true for two seconds and read for much longer.
 
-On an uncertain dispatch the deploy does not send again and does not kill by id (steer 11). When the deploy's process is lost, nobody is told, and the guard writes the journal line.
+On an uncertain dispatch the deploy does not send again and does not kill by id (steer 11).
 
-**The words.** A closed list. A word outside it is logged as `internal`.
+**Who writes the decision line** (fourth text, 2026-12-31; steer 22; round 2 point 6). One owner per row of T1.
 
-| Word | Result | What was observed | Sentence |
-|---|---|---|---|
-| `route` | kept | the publication was not confirmed | S1a |
-| `target` | kept | the publication is confirmed and the new VM's address is unknown | S1b |
-| `omitted` | kept | the name is among those the publication left out | S1b, with the conflicting file as today |
-| `served` | kept | the name is not served alone at B in the publication's check | S1b, with the conflicting file as today |
-| `named` | kept | another row or an extra named A at the displacement | S2 |
-| `state` | kept | A's state could not be read, is not `running`, or has no address | S2 |
-| `untyped` | kept | step 3, and the check's routes carry no endpoint (`Hosts.untyped?/1`, `gateway/hosts.ex:129–132`) | S2 |
-| `points` | kept | step 3, a route in the check points to A's address | S2 |
-| `veto` | kept | step 4; the veto's own word is in the veto's line | S2 |
-| `base` | kept | step 5 | S2 |
-| `registry` | kept | step 6, the registry's load was incomplete (`RL` D1; third text, 2026-12-31) | S2 |
-| `count` | kept | step 6, the count or the epoch differs, or the read failed otherwise | S2 |
-| `process` | kept | A's registered process is missing or changed (steps 2 and 7) | S2 |
-| `stale` | kept | step 8, the evidence window | S2 |
-| `deadline` | kept | step 8, the decide limit; or killed at the end with no announcement | S2 |
-| `died` | kept | the worker ended by itself with no announcement | S2 |
-| `expired`, `not_running` | kept | the VM refused | S2 |
-| `no_answer` | unknown | no answer by expiry + 1 s | S3 |
-| `ending` | unknown | accepted, and the end was not seen in time | S3 |
-| `abnormal` | unknown | accepted, and the process ended with a reason other than `:normal` | S3 |
-| `gone` | unknown | the process ended without answering this request | S3 |
-| `died`, `deadline` | unknown | the worker ended, or was killed at the end, after its announcement | S3 |
-| `unproven` | unknown | no proof either way | S3 |
+- For a decision that has a guard, the guard writes the line, once, at classification and before it passes the result to the deploy, whether or not the deploy still lives. The deploy writes no decision line for a result it got from the guard.
+- The deploy writes the line for row a, where no guard exists, and for row c.
+- The guard does not wait for the journal. It hands the line to a process started for that one line and goes on, so no kill, no timer and no forwarding waits behind a write. "Before" above means handed over before.
+- **Not claimed:** exactly one line per decision across the death of the guard or of the logger. In row c a guard that still lives, or that died after it handed its line over, may add a second line; a line handed over to a logger that is lost may be missing. Lines of one decision carry one reference, and whoever counts decisions counts references (task R4). A decision whose line is missing is found by what R5 looks at.
+
+**The words.** A closed list: those of T2 and T4, and `died`, `deadline` and `unproven` of T1 and T3.
 
 - **S1a**, unchanged from today (`runtime.ex:798–809`): "the route is not confirmed; previous VM `<id>` may still be running. Check that no route or app still uses it before mj kill `<id>`. Until then both versions can run, including scheduled jobs against a shared database."
 - **S1b** (second text, 2026-12-31): "the publication is confirmed, but `<domain>` is not verified at the new VM; previous VM `<id>` may still be running. Check that no route or app still uses it before mj kill `<id>`. Until then both versions can run, including scheduled jobs against a shared database."
@@ -274,67 +341,125 @@ This corrects finding F1 of the `RP` rehearsal (`../remove-elixir-gateway-parser
 *Not chosen: also `route: "confirmed"` for a VM kept after a confirmed route.* It changes the meaning of an absent `route` field and on the order of a hundred assertions (steer 6).
 *Not chosen: journal words only.* The deployer would still read "the route is not confirmed" for a confirmed route.
 
-## D8. The comparison with `87eec25f` ends for the files this change edits
+## D8. The comparison with `87eec25f` stays, by permitted hunks
 
-*Decided (steer 5).*
+*Decided (steer 17, which supersedes steer 5 for `vm.ex` and `deploy/runtime.ex`). (Fourth text, 2026-12-31: this section is rewritten. The second and third text lifted the comparison of both files, and every guard in them then owed a test and a mutant; round 2 point 5 found more unlisted guards.)*
 
-When this change is built, `DE` has landed, and `test/mjolnir/gateway/veto_test.exs` compares three files with commit `87eec25f`: `vm.ex` and `deploy/vm_lock.ex` byte for byte (`veto_test.exs:21–30` on `main`, less the two entries `DE` removes), and `deploy/runtime.ex` outside permitted hunks (`:31–66`).
+When this change is built, `DE` and `RL` have landed, and `test/mjolnir/gateway/veto_test.exs` compares with commit `87eec25f`: `vm.ex` and `deploy/vm_lock.ex` byte for byte (`veto_test.exs:21–30` on `main`, less what `DE` and `RL` changed there), and `deploy/runtime.ex` outside permitted hunks (`:31–66`).
 
-- `deploy/vm_lock.ex` is not edited. Its comparison stays.
-- `vm.ex` leaves the comparison in the commit that adds the request of D4.
-- `deploy/runtime.ex` leaves it in the commit that moves the decision into the worker (D3).
-- `deploy/registry.ex` is not edited by this change (third text, 2026-12-31; steer 16). Its comparison is `RL`'s and `DE`'s business (`RL` D3, `DE` D3).
-- The router's comparison is not this change's: this change does not edit the router.
+- `deploy/vm_lock.ex` is not edited. Its byte comparison stays.
+- `vm.ex` leaves the byte list and is compared as `87eec25f` with the hunks W1 to W3 below, each at one place, the whole file compared, as the router is (`veto_test.exs:68–72`, `100–106`).
+- `deploy/runtime.ex` keeps its comparison, which gains the hunks Q1 to Q5 below, each at one place.
+- `deploy/stop.ex` is new. Nothing of it is compared, and everything in it binds.
+- `deploy/registry.ex`, `api/domains.ex` and the router are not edited by this change (steer 16).
 
-**The condition.** In the commit that lifts the comparison for a file, each condition that file guards has a test of its own, and the builder's report shows for each a mutant that the test catches. A mutant is one named edit of that commit's code, made in the working tree and never committed; the report gives the mutant, the test and the line of its failure. An existing test serves where it already fails on the mutant.
+**The rule.** A condition whose lines are inside a hunk, or in the new file, has a test, and the builder's report shows for it each mutant named below, caught. A condition whose lines are outside every hunk is held by the comparison: it owes no test and no mutant here, and its existing tests stay and must pass. A mutant is one named edit of that commit's code, made in the working tree and never committed; the report gives the mutant, the test and the line of its failure. A test binds by the mutants it must catch, not by its way of observing.
 
-**The conditions `vm.ex` guards**, in `stop_if/2` (round 1 confirmed the places):
+**If a held line must change.** A builder who finds that a line outside the hunks has to change stops and reports it. The hunk and what it then owes are added by a new text of this section, not by the build.
 
-| | Condition | Where |
+### The hunks of `vm.ex`
+
+| | Hunk | Commit of D10 |
 |---|---|---|
-| V1 | The process is resolved once, and the state is read from that process | `vm.ex:507–512` |
-| V2 | A state that is not `running` sends nothing | `vm.ex:515` |
-| V3 | A process replaced during the state read sends nothing, and no later condition is read | `vm.ex:515` |
-| V4 | A process replaced during the caller's conditions sends nothing | `vm.ex:518` |
-| V5 | A failed or timed-out read or stop is followed neither by a kill by id nor by a second request | `vm.ex:524–526`, against `:476–490` |
-| V6 | A VM registry that is restarting counts as unknown, not as absent | `vm.ex:531–534` |
-| V7 | A request past its expiry is refused and changes nothing; at the expiry it is accepted | D4 |
-| V8 | A request to a VM that is not `running` is refused and changes nothing | D4 |
-| V9 | The answer `:accepted` is sent before the stop begins | D4 |
-| V10 | The process is looked up by the exact id, then by the canonical one | `vm.ex:2781–2790`, `537–539` |
+| W2 | added: one public function that returns the registered process of an id, by calling `registered/1` | 2 |
+| W3 | added: the clause of `handle_call/3` for `{:stop_by, expiry}`, and the pure comparison of a clock reading with an expiry that it calls (D4, D11) | 2 |
+| W1 | removed: `stop_if/2` with its doc and spec, and `same_process?/2` (`vm.ex:498–539`) | 4 |
 
-(Second text, 2026-12-31: V9 and V10 are new, V3 and V5 say more.) **V1 to V6 and V10 hold of the final worker**, not only of `stop_if/2`: when `stop_if/2` leaves in the last commit, each of their tests runs against the worker, and each mutant is made in the worker. In particular V5's mutants are a kill by id and a second request added to the worker for a timeout and for an uncertain dispatch.
+Held: `registered/1` (`vm.ex:2781–2790`), `terminate/2` (`:2566–2586`), `stop/1` and its kill by id (`:469–495`), and every other line. In commits 2 and 3 `stop_if/2` is still there and still compared, so it owes nothing in those commits.
 
-(Third text, 2026-12-31.) R13 of the second text, the load rule, is now the rules L1 to L4 of `RL` D4. What stays here is the word for it, under TB10.
+### The hunks of `deploy/runtime.ex`
 
-**The conditions `deploy/runtime.ex` guards** (second text, 2026-12-31: the last five rows are new; the existing tests are those round 1 cites):
+All in commit 4.
 
-| Condition | Where | Existing test that may serve |
+| | Hunk |
+|---|---|
+| Q1 | `finish_routed/6` (`:559–580`): one line added before `case publish_route(ops) do`, which takes the note of D6 and carries it in `ops`; and its three calls of `keep_previous` gain their word (`omitted`, `omitted`, `route`). The three patterns, both lines `if domain in omitted do` and both calls of `maybe_stop/8` are the lines of today. |
+| Q2 | `maybe_stop/8` (`:586–628`): the calls of `keep_previous` in its first, second and fourth branch gain their word (`target`, `served`, `named`); the body of its last branch (`:609–626`) is replaced by the lines that build the worker's input, start the guard, wait (D5) and turn the result into the deploy's (D7). The five branch heads and the body of the third branch are the lines of today. |
+| Q3 | removed: `generation_holds?/3` (`:732–746`) and `stop_bound/3` (`:773–777`). |
+| Q4 | `keep_previous/5` and `unconfirmed_line/2` (`:782–809`) are rewritten: the word, the fields and the sentences of D7, and the deploy's decision line for row a of T1. |
+| Q5 | `route_fields/2` (`:861–872`) gains the clauses for the results of D7. |
+
+**What Q2 hands the worker.** The checks of steps 2 to 4 that live in `runtime.ex` stay there, unchanged, and the worker reaches each through one function that the last branch builds: for A's address, `state_ip/1`; for step 3, `serves_new_only?/5` over this confirmation's body, the stored domain, B's address and the port, taking A's address; for step 4, `serving_veto?/6` with this `ops` and this evidence and the same four values, taking A's address. For step 6 the branch hands over the read function (`ops.generation`, by default `Registry.generation/1`) and the count and epoch of the displacement, and the worker compares. The note travels with them.
+
+### The division
+
+*Reported as a fork with this text (steer 17); written as recommended there.* Three conditions the steer names:
+
+| Condition | Do its lines change? | So |
 |---|---|---|
-| the publication confirmed; a result of another shape is not | `runtime.ex:560–579`, `832–858` | to be mapped |
-| the name not left out | `:562–565` | to be mapped |
-| the new VM's address known | `:588–592` | to be mapped |
-| the name served alone at B | `:594–599` | `test/mjolnir/gateway/cutover_test.exs:2345–2367` |
-| nothing distinct displaced is no keep and no stop | `:603–604` | `cutover_test.exs:2369–2389` |
-| `named` | `:606–607` | `cutover_test.exs:387` |
-| A's address known | `:614–616` | to be mapped |
-| no route to A in the check | `:617` | to be mapped |
-| the veto and each of its words; malformed evidence keeps; nothing is asked on inference or under `off` | `:618`, `632–680`, `689–700` | the veto tests, to be mapped |
-| count and epoch; a failed read keeps | `:619`, `732–746` | `cutover_test.exs:478`, `:494` |
-| an app without a routed domain takes the immediate cutover | `:507–513` | to be mapped |
-| the previous VM is the one the successful write displaced, on both guest paths | `:252–290`, `:417–454`, `:498–513`, `:531–539` | `cutover_test.exs:175` |
-| the domain is the one the write stored, the port the one of the written row | `:504`, `:508`, `:541–543` | `cutover_test.exs:411` |
-| a legacy spelling of A's id reaches the same process | `:811–813`; `vm.ex:2781–2790` | `cutover_test.exs:861` |
-| a stateful app refuses a redeploy; admission precedes the start; an unready VM and a failed write tear the new VM down and stop nothing | `:154–179`, `195–209`, `274–295`, `327–357`, `409–465`, `501–518` | to be mapped |
-| a redeploy without a domain keeps the stored one | `deploy/registry.ex:211–216` | `DE` R8 |
+| The managed-secrets refusal (`runtime.ex:331–352`, `376–393`) | No. No hunk touches `secrets_gate/2` or its caller. | Held. No test and no mutant owed. |
+| The veto's operands | In two places. What the question asks (`Serving.ask` with `served_alone` at B and `points_to` A's address, `:641–646`), when nothing is asked (`:632`, `:637`), malformed evidence (`:677–680`), the words (`:689–700`) and the deadline (`:706–707`): no. The call that gives `serving_veto?/6` its operands (`:618`): yes, it is in the branch Q2 replaces. | The function is held. The call binds: mutants M6 and M7. |
+| The confirmation body | In two places. `serves_new_only?/5` and the rows it reads (`:748–753`): no. The call that gives it the body and A's address (`:617`): yes, Q2. | The function is held. The call binds: mutant M5. |
 
-**The order test** records the reads of a clean stop. The record is made by the functions that read, each wrapped to note its call, or by tracing those calls; it is not made from the names of the gates (second text, 2026-12-31). In the commit that lifts `vm.ex` it asserts the order of `main`: state, check body, veto, count, process, stop. In the commit that lifts `runtime.ex` it asserts D3.
+The rest of what `deploy/runtime.ex` guards:
 
-**A check that is made twice.** The name served alone at B is tested by the deploy before the decision and again at step 3, on the same body. No change of the world fails the second alone. Its test gives the worker its input directly, with a body that fails; the same holds for every pure check of the worker (second text, 2026-12-31).
+| Condition | Where | Held or binding |
+|---|---|---|
+| the publication confirmed; a result of another shape is not | `:560–579` (the patterns), `832–858` | held; the word of the keep is Q1 |
+| the name not left out | `:562`, `:570` | held; the word is Q1 |
+| the new VM's address known | `:587–592`, `757–768` | held; the word is Q2 |
+| the name served alone at B, the deploy's own test | `:594–599` | held; the word is Q2 |
+| nothing distinct displaced is no keep and no stop | `:603–604`, `811–815` | held |
+| `named` | `:606` | held; the word is Q2 |
+| A's address normalises | `state_ip/1`, `:770–771`, `779–780` | the function held; its use in the worker binds (step 2) |
+| the VM lock, taken before the state is read | `:610` | binding: it moves into the worker (M1, M2) |
+| count and epoch; a failed read keeps | `:619`, `732–746` | binding: Q3 removes it, and the worker's step 6 is new |
+| the order of the conditions | `:613–619` | binding: the worker |
+| an app without a routed domain takes the immediate cutover | `:507–513`, `582–584`, `874–895` | held |
+| the previous VM is the one the successful write displaced, on both guest paths; the domain and the port are those of the written row | `:252–290`, `417–454`, `498–513`, `531–543` | held |
+| a stateful app refuses a redeploy; admission precedes the start; an unready VM and a failed write tear the new VM down and stop nothing | `:154–179`, `195–209`, `274–295`, `327–357`, `409–465`, `501–518` | held |
+| what the deployer reads | `:782–809`, `861–872` | binding: Q4, Q5 (TB7) |
 
-The cases of the earlier controller's keeps (`SQ` spec, "Every keep of the earlier controller") stay and must pass unchanged in meaning; where they assert the sentence, they assert S1a, S1b or S2 by the table of D7.
+The comment above `serving_veto?/6` names `stop_if` (`:630–631`). It stays as it is, because the function is held; what it says of the function, that it never raises, still holds for the worker's use.
 
-*Not chosen: compare against this change's base commit with a list of permitted hunks per commit.* The list is long, because the decision moves to another module, and is worthless once the change has landed.
+### What binds, and its mutants
+
+**In the VM's clause (W3), commit 2.**
+
+| | Condition | Mutants |
+|---|---|---|
+| V7 | A request past its expiry is refused and changes nothing; at the expiry it is accepted | the expiry not compared; compared with "less than" |
+| V8 | A request to a VM that is not `running` is refused and changes nothing | the state not compared in the clause |
+| V9 | The answer `:accepted` is sent before the stop begins | the answer given through the stop tuple |
+
+**In the worker, commit 3, and once more on the worker as commit 4 wires it.** V1 to V6 were the conditions of `stop_if/2` (`vm.ex:506–534`), which W1 removes; they are rewritten in the worker and bind there (steer 17).
+
+| | Condition | Mutants |
+|---|---|---|
+| V1 | The process is resolved once, and the state is read from that process | the state read by id a second time |
+| V2 | A state that is not `running` sends nothing | the `running` match dropped |
+| V3 | A process replaced during the state read sends nothing, and no later condition is read | the first comparison of the process dropped; the conditions read after it failed |
+| V4 | A process replaced during the conditions sends nothing | step 7 dropped |
+| V5 | A failed or timed-out read or request is followed neither by a kill by id nor by a second request | `VM.stop/1` called on a failure; the request sent again after a timeout, and after an uncertain dispatch |
+| V6 | A VM registry that is restarting counts as unknown, and the worker reports `process` | the rescue of the registry's error dropped |
+| V10 | The process is looked up by the exact id, then by the canonical one | W2 or the worker looking up the exact id only |
+| M1 | A's lock is held from before the state read to the worker's return | the lock not taken |
+| M2 | the same | the lock taken after the state read |
+| M3 | The request goes to the process of step 2 | the request sent to a fresh lookup of the id at step 9 |
+| M4 | Steps 2 to 8, each, and their order | each step removed; steps 5 and 6 exchanged; the clock of step 8 read before step 6; the expiry computed at the send |
+| M8 | Step 6 (the worker's own comparison) | the count not compared; the epoch not compared; a failed read, a raise, and a read that outlasts its bound each taken as a match; `{:error, :incomplete_load}` taken as a match, and reported as `count` |
+| M9 | Step 5: the note idle, and the second sample the same reference with the same numbers (D6) | a busy pair that did not change accepted; another reference with equal numbers accepted; a pass whenever each sample is idle |
+
+**In Q2, commit 4.**
+
+| | Condition | Mutants |
+|---|---|---|
+| M5 | Step 3 judges the body of this publication's confirmation | another body handed over: a check read again, and an empty table; A's address and B's exchanged |
+| M6 | The veto asks about B as the target and about A's address | B's address handed over where A's belongs |
+| M7 | The veto gets this publication's evidence | `:inference` handed over for a `socket` confirmation |
+
+M3, M5, M6 and the bypass of the secrets refusal are the reviewer's four of round 2 point 5; the last is held and owes nothing, by the first row of the division. M1, M2 and M9 are the others the steer names.
+
+**The altered files.** As for the router (`veto_test.exs:74–98`), the comparison test of each file also shows texts that must not pass: a hunk at another place; a hunk twice; a changed line inside a hunk's surroundings; a longer file; and one alteration outside every hunk. Outside, for `deploy/runtime.ex`: the operand `points_to: prev_ip` of the veto's question changed (`:642`), and the stop of the new VM after a failed unlock removed (`:351`). For `vm.ex`: `registered/1` without its second lookup.
+
+**The order test** records the reads of a clean stop. The record is made by the functions that read, each wrapped to note its call, or by tracing those calls; it is not made from the names of the gates. It asserts D3, from commit 3 on. (Fourth text, 2026-12-31: the order test of `main`'s order in commit 2 is gone, because `stop_if/2` is held there.)
+
+**A check that is made twice.** The name served alone at B is tested by the deploy before the decision and again at step 3, on the same body. No change of the world fails the second alone. Its test gives the worker its input directly, with a body that fails; the same holds for every pure check of the worker.
+
+The cases of the earlier controller's keeps (`SQ` spec, "Every keep of the earlier controller") stay and must pass unchanged in meaning; where they assert the sentence, they assert S1a, S1b or S2 by the tables of D7.
+
+*Not chosen: lift the comparison of both files (steer 5, superseded for them by steer 17).* Every guard in them then owes a test and a mutant, and each review round found one more that was not listed.
+*Not chosen: move the checks of steps 3 and 4 into the worker's module.* Their lines would change, and with them every operand, word and clause of the veto would owe a mutant here. It is the other option of the fork.
 
 ## D9. What this change does not close
 
@@ -354,15 +479,15 @@ The cases of the earlier controller's keeps (`SQ` spec, "Every keep of the earli
 
 One invariant binds, not a list (steer 8): **every commit compiles with no warning that is not in `openspec/changes/remove-elixir-gateway-parser/logs/warnings-4acf8ce9.txt`, and passes the gateway, deploy and API suites on its own. A test, a fixture or a caller is changed in the commit that breaks it.** A missing entry in the inventories below is a should-change of the review.
 
-The base is `main` with `DE` and `RL` landed. (Second text, 2026-12-31: the inventories of commits 2 and 4 are longer. Third text, 2026-12-31: commit 0 of the second text, the load rule, is `RL`'s one commit; the numbers 1 to 4 are kept.)
+The base is `main` with `DE` and `RL` landed. (Second text, 2026-12-31: the inventories of commits 2 and 4 are longer. Third text, 2026-12-31: commit 0 of the second text, the load rule, is `RL`'s one commit; the numbers 1 to 4 are kept. Fourth text, 2026-12-31; steer 17: commits 2 to 4 say which hunks of D8 each brings, and the tests of V1 to V6 and V10 start in commit 3, with the worker.)
 
 1. `BaseFile` counts, and `Mjolnir.Application` creates the reference when none exists. No reader yet. *Breaks:* nothing expected.
-2. `Mjolnir.VM` answers `{:stop_by, expiry}` and offers the lookup of D4. `stop_if/2` still exists. The tests of V1 to V10 and the order test of `main`'s order (D8). *Breaks:* the entry `vm.ex` in the byte comparison of `veto_test.exs`.
-3. `Mjolnir.Deploy.Stop`: the worker and the guard of D3 to D5, with their own tests against stand-ins. No caller yet.
-4. `Deploy.Runtime` notes the activity, starts the guard, and reports by D7; `Deploy.Orchestrator` carries the three fields; `VM.stop_if/2`, `same_process?/2` and the helpers that moved leave; the tests of V1 to V6 and V10 move to the worker; the order test asserts D3. *Breaks, not exhaustive:*
-   - the comparison of `runtime.ex` and the string assertions beside it (`veto_test.exs:31–66` and its helpers from `:299`);
+2. `Mjolnir.VM` answers `{:stop_by, expiry}` and offers the lookup of D4: hunks W2 and W3. `stop_if/2` still exists and is still compared. The tests and mutants of V7 to V9. *Breaks:* the entry `vm.ex` in the byte comparison of `veto_test.exs`, which becomes the comparison by hunks, with its altered files (D8).
+3. `Mjolnir.Deploy.Stop`: the worker and the guard of D3 to D5, with their own tests against stand-ins. The tests and mutants of V1 to V6, V10, M1 to M4, M8 and M9; the order test asserts D3. No caller yet.
+4. `Deploy.Runtime` notes the activity, starts the guard, and reports by D7: hunks Q1 to Q5. `Deploy.Orchestrator` carries the three fields. `VM.stop_if/2` and `same_process?/2` leave: hunk W1. The mutants M5 to M7; and the mutants of commit 3 once more, on the worker as it is now wired, in the same report. *Breaks, not exhaustive:*
+   - the comparison of `runtime.ex`, which gains Q1 to Q5 and its altered files, and the string assertions beside it (`veto_test.exs:31–66` and its helpers from `:299`); the comparison of `vm.ex`, which gains W1;
    - the stand-ins, which must answer the request: `Mjolnir.Test.StandInVm`, `test/support/gateway_cutover.ex`, and the local `Mjolnir.Gateway.CutoverStandIn` (`test/mjolnir/gateway/cutover_test.exs:1–28`);
-   - every test that injects `stop_if` (`cutover_test.exs`, `veto_deploy_test.exs`, `path_split_test.exs`, `serving_query_test.exs`, `veto_test.exs`), and the direct tests of `stop_if/2` that commit 2 added;
+   - every test that injects `stop_if` (`cutover_test.exs`, `veto_deploy_test.exs`, `path_split_test.exs`, `serving_query_test.exs`, `veto_test.exs`), and any direct test of `stop_if/2`;
    - every assertion of the sentence, or of a bare `:pending`, for a distinct VM kept after a confirmed route (`cutover_test.exs`, `cutover_paths_test.exs`, `veto_deploy_test.exs`, `serving_real_test.exs`, `publication_test.exs`, `no_answer_test.exs`); the assertions of a bare `pending` without a distinct displacement stay as they are (D7);
    - `runtime_test.exs`, `runtime_guest_test.exs`, `runtime_registry_integration_test.exs`; the orchestrator's result type and tests, and the deploy API's test of its last line.
 
@@ -372,9 +497,10 @@ A rule that guards a stop has a test that fails when the rule is broken; the tas
 
 The worker's seams, all absent in production (second text, 2026-12-31: `:announced` and `:lock` are new):
 
-- `:at`, called with the step's name before steps 4, 5, 6, 7, 8 and 9, and with `:announced` after the announcement and before the send;
+- `:at`, called with the step's name before steps 4, 5, 6, 7, 8 and 9, and with `:announced` after the announcement and before the send; and called by the guard with `:guard` as its first act and with `:armed` after it has armed the end and before it starts the worker (fourth text, 2026-12-31: the guard's two are new);
 - `:now`, the clock of the worker and of a stand-in;
-- `:lock`, the function that takes the lock, by default `VmLock.transact/2`, so that a test can make the release stall.
+- `:lock`, the function that takes the lock, by default `VmLock.transact/2`, so that a test can make the release stall;
+- `:log`, the function that writes a decision line, by default the logger, so that a test can hold a write (fourth text, 2026-12-31).
 
 "After the request is in the VM's mailbox" needs no seam: the stand-in is blocked, and the test waits until the stand-in's message queue holds the request (`Process.info/2`).
 
@@ -386,17 +512,17 @@ The tests against the real gateway need the hooked binary (`cargo test --no-run`
 
 **Nothing on disk changes shape.** The counters and the request live in memory, and this change writes no row. So the way back is the controller release that was live before.
 
-**The precondition of the rollout** (second text, 2026-12-31; steer 13; this replaces "the restart preflight"). It is the precondition of `DE` D6, "The precondition of the rollout", with every clause of it: what is read, when, what happens when it does not hold or cannot be read, and that it governs a rollback. It is not restated here. The `decision` reported with `DE` on how the second check is made with `scripts/deploy.sh` applies to this rollout as it is settled there.
+**The precondition of the rollout** (second text, 2026-12-31; steer 13; this replaces "the restart preflight"). It is the precondition of `DE` D6, "The precondition of the rollout", with every clause of it: what is read, when, what happens when it does not hold or cannot be read, and that it governs a rollback. It is not restated here. (Fourth text, 2026-12-31; round 2, should-change 4.) How the second check is made with `scripts/deploy.sh` is `DE` D6, "How 'immediately before the activation' is done with the tool as it is", and `DE`'s task R1, in `DE`'s current text; this rollout does the same.
 
-**The journal precondition** (second text, 2026-12-31; third text, 2026-12-31: it is `RL`'s now, `RL` D6, and is read again here). Since the last start of the controller the journal has no `Deploy.Registry skipping`, no `could not list` and no `load incomplete` line of the registry. With one, every routed redeploy keeps its previous VM with `registry`, and R3 cannot show a stop. What is done about such a file is `RL` D6 and D7.
+**The journal precondition** (second text, 2026-12-31; third text, 2026-12-31: it is `RL`'s now, `RL` D6, and is read again here). Since the last start of the controller the journal has no `Deploy.Registry skipping`, no `could not list` and no `load incomplete` line of the registry. With one, a routed redeploy whose decision reaches step 6 keeps its previous VM with `registry`, and R3 cannot show a stop. What is done about such a file is `RL` D6 and D7. (Fourth text, 2026-12-31; round 2, should-change 2.) Such a line blocks the rollout also when a restart of the registry alone has loaded completely since: the journal then shows a file that was unreadable once, and the rollout does not go on over it before `RL` D7 has been followed.
 
 **Order** (third text, 2026-12-31; steer 15). The chain is: A3 of `RP`; then `RL` and `DE`, in either order or together (`RL` D6, `DE` D6); then this change. Its controller deploy comes after the deploys of both are done and recorded, and never stands in for one of them. It may share a deploy with another accepted and rehearsed change that is not before it in the chain.
 
-**The way back, and what it is compared with** (second text, 2026-12-31; round 1 point 11). The rollout itself changes rows: its test redeploy gives the test app another service VM. So the state after a rollback is compared, app by app, with the state read immediately before the rollback, and the changes recorded since R0 explain the difference from R0. R0 stays the record of the release to go back to and of the first checks. Before the switch no decision is in flight: no deploy runs, and thirty seconds have passed since the last one ended. A restart of the node ends workers and guards with it; a request already accepted goes on in the VM or is cut by the restart. So every VM that the journal names as `unknown` since R1, and every one whose decision the switch may have cut, is looked at after the restart: its process, its guest, its row and what routes to it.
+**The way back, and what it is compared with** (second text, 2026-12-31; round 1 point 11). The rollout itself changes rows: its test redeploy gives the test app another service VM. So the state after a rollback is compared, app by app, with the state read immediately before the rollback, and the changes recorded since R0 explain the difference from R0. R0 stays the record of the release to go back to and of the first checks. Before the switch no decision is in flight: no deploy runs, and the quiet interval has passed since the last one ended. (Fourth text, 2026-12-31; round 2, should-change 3.) The quiet interval is the end of D5 plus the cleanup bound plus one second, computed from the five settings of D5 as the running controller has them, which are read first; it is thirty seconds with the defaults and longer when they are larger. Deploys are kept out from the start of that interval until the checks after the switch are done, not only up to the switch. The interval lies after the last possible acceptance and after the scheduled kill. It does not prove that a worker is dead, that its lock is free or that a VM has finished ending, so the checks after the switch stay as they are. A restart of the node ends workers and guards with it; a request already accepted goes on in the VM or is cut by the restart. So every VM that the journal names as `unknown` since R1, and every one whose decision the switch may have cut, is looked at after the restart: its process, its guest, its row and what routes to it.
 
 **Deploy command.** `MJOLNIR_CALL_ARTIFACT=/var/lib/mjolnir/call-artifacts/<build_id> MJOLNIR_CALL_ARTIFACT_SHA256=<sha256> MJOLNIR_REQUIRE_CALL_PAGE=1 ./scripts/deploy.sh root@45.76.77.97 --app-only`, with build and digest from `clients/call-crypto/logs/artifacts/`. The gateway is not deployed by this change. The campaign's test VM is killed before it (`mjolnir-08hs.20`).
 
-The lines themselves are in the tasks. The previous VM of the rehearsal is a stand-in process, as in the `RP` rehearsal: the test VM has no KVM. A stand-in is a process of the node, so each restart of the controller ends it, and it is registered again before the next line that needs it.
+The lines themselves are in the tasks. The previous VM of the rehearsal is a stand-in process, as in the `RP` rehearsal: the test VM has no KVM. (Fourth text, 2026-12-31; steer 23.) A redeploy there is `Mjolnir.Deploy.Runtime.start/4` called in the running release with stand-in operations (`RP` `rehearsal.md`, "The stand-in"). It returns the `Runtime` result, a map, and produces no line of the deploy API. The rehearsal therefore reads the sentence and the three fields on that map. The orchestrator's result and the API's last line are shown by TB7 with test doubles, not by the rehearsal. A stand-in is a process of the node, so each restart of the controller ends it, and it is registered again before the next line that needs it.
 
 ## Answers to what the draft owed
 
@@ -424,12 +550,13 @@ Settled by round 1 from the OTP sources, and no longer open: that the lock of a 
 
 Still open:
 
-- "To be mapped" in D8: which existing test fails on each mutant was not established beyond the tests round 1 cites.
+- (Fourth text, 2026-12-31.) Which existing test fails on each mutant of D8 was not established; the builder's report does that. That every line outside Q1 to Q5 and W1 to W3 can stay as it is was read from the code, not built: the note carried in `ops`, the three functions handed to the worker, and no warning for an unused private function after Q3. D8 says what the builder does when it is not so.
+- (Fourth text, 2026-12-31.) That a process started with a link and a monitor in one act leaves no window between the two, and that a process that does not trap exits ends when its linked guard is killed, are OTP's documented behaviour and were not run.
 - Whether production has a registry file that is skipped at every start. (Third text, 2026-12-31.) `RL`'s rollout finds that out first; R0 here reads the journal again.
 - That `Process.send_after/4` with an absolute time, or its equivalent, gives the guard one timer for the end was not looked up; D5 needs only that one timer is armed for one time.
 - That the last line of the deploy API's answer carries whatever the orchestrator's result holds was read at `api/router.ex:2982–2993` (`Map.put(r, :ok, true)`), not run.
 - The inventory of D10 comes from searches for `stop_if`, the stand-ins and the sentence in `test/`, and from the review.
-- The thirty seconds of D12 before a switch is the end of D5 with the defaults plus one second; that nothing else of this change outlives a deploy's return but the guard and its worker was reasoned, not run.
+- The quiet interval of D12 before a switch is the end of D5 plus the cleanup bound plus one second; that nothing else of this change outlives a deploy's return but the guard, its worker, a process for one bounded read and a process for one journal line was reasoned, not run (fourth text, 2026-12-31).
 
 ## Answers to advise round 1
 
@@ -459,3 +586,28 @@ Still open:
 4. *Taken.* Fact 3; task R4; the spec's first requirement.
 
 **Notes.** Inside step 2 the order is registration, `running`, address (D3). The counter's reference is not replaced under a surviving writer (D6). Adoption is `api/adopt.ex` throughout.
+
+## Answers to advise round 2
+
+`reviews/2026-12-31-advise-2.md`; steer 17 to 23 decide each point. The cited code was read again before the answers: `deploy/runtime.ex:325–395`, `495–520`, `555–900`; `vm.ex:498–539`, `2776–2790`; `gateway/hosts.ex:128–160`; `deploy/registry.ex:118–125`; `test/mjolnir/gateway/veto_test.exs:14–110`, `299–340`.
+
+**Must change**
+
+1. *Taken (steer 18).* D5, "The guard": exits trapped first, the deploy monitored and the end armed before the worker exists, the worker linked and monitored in one act and not trapping; `EXIT` taken apart from `DOWN`; one classification; no return while the worker lives without a kill issued; a late start keeps the original end. Tasks TB4, "the guard's start".
+2. *Taken (steer 19).* D5, "What the deploy keeps itself" and "The deploy's own wait": the acceptance bound, held by the deploy. D7, "When an `unknown` is told": `gone`, `abnormal` and `ending` at once, every other `unknown` after the last possible acceptance; the outer cutoff and the rule of expiry plus one second stay. TB4 has the guard killed after the request is queued.
+3. *Taken (steer 20).* D7, tables T1 to T4: `stopped` without a word is a valid report; the first failure gives the word, `deadline` before `stale` and `expired` before `not_running`; `deadline` by the guard's record and `died` for every other observed end, the kill after the loss of the deploy included. The spec's word requirement exempts `stopped`, and its death and lock scenarios are scoped to no valid report and an observed end. TB4 bounds the release of the expired request.
+4. *Taken (steer 21).* The spec's "Rebased at the fold", last bullet: the five scenarios of `SQ` and the one of `RP` by line, and every other inherited scenario that ends in a stop; no question on inference, the original body, and `RP`'s last comparison tied to step 7. Task O3.
+5. *Taken as steer 17 decides: the comparison stays and the mutants inside the hunks bind.* D8: hunks W1 to W3 and Q1 to Q5, "The division", and mutants M1 to M9 with V1 to V6 and V10 on the worker. Of the reviewer's four: dispatch by a fresh lookup is M3; the substituted body is M5; the veto's operands are M6 and M7 at the call, and held inside `serving_veto?/6`; the bypass of the secrets refusal is held, its lines unchanged. The lock is M1 and M2, the busy pair and the other reference M9. One fork is reported on the two conditions that have lines on both sides.
+6. *Taken (steer 22).* D7, "Who writes the decision line" and "The reference"; D5, "The kill" waits for nothing. TB4 has the loss of the deploy right after the result was passed on; R4 counts references.
+7. *Taken (steer 23).* D12, last paragraph; task RH5 reads the `Runtime` result; TB7 keeps the orchestrator and the API's last line.
+
+**Should change**
+
+1. *Taken.* D6, "The instant of a sample". TB6.
+2. *Taken.* D12, "The journal precondition", blocks also after a recovery; D7, below T4: `registry` needs step 6, an earlier row wins; D7's results table and D3: "no stop was sent by this decision", which says nothing on whether A runs; the spec's scenario "Each condition alone".
+3. *Taken.* D12, "The way back": the settings read, the interval computed from them, deploys kept out through the checks after the switch, and what the interval does not prove. Task R5.
+4. *Taken.* The header and D2 name `DE`'s fifth text; D12 names where the second check is described there. `tasks.md`, header.
+
+**Note under "Commit order".** D5, "What is cut short and what is not": the count read and the veto each run in a process of their own, awaited no longer than what is left.
+
+**Fork reported with this text.** D8, "The division": the checks of steps 3 and 4 stay in `deploy/runtime.ex` and are held, and only their calls bind; the other option is in D8's "Not chosen".

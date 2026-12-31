@@ -6,6 +6,8 @@
 
 > **Third text (2026-12-31): the split of steer 15; not yet reviewed again.** The fork is decided: the load rule is [`add-registry-complete-load`](../add-registry-complete-load/proposal.md) (node `mjolnir-08hs.31`), which ships first. This change relies on it (design D2) and no longer edits `deploy/registry.ex`. Amended places carry "(third text, 2026-12-31)". No fork is open here.
 
+> **Fourth text (2026-12-31): advise round 2 (send-back, seven points, five of them repeats) and steer 17 to 23 are written in; not yet reviewed again.** `vm.ex` and `deploy/runtime.ex` stay compared with `87eec25f`, by permitted hunks (design D8); the result is one total table (D7); the guard and the deploy's own bound are restated (D5). Amended places carry "(fourth text, 2026-12-31)". One fork is reported with this text: where the checks of steps 3 and 4 live (design D8, "The division").
+
 **Rigor:** architecture (deploy cutover, VM stop)
 **Capability:** serialised-vm-stop (new)
 **Node:** `mjolnir-08hs.9`
@@ -29,7 +31,7 @@ The stop stays where it is decided today, in the deploy and under the previous V
 - A stop request carries an expiry, and the VM refuses one it takes from its mailbox too late; it answers that it accepted before it begins to stop (D4). Sequence 4.
 - The whole decision has one deadline. Its bounds are bounds on the VM's acceptance, not on a physical send (D5).
 - Edits of the base file are counted, and a cutover that overlaps one keeps the VM (D6). Sequence 3.
-- For a distinct displaced VM, the result of a cutover is one of stopped, kept and unknown, by what the deploy observed, with a word for the reason and a true sentence for the deployer (D7).
+- For a distinct displaced VM, the result of a cutover is one of stopped, kept and unknown, by what the deploy observed, with a word for the reason and a true sentence for the deployer (D7). (Fourth text, 2026-12-31.) Every decision has exactly one row there, and its journal line has one writer and a reference.
 
 ## Facts this contract rests on
 
@@ -53,12 +55,14 @@ Checked in the code at `57d0f93d`. Paths are under `lib/mjolnir/`. The facts und
 - "A stop that the VM accepts and that expires is not worth a new message in every VM process" (the draft's rejection). Decided otherwise by steer 3.
 - (Second text, 2026-12-31.) "Past the send limit no stop is sent" (this change's first reviewed text). The bound is on the VM's acceptance (steer 10; design D5).
 - (Second text, 2026-12-31.) "The deploy watches the worker" (the same text). A guard does (steer 11; design D5).
+- (Fourth text, 2026-12-31.) "`vm.ex` and `deploy/runtime.ex` leave the comparison with `87eec25f`" (the second and third text). They stay, by permitted hunks (steer 17; design D8).
+- (Fourth text, 2026-12-31.) "Only the guard needs to know the expiry" (the same texts). The deploy keeps a bound of its own (steer 19; design D5).
 
 ## Impact
 
 - Capabilities: ADDED `serialised-vm-stop`. At the fold, sentences of the pending requirements of `gateway-serving-query` are rebased; the spec delta names them.
-- Code: `lib/mjolnir/deploy/stop.ex` (new), `lib/mjolnir/deploy/runtime.ex`, `lib/mjolnir/deploy/orchestrator.ex` (the result's fields), `lib/mjolnir/vm.ex` (one call clause, one lookup; `stop_if/2` leaves), `lib/mjolnir/gateway/base_file.ex`, `lib/mjolnir/application.ex` (one line). (Second text, 2026-12-31: the orchestrator is new in this list. Third text, 2026-12-31: `lib/mjolnir/deploy/registry.ex` left it again, steer 16.)
-- Tests: `test/mjolnir/gateway/veto_test.exs` stops comparing `vm.ex` and `deploy/runtime.ex` with `87eec25f`, on the condition of steer 5 (design D8).
+- Code: `lib/mjolnir/deploy/stop.ex` (new), `lib/mjolnir/deploy/runtime.ex`, `lib/mjolnir/deploy/orchestrator.ex` (the result's fields), `lib/mjolnir/vm.ex` (one call clause, one lookup; `stop_if/2` leaves: hunks W1 to W3 of design D8), `lib/mjolnir/gateway/base_file.ex`, `lib/mjolnir/application.ex` (one line). (Second text, 2026-12-31: the orchestrator is new in this list. Third text, 2026-12-31: `lib/mjolnir/deploy/registry.ex` left it again, steer 16.)
+- Tests: `test/mjolnir/gateway/veto_test.exs` goes on comparing `vm.ex` and `deploy/runtime.ex` with `87eec25f`, outside the hunks design D8 names; what is inside them, and the new module, has tests and named mutants (fourth text, 2026-12-31; steer 17).
 - Not edited: `lib/mjolnir/gateway/route_reconciler.ex`, `publisher.ex`, `certs.ex`, `serving.ex`, `hosts.ex`, `lib/mjolnir/deploy/vm_lock.ex`, `lib/mjolnir/deploy/registry.ex`, `lib/mjolnir/api/domains.ex`, the router, the gateway, the deploy scripts.
 - Depends on: `add-domain-edit-on-current-row` and `add-registry-complete-load` built and deployed (design D2, D12; third text, 2026-12-31); through them, on the controller half of `remove-elixir-gateway-parser` being deployed; and on `add-gateway-serving-query` (live). Deployed only under the precondition of design D12 (steer 13).
 - Related: `mjolnir-k9rm`, `mjolnir-migo`, both out (steer 4; design D9).
