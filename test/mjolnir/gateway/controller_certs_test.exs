@@ -334,11 +334,14 @@ defmodule Mjolnir.Gateway.ControllerCertsTest do
 
     assert {:error, {:apex_not_registered, "other.dev", ["example.com"]}} =
              Mjolnir.API.Domains.set_domain("app", "other.dev",
+               actor: %{user_id: "alice"},
                ops: [
                  apexes: apexes,
                  reserved_hosts: fn -> {:ok, MapSet.new()} end,
                  registry_get: fn _ -> {:ok, %{}} end,
-                 registry_put: fn _, _ -> flunk("wrote a domain the apex list refused") end,
+                 registry_set_domain: fn _, _, _, _ ->
+                   flunk("wrote a domain the apex list refused")
+                 end,
                  reconcile: fn -> :ok end
                ]
              )

@@ -1722,7 +1722,9 @@ defmodule Mjolnir.API.Router do
       authorize_app(conn, app, :set_domain, fn _entry ->
         case conn.body_params["fqdn"] do
           fqdn when is_binary(fqdn) and fqdn != "" ->
-            case Mjolnir.API.Domains.set_domain(app, fqdn) do
+            case Mjolnir.API.Domains.set_domain(app, fqdn,
+                   actor: %{user_id: conn.assigns[:user_id]}
+                 ) do
               {:ok, result} ->
                 json(conn, 200, Mjolnir.API.CertStore.domain(result))
 
@@ -1768,7 +1770,7 @@ defmodule Mjolnir.API.Router do
 
     unless conn.halted do
       authorize_app(conn, app, :remove_domain, fn _entry ->
-        case Mjolnir.API.Domains.remove_domain(app) do
+        case Mjolnir.API.Domains.remove_domain(app, actor: %{user_id: conn.assigns[:user_id]}) do
           {:ok, result} ->
             json(conn, 200, result)
 

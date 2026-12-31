@@ -5,8 +5,10 @@ defmodule Mjolnir.Gateway.VetoTest do
   `publish_route` clause that keeps the term, the veto helpers, and the hunks
   of `remove-elixir-gateway-parser` that ask typed rows, in their places.
   Everything else in the stop files matches 87eec25f. The router is that of
-  87eec25f with the four hunks of `add-one-certificate-store` in their places, and
-  the deploy registry with those of `add-domain-edit-on-current-row` in theirs.
+  87eec25f with the four hunks of `add-one-certificate-store` and the two actors
+  of `add-domain-edit-on-current-row` in their places, and the deploy registry with
+  the hunks of the second in theirs. `api/domains.ex` is not compared any more:
+  `Mjolnir.API.DomainEditTest` holds what it guards.
   """
 
   use ExUnit.Case, async: false
@@ -22,8 +24,7 @@ defmodule Mjolnir.Gateway.VetoTest do
   test "stop files match 87eec25f outside the veto hunks" do
     for file <- [
           "lib/mjolnir/vm.ex",
-          "lib/mjolnir/deploy/vm_lock.ex",
-          "lib/mjolnir/api/domains.ex"
+          "lib/mjolnir/deploy/vm_lock.ex"
         ] do
       {out, 0} = System.cmd("git", ["show", "87eec25f:#{file}"])
       assert File.read!(file) == out
@@ -100,7 +101,7 @@ defmodule Mjolnir.Gateway.VetoTest do
 
   # The permitted router is built from 87eec25f, each hunk at the one place that
   # its surrounding lines name, and is compared whole.
-  test "the router is 87eec25f with the hunks of the certificate store in their places" do
+  test "the router is 87eec25f with the hunks of the two changes in their places" do
     {old, 0} = System.cmd("git", ["show", "87eec25f:lib/mjolnir/api/router.ex"])
     new = File.read!("lib/mjolnir/api/router.ex")
     permitted = permitted(old, router_hunks())
@@ -120,7 +121,23 @@ defmodule Mjolnir.Gateway.VetoTest do
         "{:store, {:app, _} = subject} ->"
       )
 
+    # Each of the two edits, for the operator and for nobody.
+    actor = "actor: %{user_id: conn.assigns[:user_id]}"
+    operator = ~s(actor: %{user_id: "localhost"})
+
     for {what, other} <- [
+          set_as_operator:
+            String.replace(
+              new,
+              "                   #{actor}\n",
+              "                   #{operator}\n"
+            ),
+          set_as_nobody:
+            String.replace(new, ",\n                   #{actor}\n                 )", ")"),
+          remove_as_operator:
+            String.replace(new, "remove_domain(app, #{actor})", "remove_domain(app, #{operator})"),
+          remove_as_nobody:
+            String.replace(new, "remove_domain(app, #{actor})", "remove_domain(app)"),
           moved: moved,
           repeated: String.replace(new, apps, apps <> apps),
           changed: unguarded,
@@ -712,7 +729,8 @@ defmodule Mjolnir.Gateway.VetoTest do
   end
 
   # The lines before the place, the text there now, the lines after it, and what
-  # stood there. Every line but the second text's is of 87eec25f.
+  # stood there. Every line but the second text's is of 87eec25f, or is what a hunk
+  # above it left.
   defp router_hunks do
     [
       {"""
@@ -728,6 +746,35 @@ defmodule Mjolnir.Gateway.VetoTest do
        """,
        """
                        json(conn, 200, result)
+       """},
+      # After the hunk above, whose context has the call as it was.
+      {"""
+               fqdn when is_binary(fqdn) and fqdn != "" ->
+       """,
+       """
+                   case Mjolnir.API.Domains.set_domain(app, fqdn,
+                          actor: %{user_id: conn.assigns[:user_id]}
+                        ) do
+       """,
+       """
+                     {:ok, result} ->
+                       json(conn, 200, Mjolnir.API.CertStore.domain(result))
+       """,
+       """
+                   case Mjolnir.API.Domains.set_domain(app, fqdn) do
+       """},
+      {"""
+             authorize_app(conn, app, :remove_domain, fn _entry ->
+       """,
+       """
+               case Mjolnir.API.Domains.remove_domain(app, actor: %{user_id: conn.assigns[:user_id]}) do
+       """,
+       """
+                 {:ok, result} ->
+                   json(conn, 200, result)
+       """,
+       """
+               case Mjolnir.API.Domains.remove_domain(app) do
        """},
       {"""
                |> Mjolnir.Policy.App.filter_readable(user)

@@ -3,13 +3,10 @@ defmodule Mjolnir.API.Domains do
   Custom-domain management for deployed apps (gge.12.2, API half).
 
   Backs the `PUT/DELETE /api/apps/:app/domain` and `GET /api/apps` endpoints in
-  `Mjolnir.API.Router`. All registry mutations are **merge-aware**: the gateway
-  route for an app is dropped the moment its registry entry loses `custom_domain`
-  + `port` (see `Mjolnir.Gateway.Routes.desired_specs/2`), and `Registry.put`
-  builds a *fresh* `Entry` from the attrs it is given — so a naive put that omits
-  `release_snapshot`/`service_vm_id`/`url`/`port` would silently strip the app's
-  routing. Every write here therefore reads the current entry, merges the change,
-  and writes back the full attr set.
+  `Mjolnir.API.Router`. An edit writes no row that it read: a deploy or an adoption
+  may have replaced it since. `Mjolnir.Deploy.Registry.set_domain/4` changes the
+  row as it is at the write, and only for an actor who may change it then. The row
+  read here serves the 404 that comes before the apex check.
 
   ## Apex validation
 
@@ -40,7 +37,8 @@ defmodule Mjolnir.API.Domains do
   @typedoc "Injectable effect seam; defaults capture the real modules."
   @type ops :: %{
           registry_get: (String.t() -> {:ok, Registry.Entry.t()} | {:error, :not_found}),
-          registry_put: (String.t(), map() -> {:ok, Registry.Entry.t()} | {:error, term()}),
+          registry_set_domain: (String.t(), String.t() | nil, atom(), map() | nil ->
+                                  {:ok, Registry.Entry.t()} | {:error, term()}),
           registry_list: (-> [Registry.Entry.t()]),
           reconcile: (-> any()),
           apexes: (-> [String.t()] | {:ok, [String.t()]} | {:error, :gateway_config_unreadable}),
@@ -54,13 +52,13 @@ defmodule Mjolnir.API.Domains do
   @doc """
   Set (or change) an app's custom domain.
 
-  Reads the current registry entry, validates the fqdn's apex is configured,
-  merges `custom_domain: fqdn` in, writes the full attr set back, and triggers a
-  gateway reconcile.
+  Validates the fqdn, has the registry change the row for `opts[:actor]`, and
+  triggers a gateway reconcile. A call without `:actor` raises.
 
   Returns:
     - `{:ok, %{app, fqdn, backend, apex_registered: true, cert_present}}`
-    - `{:error, :not_found}` — no deployed app by that name
+    - `{:error, :not_found}` — no deployed app by that name, or at the write not
+      one that the actor may change
     - `{:error, :invalid_fqdn}`
     - `{:error, :host_reserved}`
     - `{:error, :gateway_config_unreadable}`
@@ -69,24 +67,24 @@ defmodule Mjolnir.API.Domains do
   """
   @spec set_domain(String.t(), String.t(), keyword()) ::
           {:ok, map()} | {:error, term()}
-  def set_domain(app_name, fqdn, opts \\ []) when is_binary(app_name) and is_binary(fqdn) do
+  def set_domain(app_name, fqdn, opts) when is_binary(app_name) and is_binary(fqdn) do
+    actor = Keyword.fetch!(opts, :actor)
     ops = merged_ops(opts)
 
     with :ok <- Mjolnir.Gateway.Names.check(fqdn) do
       ops = share_check(ops)
 
       with {:ok, apexes} <- load_apexes(ops) do
-        commit_domain(app_name, fqdn, apexes, ops)
+        commit_domain(app_name, fqdn, apexes, actor, ops)
       end
     end
   end
 
-  defp commit_domain(app_name, fqdn, apexes, ops) do
+  defp commit_domain(app_name, fqdn, apexes, actor, ops) do
     with :ok <- reserved?(fqdn, ops),
-         {:ok, entry} <- ops.registry_get.(app_name),
+         {:ok, _entry} <- ops.registry_get.(app_name),
          {:ok, {_sub, _apex}} <- validate_apex(fqdn, apexes),
-         {:ok, updated} <-
-           ops.registry_put.(app_name, merge_attrs(entry, %{custom_domain: fqdn})) do
+         {:ok, updated} <- ops.registry_set_domain.(app_name, fqdn, :set_domain, actor) do
       ops.reconcile.()
 
       {:ok,
@@ -119,17 +117,18 @@ defmodule Mjolnir.API.Domains do
   end
 
   @doc """
-  Clear an app's custom domain (merge-aware) and reconcile.
+  Clear an app's custom domain, for `opts[:actor]`, and reconcile.
 
-  Returns `{:ok, %{app, removed: true}}` or `{:error, :not_found}`.
+  Returns `{:ok, %{app, removed: true}}`, `{:error, :not_found}` or
+  `{:error, {:registry_failed, reason}}`. A call without `:actor` raises.
   """
   @spec remove_domain(String.t(), keyword()) :: {:ok, map()} | {:error, term()}
-  def remove_domain(app_name, opts \\ []) when is_binary(app_name) do
+  def remove_domain(app_name, opts) when is_binary(app_name) do
+    actor = Keyword.fetch!(opts, :actor)
     ops = merged_ops(opts)
 
-    with {:ok, entry} <- ops.registry_get.(app_name),
-         {:ok, _updated} <-
-           ops.registry_put.(app_name, merge_attrs(entry, %{custom_domain: nil})) do
+    with {:ok, _entry} <- ops.registry_get.(app_name),
+         {:ok, _updated} <- ops.registry_set_domain.(app_name, nil, :remove_domain, actor) do
       ops.reconcile.()
       {:ok, %{app: app_name, removed: true}}
     else
@@ -254,22 +253,6 @@ defmodule Mjolnir.API.Domains do
   defp http01_ready?("", _ops), do: nil
   defp http01_ready?(fqdn, ops), do: ops.http01_ready.(fqdn)
 
-  # Rebuild the full settable attr set from the current entry, then apply the
-  # override. Every Registry.Entry field the reconciler/route generator relies on
-  # must be re-supplied or Registry.put wipes it.
-  defp merge_attrs(%Registry.Entry{} = e, override) do
-    %{
-      release_snapshot: e.release_snapshot,
-      service_vm_id: e.service_vm_id,
-      url: e.url,
-      port: e.port,
-      custom_domain: e.custom_domain,
-      owner_id: e.owner_id,
-      stateful: e.stateful
-    }
-    |> Map.merge(override)
-  end
-
   # Backend for the just-written entry (used in the set_domain response). Unlike
   # list_apps this does not gate on VM liveness — the caller just set the domain
   # and wants to see the intended backend.
@@ -290,12 +273,17 @@ defmodule Mjolnir.API.Domains do
   defp running_set(%MapSet{} = set), do: set
   defp running_set(list) when is_list(list), do: MapSet.new(list)
 
-  defp merged_ops(opts), do: Map.merge(default_ops(), Map.new(Keyword.get(opts, :ops, [])))
+  # The process's own map lets a test reach the edit that a request makes.
+  defp merged_ops(opts) do
+    default_ops()
+    |> Map.merge(Process.get(:mjolnir_domain_ops) || %{})
+    |> Map.merge(Map.new(Keyword.get(opts, :ops, [])))
+  end
 
   defp default_ops do
     %{
       registry_get: &Registry.get/1,
-      registry_put: &Registry.put/2,
+      registry_set_domain: &Registry.set_domain/4,
       registry_list: &Registry.list/0,
       reconcile: &Mjolnir.Gateway.RouteReconciler.trigger/0,
       apexes: &Mjolnir.Gateway.Config.apex_suffixes/0,

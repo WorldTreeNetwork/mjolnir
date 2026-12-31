@@ -5,6 +5,7 @@ defmodule Mjolnir.API.DomainsTest do
   alias Mjolnir.Deploy.Registry.Entry
 
   @apexes ["identikey.io", "vm.worldtree.network"]
+  @actor %{user_id: "alice"}
 
   defp entry(attrs) do
     struct(
@@ -36,8 +37,8 @@ defmodule Mjolnir.API.DomainsTest do
           e -> {:ok, e}
         end
       end,
-      registry_put: fn app, attrs ->
-        e = struct(Entry, Map.merge(%{app_name: app, updated_at: 2}, attrs))
+      registry_set_domain: fn app, domain, _action, @actor ->
+        e = %{Agent.get(agent, &Map.fetch!(&1, app)) | custom_domain: domain, updated_at: 2}
         Agent.update(agent, &Map.put(&1, app, e))
         {:ok, e}
       end,
@@ -59,11 +60,11 @@ defmodule Mjolnir.API.DomainsTest do
   end
 
   describe "set_domain/3" do
-    test "merges custom_domain in, preserving the rest of the entry", %{agent: agent} do
+    test "sets custom_domain, preserving the rest of the entry", %{agent: agent} do
       ops = fake_ops(agent, cert: true)
 
       assert {:ok, res} =
-               Domains.set_domain("zine", "zine.identikey.io", ops: ops)
+               Domains.set_domain("zine", "zine.identikey.io", actor: @actor, ops: ops)
 
       assert res == %{
                app: "zine",
@@ -73,7 +74,7 @@ defmodule Mjolnir.API.DomainsTest do
                cert_present: true
              }
 
-      # The other fields survived the merge-aware put.
+      # The other fields survived.
       {:ok, e} = ops.registry_get.("zine")
       assert e.custom_domain == "zine.identikey.io"
       assert e.release_snapshot == "deploy-rel1"
@@ -86,7 +87,7 @@ defmodule Mjolnir.API.DomainsTest do
       ops = fake_ops(agent, [])
 
       assert {:error, {:apex_not_registered, "zine.example.com", @apexes}} =
-               Domains.set_domain("zine", "zine.example.com", ops: ops)
+               Domains.set_domain("zine", "zine.example.com", actor: @actor, ops: ops)
 
       {:ok, e} = ops.registry_get.("zine")
       assert e.custom_domain == nil
@@ -95,16 +96,19 @@ defmodule Mjolnir.API.DomainsTest do
 
     test "404s for an unknown app", %{agent: agent} do
       ops = fake_ops(agent, [])
-      assert {:error, :not_found} = Domains.set_domain("nope", "nope.identikey.io", ops: ops)
+
+      assert {:error, :not_found} =
+               Domains.set_domain("nope", "nope.identikey.io", actor: @actor, ops: ops)
     end
   end
 
   describe "remove_domain/2" do
-    test "clears custom_domain (merge-aware) and reconciles", %{agent: agent} do
+    test "clears custom_domain and reconciles", %{agent: agent} do
       Agent.update(agent, &Map.put(&1, "zine", entry(%{custom_domain: "zine.identikey.io"})))
       ops = fake_ops(agent, [])
 
-      assert {:ok, %{app: "zine", removed: true}} = Domains.remove_domain("zine", ops: ops)
+      assert {:ok, %{app: "zine", removed: true}} =
+               Domains.remove_domain("zine", actor: @actor, ops: ops)
 
       {:ok, e} = ops.registry_get.("zine")
       assert e.custom_domain == nil
@@ -114,7 +118,7 @@ defmodule Mjolnir.API.DomainsTest do
 
     test "404s for an unknown app", %{agent: agent} do
       ops = fake_ops(agent, [])
-      assert {:error, :not_found} = Domains.remove_domain("nope", ops: ops)
+      assert {:error, :not_found} = Domains.remove_domain("nope", actor: @actor, ops: ops)
     end
   end
 

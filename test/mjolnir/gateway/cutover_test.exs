@@ -1854,6 +1854,7 @@ defmodule Mjolnir.Gateway.CutoverTest do
 
     assert {:error, :not_found} =
              Mjolnir.API.Domains.set_domain("missing", "app.example.com",
+               actor: %{user_id: "alice"},
                ops: [check_opts: [runner: domain_runner, routes_enabled: true]]
              )
 
@@ -1861,6 +1862,7 @@ defmodule Mjolnir.Gateway.CutoverTest do
 
     assert {:error, :invalid_fqdn} =
              Mjolnir.API.Domains.set_domain("missing", "NOT A HOST",
+               actor: %{user_id: "alice"},
                ops: [check_opts: [runner: domain_runner, routes_enabled: true]]
              )
 
