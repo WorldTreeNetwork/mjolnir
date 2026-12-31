@@ -559,12 +559,25 @@ that cannot be issued does not affect the others. The gateway is the
 only judge of its configuration: the controller reads apexes from
 `mjolnir-gateway config check` and validates generated routes with it
 before publishing them. A deploy that replaces a VM behind a custom
-domain stops the previous VM only after the gateway reports, through
-`applied-config`, that it applied the new route. Otherwise both VMs keep
+domain stops the previous VM only after the gateway reports that it
+applied the new route. Otherwise both VMs keep
 running and the deploy names the previous one. See
 [`docs/decisions/0024-gateway-apex-certs.md`](decisions/0024-gateway-apex-certs.md);
 living spec [`gateway-certs`](../openspec/specs/gateway-certs/spec.md)
 (`add-gateway-apex-certs` folded 2026-12-29).
+
+The gateway reports over a read-only unix socket,
+`/run/mjolnir-gateway/serving.sock`. It answers what it serves and which
+reload loaded it, and the controller believes only a process in the
+gateway unit's control group. The controller compares the digest in that
+answer with a fresh `config check`. It asks again just before a stop, and
+that second answer can only keep the previous VM. It writes nothing when
+the gateway already serves the routes. The file `applied-config` is read
+only as a fallback: when no socket exists, or when
+`MJOLNIR_GATEWAY_SERVING_QUERY=off`. See
+[`docs/decisions/0025-controller-asks-running-gateway.md`](decisions/0025-controller-asks-running-gateway.md);
+living spec [`gateway-serving-query`](../openspec/specs/gateway-serving-query/spec.md)
+(`add-gateway-serving-query` folded 2026-12-31).
 
 ---
 

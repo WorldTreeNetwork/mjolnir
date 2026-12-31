@@ -10,7 +10,7 @@ controller now asks the gateway process over a read-only unix socket.
 
 This extends [ADR 0024](0024-gateway-apex-certs.md). The full argument, with
 the rejected alternatives, is decisions D1 to D16 of the
-[design](../../openspec/changes/add-gateway-serving-query/design.md).
+[design](../../openspec/changes/archive/2026-12-31-add-gateway-serving-query/design.md).
 
 ## The socket
 
@@ -139,4 +139,10 @@ Both halves were built from `980bce60`. The gateway (sha256
 live since 23:15 UTC and the controller since 23:21 UTC, on `auto`. The first
 passes were confirmed as `unchanged`. A redeploy that replaces a VM, with the
 veto asked, has not been run in production yet
-([record](../../openspec/changes/add-gateway-serving-query/reviews/2026-12-29-rollout.md)).
+([record](../../openspec/changes/archive/2026-12-31-add-gateway-serving-query/reviews/2026-12-29-rollout.md)).
+
+**Amended 2026-12-31 (fold).** The redeploy that the paragraph above calls
+missing was made on 2026-12-31: `identikey-website`, confirmed by `socket`,
+previous VM stopped. A VM kept because a reload was made to fail has not been
+tried on production. Living spec:
+[`gateway-serving-query`](../../openspec/specs/gateway-serving-query/spec.md).

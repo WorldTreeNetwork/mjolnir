@@ -1,6 +1,8 @@
 # add-gateway-serving-query
 
-> **ACTIVE BUILD**
+> **ACTIVE BUILD, FOLDED 2026-12-31** into living spec [`gateway-serving-query`](../../../specs/gateway-serving-query/spec.md); archived here.
+>
+> Fold reconciliation. The text below is the original proposal. Live on production since 2026-12-29: gateway and controller from `980bce60`, setting `auto`. The test redeploy of rollout step 2 was made on 2026-12-31 (`identikey-website`, confirmed by socket, previous VM stopped). A VM kept because a reload was made to fail was not tried on production.
 
 The campaign grant on `mjolnir-08hs` ("ok orchestrate the restructuring", Duke, 2026-12-29) covers this node. The contract review accepted it in round 5 (`reviews/2026-12-29-advise-5.md`), and the orchestrator set ACTIVE BUILD on 2026-12-29. The owner granted production deploys for this epic on 2026-12-29 ("deploy each change once it's accepted & tested"); the `ASK` boxes in `tasks.md` are answered by that grant.
 

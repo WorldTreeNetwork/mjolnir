@@ -20,7 +20,7 @@ Words. **A** is the previous VM of a deploy, **B** the new one. **Fact n** is a 
 
 ## D1. A domain edit changes the row as it is, for whoever may change it then
 
-The rule was found sound in review 3 of `add-gateway-serving-query` (`../add-gateway-serving-query/reviews/2026-12-29-advise-3.md`, "Checked and sound", fourth point), with four conditions. They are steps 1, 2, 3 and 6 below. Advise round 1 of this change confirms that the rule closes the stale edit for one unambiguous app key; step 4 is for the key that is not (steer 8).
+The rule was found sound in review 3 of `add-gateway-serving-query` (`../archive/2026-12-31-add-gateway-serving-query/reviews/2026-12-29-advise-3.md`, "Checked and sound", fourth point), with four conditions. They are steps 1, 2, 3 and 6 below. Advise round 1 of this change confirms that the rule closes the stale edit for one unambiguous app key; step 4 is for the key that is not (steer 8).
 
 **The race on `main` (reachable).** A domain edit runs in the API request's process. It reads the app's row (`api/domains.ex:86`, `130`), and later writes a complete row built from seven fields of what it read, the VM id among them (`domains.ex:88–89`, `131–132`, `260–271`), through `Registry.put/2`. It takes no lock. The router authorises against a row it read still earlier and discards (`api/authz.ex:117–135`, `api/router.ex:1722–1725`, `1770–1771`).
 

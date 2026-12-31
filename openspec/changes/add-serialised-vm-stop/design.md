@@ -37,7 +37,7 @@ Everything else this text says of reporting is description and best effort: when
 
 Advise round 1 tried the argument first: claims C1 to C5 hold, and C6 was broken as an exhaustive proof by a registry that had skipped a row at its start. C6 is rewritten below and claims what holds (second text, 2026-12-31).
 
-**The schedule the earlier reviews gave** (`../add-gateway-serving-query/reviews/2026-12-29-advise-1.md`, must-fix 1). H is the app's name.
+**The schedule the earlier reviews gave** (`../archive/2026-12-31-add-gateway-serving-query/reviews/2026-12-29-advise-1.md`, must-fix 1). H is the app's name.
 
 1. A deploy replaces A with B. Its publication is confirmed: H is served at B.
 2. A second deploy replaces B with C. Its registry write names C (`deploy/runtime.ex:433–443`, `501`). Its publication has written the generated file and its reload is held just before the gateway swaps tables.
@@ -558,7 +558,7 @@ The tests against the real gateway need the hooked binary (`cargo test --no-run`
 
 ## Answers to what the draft owed
 
-"Review n" is `../add-gateway-serving-query/reviews/2026-12-29-advise-n.md`.
+"Review n" is `../archive/2026-12-31-add-gateway-serving-query/reviews/2026-12-29-advise-n.md`.
 
 | Owed | Answer |
 |---|---|
