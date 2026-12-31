@@ -3,8 +3,8 @@ defmodule Mjolnir.Gateway.VetoDeployTest do
   The question before the stop, in a whole redeploy: tasks C3 and C5d, and the
   lines of C5a and C5f that end in a deploy.
 
-  A is replaced by B and the gateway confirms it. A is a process that the real
-  `Mjolnir.VM.stop_if/2` stops, or does not.
+  A is replaced by B and the gateway confirms it. A is a process that
+  `Mjolnir.Deploy.Stop` asks to stop, or does not.
   """
 
   use ExUnit.Case, async: false
@@ -35,13 +35,13 @@ defmodule Mjolnir.Gateway.VetoDeployTest do
     assert_received {:run, run}
     assert run.a == :kept
     assert {:ok, %{route: "pending", route_detail: detail}} = run.result
-    assert detail =~ "the route is not confirmed; previous VM #{ctx.a} may still be running."
+    assert detail =~ "the route is confirmed; previous VM #{ctx.a} was not stopped (veto) and may"
     assert log =~ "veto kept the previous VM (#{word})"
     assert length(Regex.scan(~r/veto kept/, log)) == 1
     # It was the veto: the publication was confirmed.
     assert {:ok, :confirmed, _, [], {_, _, _, _}} = run.reply
     assert Sim.count(ctx.sim, :marker) == 0
-    assert Cutover.lock_free?(ctx.a)
+    assert Cutover.lock_freed?(ctx.a)
     run
   end
 
@@ -52,7 +52,7 @@ defmodule Mjolnir.Gateway.VetoDeployTest do
     assert {:ok, result} = run.result
     refute Map.has_key?(result, :route)
     refute log =~ "veto kept"
-    assert Cutover.lock_free?(ctx.a)
+    assert Cutover.lock_freed?(ctx.a)
     run
   end
 
@@ -104,9 +104,9 @@ defmodule Mjolnir.Gateway.VetoDeployTest do
         Registry.generation(ctx.registry, id)
       end
 
-      # `stop_if` asks from this process and A answers its state before this.
       run = Cutover.redeploy(ctx, ops: [generation: generation])
       assert run.a == :kept
+      assert {:ok, %{previous_vm_reason: "process"}} = run.result
       assert length(vetoes(ctx.sim)) == 1
     end
 
@@ -358,7 +358,7 @@ defmodule Mjolnir.Gateway.VetoDeployTest do
         assert [[_, word]] = Regex.scan(~r/veto kept the previous VM \((\w+)\)/, log)
         assert {label, word in words, word} == {label, true, word}
         refute log =~ "10.0.0.9"
-        assert Cutover.lock_free?(ctx.a)
+        assert Cutover.lock_freed?(ctx.a)
       end
 
       assert Sim.count(sim, :marker) == 0
@@ -375,7 +375,7 @@ defmodule Mjolnir.Gateway.VetoDeployTest do
 
       run = Cutover.redeploy(ctx)
       assert run.a == :kept
-      assert {:ok, %{route: "pending"}} = run.result
+      assert {:ok, %{route: "pending", previous_vm_reason: "count"}} = run.result
       assert length(vetoes(sim)) == 1
     end
 
@@ -391,7 +391,7 @@ defmodule Mjolnir.Gateway.VetoDeployTest do
 
       run = Cutover.redeploy(ctx, ops: [generation: generation])
       assert run.a == :kept
-      assert {:ok, %{route: "pending"}} = run.result
+      assert {:ok, %{route: "pending", previous_vm_reason: "process"}} = run.result
     end
   end
 
@@ -564,7 +564,7 @@ defmodule Mjolnir.Gateway.VetoDeployTest do
       assert Sim.count(sim, :reload) == 1
       assert run.a == :kept
       assert {:ok, %{route: "pending", route_detail: detail}} = run.result
-      assert detail =~ "the route is not confirmed; previous VM #{ctx.a}"
+      assert detail =~ "the route is confirmed; previous VM #{ctx.a} was not stopped (points)"
       assert Enum.any?(Sim.get(sim, :live).hosts, &(&1["fqdn"] == "j.example.com"))
     end
   end

@@ -8,6 +8,7 @@ defmodule Mjolnir.Gateway.ServingQueryTest do
   alias Mjolnir.Gateway.Routes
   alias Mjolnir.Gateway.Serving
   alias Mjolnir.Test.GatewayUnit
+  alias Mjolnir.Test.StandInStop
 
   @peer 4242
   @instance "ab" |> String.duplicate(16)
@@ -665,19 +666,8 @@ defmodule Mjolnir.Gateway.ServingQueryTest do
 
     merged = Map.merge(base, Map.new(extra))
 
-    Map.put_new(merged, :stop_if, fn id, fun ->
-      case merged.vm_state.(id) do
-        {:ok, state} ->
-          if fun.(state) == true do
-            Agent.update(agent, &[{:stop, id} | &1])
-            :ok
-          else
-            {:error, :not_confirmed}
-          end
-
-        _ ->
-          {:error, :not_found}
-      end
+    Map.put_new_lazy(merged, :lock, fn ->
+      StandInStop.lock(merged.vm_state, fn id -> Agent.update(agent, &[{:stop, id} | &1]) end)
     end)
   end
 

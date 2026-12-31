@@ -4,7 +4,7 @@ defmodule Mjolnir.Gateway.RegistryLoadDeployTest do
   (`add-registry-complete-load`, D4, "The deploy test"): task TL2.
 
   App H (`app`) is on VM A and is replaced by B, which the gateway confirms. A is a
-  process that the real `Mjolnir.VM.stop_if/2` stops, or does not.
+  process that `Mjolnir.Deploy.Stop` asks to stop, or does not.
   """
 
   use ExUnit.Case, async: false
@@ -57,8 +57,19 @@ defmodule Mjolnir.Gateway.RegistryLoadDeployTest do
     assert_received {:run, run}
     # The publication was confirmed, whatever became of A.
     assert {:ok, :confirmed, _, [], _} = run.reply
-    assert Cutover.lock_free?(ctx.a)
+    assert Cutover.lock_freed?(ctx.a)
     Map.merge(run, %{steps: steps(), log: log})
+  end
+
+  defp loads_less(ctx, before, left \\ 200) do
+    cond do
+      Process.whereis(ctx.registry) not in [nil, before] ->
+        Registry.generation(ctx.registry, ctx.a) == {:error, :incomplete_load}
+
+      left > 0 ->
+        Process.sleep(10)
+        loads_less(ctx, before, left - 1)
+    end
   end
 
   defp steps do
@@ -69,16 +80,21 @@ defmodule Mjolnir.Gateway.RegistryLoadDeployTest do
     end
   end
 
-  defp kept!(ctx, run) do
+  defp kept!(ctx, run, word) do
     assert run.a == :kept
     assert {:ok, %{route: "pending", route_detail: detail}} = run.result
 
     assert detail ==
-             "the route is not confirmed; previous VM #{ctx.a} may still be running. " <>
+             "the route is confirmed; previous VM #{ctx.a} was not stopped (#{word}) " <>
+               "and may still be running. " <>
                "Check that no route or app still uses it before mj kill #{ctx.a}. " <>
                "Until then both versions can run, including scheduled jobs against a shared database."
 
-    assert run.log =~ "Deploy.Runtime: app #{detail}"
+    a = ctx.a
+
+    assert {:ok, %{previous_vm: "kept", previous_vm_id: ^a, previous_vm_reason: ^word}} =
+             run.result
+
     refute run.log =~ "veto kept"
   end
 
@@ -105,7 +121,7 @@ defmodule Mjolnir.Gateway.RegistryLoadDeployTest do
 
       name = Cutover.reconciler!(ctx)
       run = redeploy(ctx, reconciler: name)
-      kept!(ctx, run)
+      kept!(ctx, run, "registry")
       assert run.steps == [:state, {:error, :incomplete_load}]
       refute Enum.any?(Sim.get(ctx.sim, :live).hosts, &(&1["fqdn"] == @j_domain))
 
@@ -123,7 +139,7 @@ defmodule Mjolnir.Gateway.RegistryLoadDeployTest do
     test "J's record loaded: A is kept because J names it, before any read", %{ctx: ctx} do
       refute restart!(ctx) =~ "load incomplete"
       run = redeploy(ctx)
-      kept!(ctx, run)
+      kept!(ctx, run, "named")
       assert run.steps == []
     end
   end
@@ -145,7 +161,7 @@ defmodule Mjolnir.Gateway.RegistryLoadDeployTest do
       File.write!(file(ctx, "unrelated"), "{}")
       assert restart!(ctx) =~ "load incomplete (1 skipped)"
       run = redeploy(ctx)
-      kept!(ctx, run)
+      kept!(ctx, run, "registry")
       assert run.steps == [:state, {:error, :incomplete_load}]
     end
 
@@ -153,7 +169,7 @@ defmodule Mjolnir.Gateway.RegistryLoadDeployTest do
       assert restart!(ctx, ls: fn _ -> {:error, :enoent} end) =~ "load incomplete (0 skipped)"
       Cutover.seed!(ctx, "app", ctx.a, Cutover.domain())
       run = redeploy(ctx)
-      kept!(ctx, run)
+      kept!(ctx, run, "registry")
       assert run.steps == [:state, {:error, :incomplete_load}]
     end
 
@@ -161,7 +177,7 @@ defmodule Mjolnir.Gateway.RegistryLoadDeployTest do
     test "the registry restarted between the write and the read: no stop is sent", %{ctx: ctx} do
       restart!(ctx)
       run = redeploy(ctx, after_publish: fn -> refute restart!(ctx) =~ "load incomplete" end)
-      kept!(ctx, run)
+      kept!(ctx, run, "count")
       assert [:state, {:ok, %{count: 0}}] = run.steps
     end
 
@@ -170,8 +186,12 @@ defmodule Mjolnir.Gateway.RegistryLoadDeployTest do
 
       read = fn id ->
         answer = Registry.generation(ctx.registry, id)
+        # Its supervisor starts it again. The decision runs in a process of its own,
+        # where the test's cannot be stopped by the function above.
         File.write!(file(ctx, "unrelated"), "{}")
-        assert restart!(ctx) =~ "load incomplete (1 skipped)"
+        before = Process.whereis(ctx.registry)
+        GenServer.stop(ctx.registry)
+        assert loads_less(ctx, before)
         answer
       end
 

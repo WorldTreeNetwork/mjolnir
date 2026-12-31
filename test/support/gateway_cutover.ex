@@ -1,6 +1,6 @@
 defmodule Mjolnir.Test.StandInVm do
   @moduledoc """
-  A process that `Mjolnir.VM.get/1` and `Mjolnir.VM.stop_if/2` take for a VM.
+  A process that `Mjolnir.VM.get/1` and `Mjolnir.Deploy.Stop` take for a VM.
 
   `on_state` runs inside the state read, so between that read and the decision.
   Like a real VM it outlives `Mjolnir.VMRegistry`.
@@ -8,7 +8,8 @@ defmodule Mjolnir.Test.StandInVm do
   A stop request is answered by the clause of `Mjolnir.VM` itself. `now` is the
   clock it is judged by, when it is not the node's. `on_stop_by` runs before the
   clause and `on_terminate` at the end of an accepted stop. `:block` as a message
-  holds the process until it gets `:release`.
+  holds the process until it gets `:release`. `whole` is the state it answers with,
+  when that is more than a state and an address.
   """
   use GenServer
 
@@ -34,7 +35,8 @@ defmodule Mjolnir.Test.StandInVm do
     # Once: the deploy reads the state of the previous VM one time.
     if vm.on_state, do: vm.on_state.()
     net = if vm.ip, do: %{guest_ip: vm.ip}
-    {:reply, %{state: vm.state, net_config: net}, %{vm | on_state: nil}}
+    state = vm[:whole] || %{state: vm.state, net_config: net}
+    {:reply, state, %{vm | on_state: nil}}
   end
 
   def handle_call({:stop_by, expiry}, from, vm) do
@@ -80,7 +82,7 @@ defmodule Mjolnir.Test.GatewayCutover do
   @moduledoc """
   One redeploy that replaces VM A by VM B, for real as far as this machine can:
   `Deploy.Runtime`, the deploy registry, `RouteReconciler`, `Publisher`,
-  `Serving` and `Mjolnir.VM.stop_if/2` are the shipped ones. The gateway is a
+  `Serving` and `Mjolnir.Deploy.Stop` are the shipped ones. The gateway is a
   `Mjolnir.Test.GatewaySim`, or whatever `render:` and `ops:` put in its place.
   """
 
@@ -256,6 +258,18 @@ defmodule Mjolnir.Test.GatewayCutover do
       end
 
     %{result: result, reply: reply, a: if(Process.alive?(ctx.vm_a), do: :kept, else: :stopped)}
+  end
+
+  @doc """
+  The lock on the VM is free, or comes free: a deploy has its result before the
+  process that decided has let go of the lock.
+  """
+  def lock_freed?(vm, left \\ 200) do
+    cond do
+      lock_free?(vm) -> true
+      left == 0 -> false
+      true -> Process.sleep(10) && lock_freed?(vm, left - 1)
+    end
   end
 
   @doc "Nobody holds the lock on the VM."

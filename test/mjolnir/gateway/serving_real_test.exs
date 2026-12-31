@@ -317,7 +317,130 @@ defmodule Mjolnir.Gateway.ServingRealTest do
       assert Enum.any?(body["hosts"], &(&1["fqdn"] == "j.example.com"))
       assert run.a == :kept
       assert {:ok, %{route: "pending", route_detail: detail}} = run.result
-      assert detail =~ "the route is not confirmed; previous VM #{ctx.a}"
+      assert detail =~ "the route is confirmed; previous VM #{ctx.a} was not stopped (points)"
+    end
+  end
+
+  # ── The stop of the previous VM ───────────────────────────────────────────
+
+  describe "add-serialised-vm-stop, TB8" do
+    @to_a Sim.route("j.example.com", "10.0.0.1:9")
+
+    # A is live, and its row names it.
+    defp on_a(opts \\ []) do
+      dir = Binary.files!(Sim.domain("example.com") <> Keyword.get(opts, :config, ""))
+      ctx = Cutover.start!()
+      gw = Binary.start!(dir, gate: true)
+      Cutover.seed!(ctx, "app", ctx.a, @domain)
+      name = Cutover.reconciler!(ctx, render: Binary.render(gw))
+      assert {:ok, :confirmed, _, [], {:socket, _, _, _}} = RouteReconciler.publish(name)
+      {ctx, gw, name}
+    end
+
+    defp kept_by!(run, ctx, word) do
+      assert run.a == :kept
+      a = ctx.a
+
+      assert {:ok,
+              %{
+                route: "pending",
+                previous_vm: "kept",
+                previous_vm_id: ^a,
+                previous_vm_reason: ^word
+              }} = run.result
+    end
+
+    test "a socket and an unchanged confirmation stop A" do
+      {ctx, gw, _} = on_a()
+      run = redeploy(ctx, gw)
+      assert {:ok, :confirmed, _, [], {:socket, _, _, _}} = run.reply
+      assert run.a == :stopped
+      refute Map.has_key?(elem(run.result, 1), :route)
+
+      # B is published before its deploy, while the row still names A.
+      {ctx, gw, name} = on_a()
+      Cutover.seed!(ctx, "app", ctx.b, @domain)
+      assert {:ok, :confirmed, _, [], {:socket, _, _, _}} = RouteReconciler.publish(name)
+      Cutover.seed!(ctx, "app", ctx.a, @domain)
+      run = redeploy(ctx, gw, reconciler: name)
+      assert {:ok, :confirmed, _, [], {:unchanged, _, _, _}} = run.reply
+      assert run.a == :stopped
+      refute Map.has_key?(elem(run.result, 1), :route)
+    end
+
+    test "a drop-in to A: `points` when the check has it, `veto` when it is live only" do
+      {ctx, gw, _} = on_a()
+      hand = Path.join(gw.dir, "gateway.d/hand.toml")
+      File.write!(hand, @to_a)
+      kept_by!(redeploy(ctx, gw), ctx, "points")
+
+      {ctx, gw, _} = on_a()
+      hand = Path.join(gw.dir, "gateway.d/hand.toml")
+
+      later = fn ->
+        File.write!(hand, @to_a)
+        Binary.load!(gw)
+      end
+
+      kept_by!(redeploy(ctx, gw, after_publish: later), ctx, "veto")
+    end
+
+    test "a reload held at `reload:built` when the question is asked: `veto`" do
+      {ctx, gw, _} = on_a()
+
+      later = fn ->
+        Binary.hold(gw, "reload:built")
+        Binary.hangup(gw)
+        Binary.await_held("reload:built")
+      end
+
+      run = redeploy(ctx, gw, after_publish: later)
+      Binary.release(gw)
+      kept_by!(run, ctx, "veto")
+    end
+
+    # TB5, its first case. Wrong: the decision without the samples of the base file.
+    test "an install that has read an older base file: `base`, and A serves again" do
+      {ctx, gw, _} = on_a(config: @to_a)
+      toml = Path.join(gw.dir, "gateway.toml")
+      test = self()
+
+      install =
+        spawn_link(fn ->
+          result =
+            Mjolnir.Gateway.Certs.ensure("u.example.com",
+              cert: File.read!(Path.join(gw.dir, "static.crt")),
+              key: File.read!(Path.join(gw.dir, "static.key")),
+              domain: false,
+              gateway_toml_path: toml,
+              certs_dir: Path.join(gw.dir, "certs"),
+              validate_pair: fn _, _ -> :ok end,
+              cert_covers: fn _, _ -> :ok end,
+              chown: fn _, _, _ -> :ok end,
+              check: fn _ -> :ok end,
+              reload: fn -> Binary.hangup(gw) end,
+              after_read: fn ->
+                send(test, :install_read)
+                receive(do: (:release -> :ok))
+              end
+            )
+
+          send(test, {:installed, result})
+        end)
+
+      assert_receive :install_read, 5_000
+      File.write!(toml, String.replace(File.read!(toml), @to_a, ""))
+      kept_by!(redeploy(ctx, gw), ctx, "base")
+
+      to_a? = fn ->
+        Enum.any?(Binary.answer(gw)["applied"]["hosts"], &(&1["fqdn"] == "j.example.com"))
+      end
+
+      refute to_a?.()
+      send(install, :release)
+      assert_receive {:installed, {:ok, :installed}}, 5_000
+      Binary.eventually(to_a?)
+      assert Process.alive?(ctx.vm_a)
     end
   end
 
@@ -455,7 +578,7 @@ defmodule Mjolnir.Gateway.ServingRealTest do
 
         assert run.a == :kept
         assert {:ok, %{route: "pending", route_detail: detail}} = run.result
-        assert detail =~ "previous VM #{ctx.a} may still be running"
+        assert detail =~ "previous VM #{ctx.a} was not stopped (points) and may still be running"
       end
 
       # The answer has the port, and was accepted.

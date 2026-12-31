@@ -100,16 +100,11 @@ defmodule Mjolnir.Gateway.PathSplitTest do
       publish: fn ->
         {:ok, :confirmed, check_body(), [], {:socket, @instance, 3, @digest}}
       end,
-      stop_if: fn id, fun ->
-        state = %{state: :running, net_config: %{guest_ip: "10.0.0.1"}}
-
-        if fun.(state) do
-          Agent.update(stops, &[id | &1])
-          :ok
-        else
-          {:error, :not_confirmed}
-        end
-      end,
+      lock:
+        Mjolnir.Test.StandInStop.lock(
+          fn _ -> {:ok, %{net_config: %{guest_ip: "10.0.0.1"}}} end,
+          fn id -> Agent.update(stops, &[id | &1]) end
+        ),
       serving: fn
         :lstat -> :socket
         {:request, _} -> {:ok, Jason.encode!(live(3, [ours()])) <> "\n", @peer}
@@ -254,16 +249,11 @@ defmodule Mjolnir.Gateway.PathSplitTest do
       publish: fn -> published end,
       serving: serving,
       unit_pids: fn -> {:ok, [@peer]} end,
-      stop_if: fn id, fun ->
-        state = %{state: :running, net_config: %{guest_ip: "10.0.0.1"}}
-
-        if fun.(state) do
-          Agent.update(stops, &[id | &1])
-          :ok
-        else
-          {:error, :not_confirmed}
-        end
-      end
+      lock:
+        Mjolnir.Test.StandInStop.lock(
+          fn _ -> {:ok, %{net_config: %{guest_ip: "10.0.0.1"}}} end,
+          fn id -> Agent.update(stops, &[id | &1]) end
+        )
     }
 
     result = start_app(ops)

@@ -1,11 +1,9 @@
 defmodule Mjolnir.Gateway.VetoTest do
   @moduledoc """
-  D9. The veto only keeps a VM. The byte comparison allows the added
-  `finish_routed` clause, the one conjunct in `maybe_stop`, the
-  `publish_route` clause that keeps the term, the veto helpers, and the hunks
-  of `remove-elixir-gateway-parser` that ask typed rows, in their places.
-  Everything else in the stop files matches 87eec25f, and `vm.ex` does with the hunks
-  of `add-serialised-vm-stop`. The router is that of
+  D9. The veto only keeps a VM. `deploy/runtime.ex` is that of 87eec25f with the
+  veto, the hunks of `remove-elixir-gateway-parser` that ask typed rows, and Q1 to Q5
+  of `add-serialised-vm-stop`, each in its place; `vm.ex` with W1 to W3 of the last;
+  and `deploy/vm_lock.ex` as it was. The router is that of
   87eec25f with the four hunks of `add-one-certificate-store` and the two actors
   of `add-domain-edit-on-current-row` in their places, and the deploy registry with
   the hunks of the second, and after them those of `add-registry-complete-load`, in
@@ -17,48 +15,55 @@ defmodule Mjolnir.Gateway.VetoTest do
 
   alias Mjolnir.Deploy.Registry
   alias Mjolnir.Deploy.Runtime
+  alias Mjolnir.Test.GatewayCutover, as: Cutover
+  alias Mjolnir.Test.StandInStop
 
   @peer 4242
   @instance String.duplicate("ab", 16)
   @digest String.duplicate("cd", 32)
   @domain "app.worldtree.network"
 
-  test "stop files match 87eec25f outside the veto hunks" do
-    {out, 0} = System.cmd("git", ["show", "87eec25f:lib/mjolnir/deploy/vm_lock.ex"])
-    assert File.read!("lib/mjolnir/deploy/vm_lock.ex") == out
+  test "the lock of a VM is that of 87eec25f" do
+    {old, 0} = System.cmd("git", ["show", "87eec25f:lib/mjolnir/deploy/vm_lock.ex"])
+    assert File.read!("lib/mjolnir/deploy/vm_lock.ex") == old
+  end
 
+  # `add-serialised-vm-stop`, D8. First the hunks that the file had before that change,
+  # the whole veto among them, and then Q1 to Q5.
+  test "the deploy runtime is 87eec25f with its hunks in their places" do
     {old, 0} = System.cmd("git", ["show", "87eec25f:lib/mjolnir/deploy/runtime.ex"])
     new = File.read!("lib/mjolnir/deploy/runtime.ex")
 
-    assert new =~ "serves_new_only?(body, domain, new_ip, prev_ip, port) and\n"
-    assert new =~ "serving_veto?(ops, evidence, domain, new_ip, prev_ip, port) and\n"
-    assert new =~ "generation_holds?(ops, prev, report)"
-    assert new =~ "maybe_stop(ops, app_name, report, domain, new_vm_id, port, body, :inference)"
-    assert new =~ "if domain in omitted do"
-
-    stripped =
-      new
-      |> String.replace(evidence_clause(), "", global: false)
-      |> String.replace(", evidence) do", ") do", global: false)
-      |> String.replace(
-        "maybe_stop(ops, app_name, report, domain, new_vm_id, port, body, :inference)",
-        "maybe_stop(ops, app_name, report, domain, new_vm_id, port, body)",
-        global: false
-      )
-      |> String.replace(
-        "              serving_veto?(ops, evidence, domain, new_ip, prev_ip, port) and\n",
-        ""
-      )
-      |> String.replace(publish_clause(), "")
-      |> strip_helpers()
-
-    permitted =
-      Enum.reduce(row_hunks(), old, fn {deployed, now}, text ->
+    before =
+      Enum.reduce(row_hunks(), permitted(old, veto_hunks()), fn {deployed, now}, text ->
         assert length(String.split(text, deployed)) == 2, "not one place:\n#{deployed}"
         String.replace(text, deployed, now)
       end)
 
-    assert stripped == permitted
+    permitted = permitted(before, stop_hunks())
+    assert new == permitted
+
+    note = "    ops = Map.put(ops, :note, Mjolnir.Gateway.BaseFile.activity())\n\n"
+    publish = "    fun = Map.get(ops, :publish, &Mjolnir.Gateway.RouteReconciler.publish/0)\n"
+
+    # The VM whose secrets did not unlock.
+    unlocked = "            _ = ops.stop.(vm_id)\n"
+
+    for {what, other} <- [
+          moved: new |> String.replace(note, "") |> String.replace(publish, note <> publish),
+          repeated: String.replace(new, note, note <> note),
+          surroundings:
+            String.replace(new, "        if domain in omitted do\n", "        if false do\n",
+              global: false
+            ),
+          # Held: what the veto asks, and what is stopped when a VM does not come up.
+          operand: String.replace(new, "points_to: prev_ip]", "points_to: new_ip]"),
+          left_running: String.replace(new, unlocked, ""),
+          longer: new <> "\n"
+        ] do
+      assert other != new, "#{what}: nothing was changed"
+      refute other == permitted, "#{what}"
+    end
   end
 
   # `add-serialised-vm-stop`, D8.
@@ -71,6 +76,7 @@ defmodule Mjolnir.Gateway.VetoTest do
     {_, clause, _, _} = Enum.find(vm_hunks(), &(elem(&1, 1) =~ "{:stop_by, expiry}"))
     before = "  # Runs the vsock round-trip OFF the GenServer (mjolnir-8ie).\n"
     exact = "    case Registry.lookup(Mjolnir.VMRegistry, vm_id) do\n      [] ->\n"
+    {_, _, after_stop, stop_if} = Enum.find(vm_hunks(), &(elem(&1, 3) =~ "def stop_if"))
 
     for {what, other} <- [
           moved: new |> String.replace(clause, "") |> String.replace(before, clause <> before),
@@ -88,6 +94,8 @@ defmodule Mjolnir.Gateway.VetoTest do
               "  # Persistent secrets and restart_policy: :never cannot go dormant\n",
               ""
             ),
+          # The stop by a state read, still there.
+          unremoved: String.replace(new, after_stop, stop_if <> after_stop),
           # `registered/1` without its second lookup.
           exact_only: String.replace(new, exact, exact <> "        [] ->\n"),
           longer: new <> "\n"
@@ -231,7 +239,7 @@ defmodule Mjolnir.Gateway.VetoTest do
       ops = prepare(serving)
       assert {:ok, %{route: "pending"}} = start_app(ops)
       assert stops(ops) == []
-      assert lock_free?("vm-a")
+      assert Cutover.lock_freed?("vm-a")
     end
   end
 
@@ -251,7 +259,7 @@ defmodule Mjolnir.Gateway.VetoTest do
 
     assert {:ok, %{route: "pending"}} = start_app(ops)
     assert stops(ops) == []
-    assert lock_free?("vm-a")
+    assert Cutover.lock_freed?("vm-a")
   end
 
   test "port zero and a scoped address count as pointing at the previous VM" do
@@ -399,24 +407,440 @@ defmodule Mjolnir.Gateway.VetoTest do
     end
   end
 
-  defp lock_free?(vm) do
-    key = {Mjolnir.VmId.storage_id(vm), self()}
-    got = :global.set_lock(key, [node()], 0)
-    if got, do: :global.del_lock(key)
-    got
+  # The veto and what it is asked with, as `permitted/2` takes them.
+  defp veto_hunks do
+    [
+      # The clause that keeps the evidence.
+      {~S'''
+           case publish_route(ops) do
+       ''',
+       ~S'''
+             {:confirmed, body, omitted, evidence} when is_list(omitted) ->
+               if domain in omitted do
+                 source = conflict(ops, app_name, domain, new_vm_id, port, body)
+                 keep_previous(ops, app_name, report, new_vm_id, source)
+               else
+                 maybe_stop(ops, app_name, report, domain, new_vm_id, port, body, evidence)
+               end
+
+       ''',
+       ~S'''
+             {:confirmed, body, omitted} ->
+       ''', ""},
+      {"          maybe_stop(ops, app_name, report, domain, new_vm_id, port, body",
+       ", :inference",
+       ~S'''
+       )
+       ''', ""},
+      {"  defp maybe_stop(ops, app_name, report, domain, new_vm_id, port, body", ", evidence",
+       ~S'''
+       ) do
+       ''', ""},
+      # The veto's line.
+      {~S'''
+                     serves_new_only?(body, domain, new_ip, prev_ip, port) and
+       ''',
+       ~S'''
+                     serving_veto?(ops, evidence, domain, new_ip, prev_ip, port) and
+       ''',
+       ~S'''
+                     generation_holds?(ops, prev, report)
+       ''', ""},
+      # The veto.
+      {~S'''
+               end)
+           end
+         end
+
+       ''',
+       ~S'''
+         # D9. Asked only for a socket or unchanged confirmation. Any other outcome
+         # is false, and the function never raises: stop_if only catches exits.
+         defp serving_veto?(_ops, :inference, _domain, _new_ip, _prev_ip, _port), do: true
+
+         defp serving_veto?(ops, {kind, instance, generation, digest}, domain, new_ip, prev_ip, port)
+              when kind in [:socket, :unchanged] and is_binary(instance) and is_integer(generation) and
+                     is_binary(digest) do
+           if Mjolnir.Gateway.Serving.query_mode(gateway_query_opts(ops)) == :off do
+             true
+           else
+             try do
+               case Mjolnir.Gateway.Serving.ask(
+                      [served_alone: {domain, new_ip, port}, points_to: prev_ip],
+                      serving_ask_opts(ops, %{instance: instance, generation: generation, digest: digest})
+                    ) do
+                 {:ok, %{head: head, answers: answers}} ->
+                   case veto_word(head, answers, instance, generation, digest) do
+                     :ok ->
+                       true
+
+                     word ->
+                       Logger.warning("Deploy.Runtime: veto kept the previous VM (#{word})")
+                       false
+                   end
+
+                 :absent ->
+                   Logger.warning("Deploy.Runtime: veto kept the previous VM (absent)")
+                   false
+
+                 {:unavailable, word} when is_binary(word) ->
+                   Logger.warning("Deploy.Runtime: veto kept the previous VM (#{safe_word(word)})")
+                   false
+
+                 _ ->
+                   Logger.warning("Deploy.Runtime: veto kept the previous VM (internal)")
+                   false
+               end
+             catch
+               kind, reason ->
+                 _ = {kind, reason}
+                 Logger.warning("Deploy.Runtime: veto kept the previous VM (internal)")
+                 false
+             end
+           end
+         end
+
+         # A term that is there and cannot be read is not a result without a term.
+         defp serving_veto?(_ops, _evidence, _domain, _new_ip, _prev_ip, _port) do
+           Logger.warning("Deploy.Runtime: veto kept the previous VM (internal)")
+           false
+         end
+
+         defp gateway_query_opts(ops) do
+           case Map.fetch(ops, :gateway_serving_query) do
+             {:ok, value} -> [gateway_serving_query: value]
+             :error -> []
+           end
+         end
+
+         defp veto_word(head, answers, instance, generation, digest) do
+           cond do
+             head.started != head.finished -> "busy"
+             head.rejected != nil -> "refused"
+             head.instance != instance -> "instance"
+             head.generation < generation -> "generation"
+             head.generation == generation and head.digest != digest -> "digest"
+             answers[:served_alone] != true -> "served"
+             answers[:points_to] != false -> "points"
+             true -> :ok
+           end
+         end
+
+         defp safe_word(word) do
+           if Mjolnir.Gateway.Serving.log_word?(word), do: word, else: "internal"
+         end
+
+         defp serving_ask_opts(ops, previous) do
+           opts = [deadline_ms: 1_000, previous: previous]
+
+           Enum.reduce([:serving, :unit_pids, :socket, :gateway_serving_query], opts, fn key, acc ->
+             case Map.fetch(ops, key) do
+               {:ok, value} -> Keyword.put(acc, key, value)
+               :error -> acc
+             end
+           end)
+         end
+
+       ''',
+       ~S'''
+         # The file that also declares the name, when the confirmed body shows one.
+       ''', ""},
+      {~S'''
+             case fun.() do
+       ''',
+       ~S'''
+               {:ok, :confirmed, body, omitted, evidence}
+               when is_map(body) and is_list(omitted) and is_tuple(evidence) ->
+                 {:confirmed, body, omitted, evidence}
+
+       ''',
+       ~S'''
+               {:ok, :confirmed, body, omitted} when is_map(body) and is_list(omitted) ->
+       ''', ""}
+    ]
   end
 
-  defp evidence_clause do
-    """
-          {:confirmed, body, omitted, evidence} when is_list(omitted) ->
-            if domain in omitted do
-              source = conflict(ops, app_name, domain, new_vm_id, port, body)
-              keep_previous(ops, app_name, report, new_vm_id, source)
-            else
-              maybe_stop(ops, app_name, report, domain, new_vm_id, port, body, evidence)
-            end
+  # Q1 to Q5 of `add-serialised-vm-stop`.
+  defp stop_hunks do
+    [
+      # Q1.
+      {~S'''
+         defp finish_routed(ops, app_name, report, domain, new_vm_id, port) do
+       ''',
+       ~S'''
+           ops = Map.put(ops, :note, Mjolnir.Gateway.BaseFile.activity())
 
-    """
+       ''',
+       ~S'''
+           case publish_route(ops) do
+       ''', ""},
+      {"          keep_previous(ops, app_name, report, new_vm_id, ",
+       ~S["omitted", domain, source)],
+       ~S'''
+
+               else
+                 maybe_stop(ops, app_name, report, domain, new_vm_id, port, body, evidence)
+       ''', "source)"},
+      {"          keep_previous(ops, app_name, report, new_vm_id, ",
+       ~S["omitted", domain, source)],
+       ~S'''
+
+               else
+                 maybe_stop(ops, app_name, report, domain, new_vm_id, port, body, :inference)
+       ''', "source)"},
+      {String.trim_trailing(
+         ~S'''
+               _ ->
+                 keep_previous(ops, app_name, report, new_vm_id
+         ''',
+         "\n"
+       ), ~S[, "route", domain)],
+       String.trim_trailing(
+         ~S'''
+
+             end
+           end
+
+           defp stop_displaced
+         ''',
+         "\n"
+       ), ")"},
+      # Q2.
+      {String.trim_trailing(
+         ~S'''
+               not is_binary(new_ip) ->
+                 keep_previous(ops, app_name, report, new_vm_id
+         ''',
+         "\n"
+       ), ~S[, "target", domain)], "\n", ")"},
+      {"        keep_previous(ops, app_name, report, new_vm_id, ", ~S["served", domain, source)],
+       String.trim_trailing(
+         ~S'''
+
+
+               # Nothing was displaced.
+         ''',
+         "\n"
+       ), "source)"},
+      {String.trim_trailing(
+         ~S'''
+               report.named ->
+                 keep_previous(ops, app_name, report, new_vm_id
+         ''',
+         "\n"
+       ), ~S[, "named", domain)],
+       ~S'''
+
+
+             true ->
+       ''', ")"},
+      {~S'''
+             true ->
+       ''',
+       ~S'''
+               # The worker reads the address of the previous VM and asks each question of it.
+               decision = %{
+                 vm_id: prev,
+                 address: &state_ip/1,
+                 body: body,
+                 serves: fn prev_ip -> serves_new_only?(body, domain, new_ip, prev_ip, port) end,
+                 veto: fn prev_ip ->
+                   serving_veto?(ops, evidence, domain, new_ip, prev_ip, port)
+                 end,
+                 generation: Map.get(ops, :generation, &Mjolnir.Deploy.Registry.generation/1),
+                 displaced: %{count: report.count, epoch: report.epoch},
+                 note: ops.note
+               }
+
+               case Mjolnir.Deploy.Stop.previous(Map.merge(decision, Map.take(ops, [:at, :now, :lock]))) do
+                 :stopped ->
+                   Mjolnir.Deploy.Stop.journal(app_name, prev, :stopped)
+                   :confirmed
+
+                 result ->
+                   incomplete(app_name, prev, result, domain, nil)
+               end
+       ''',
+       String.trim_trailing(
+         ~S'''
+             end
+           end
+
+           # D9.
+         ''',
+         "\n"
+       ),
+       ~S'''
+               Mjolnir.Deploy.VmLock.transact(prev, fn ->
+                 # The count is read last: reading the state can block, and an app
+                 # may be given this VM in the meantime.
+                 decide = fn state ->
+                   prev_ip = state_ip(state)
+
+                   is_binary(prev_ip) and
+                     serves_new_only?(body, domain, new_ip, prev_ip, port) and
+                     serving_veto?(ops, evidence, domain, new_ip, prev_ip, port) and
+                     generation_holds?(ops, prev, report)
+                 end
+
+                 case stop_bound(ops, prev, decide) do
+                   :ok -> :confirmed
+                   _ -> keep_previous(ops, app_name, report, new_vm_id)
+                 end
+               end)
+       '''},
+      # Q3.
+      {~S'''
+             _ -> nil
+           end
+         end
+
+       ''', "", "  defp serves_new_only?(",
+       ~S'''
+         defp generation_holds?(ops, prev, report) do
+           read = Map.get(ops, :generation, &Mjolnir.Deploy.Registry.generation/1)
+
+           try do
+             case read.(prev) do
+               {:ok, %{count: count, epoch: epoch}} ->
+                 count == report.count and epoch == report.epoch
+
+               _ ->
+                 false
+             end
+           catch
+             _, _ -> false
+           end
+         end
+
+       '''},
+      {~S'''
+         defp state_ip(_), do: nil
+
+       ''', "", "  defp normalize_ip(ip) when",
+       ~S'''
+         # One pid: the fun sees that process's state, and only that pid is stopped.
+         defp stop_bound(ops, vm_id, fun) do
+           stop_if = Map.get(ops, :stop_if, &Mjolnir.VM.stop_if/2)
+           stop_if.(vm_id, fun)
+         end
+
+       '''},
+      # Q4.
+      {~S'''
+         defp normalize_ip(_), do: nil
+
+       ''',
+       ~S'''
+         # Kept before a worker was started. Nothing is said of a previous VM when the
+         # write displaced none, or this same one.
+         defp keep_previous(_ops, app_name, report, new_vm_id, word, domain, source \\ nil) do
+           id = previous_id(report)
+
+           if is_nil(id) or same_vm?(id, new_vm_id) do
+             :pending
+           else
+             incomplete(app_name, id, {:kept, word}, domain, source)
+           end
+         end
+
+         defp incomplete(app_name, id, result, domain, source) do
+           Mjolnir.Deploy.Stop.journal(app_name, id, result)
+           {:pending, id, result, unconfirmed_line(id, result, domain, source)}
+         end
+
+         defp unconfirmed_line(id, result, domain, source) do
+           check = "Check that no route or app still uses it before mj kill #{id}."
+
+           line =
+             case result do
+               {:kept, word} ->
+                 "#{kept_line(id, word, domain)} #{check} " <>
+                   "Until then both versions can run, including scheduled jobs against a shared database."
+
+               {:unknown, word} ->
+                 "the route is confirmed; a stop may have been sent to previous VM #{id}, and it " <>
+                   "was not seen to end cleanly (#{word}). It may have ended, may be ending or may " <>
+                   "still be running: see mj info #{id}. #{check}"
+             end
+
+           if source, do: line <> " A conflicting declaration is in #{source}.", else: line
+         end
+
+         defp kept_line(id, "route", _domain),
+           do: "the route is not confirmed; previous VM #{id} may still be running."
+
+         defp kept_line(id, word, domain) when word in ~w(omitted target served) do
+           "the publication is confirmed, but #{domain} is not verified at the new VM; " <>
+             "previous VM #{id} may still be running."
+         end
+
+         defp kept_line(id, word, _domain) do
+           "the route is confirmed; previous VM #{id} was not stopped (#{word}) " <>
+             "and may still be running."
+         end
+
+       ''', "  defp same_vm?(a, b)",
+       ~S'''
+         defp keep_previous(_ops, app_name, report, new_vm_id, source \\ nil) do
+           case previous_id(report) do
+             id when is_binary(id) ->
+               if same_vm?(id, new_vm_id) do
+                 :pending
+               else
+                 line = unconfirmed_line(id, source)
+                 Logger.warning("Deploy.Runtime: #{app_name} #{line}")
+                 {:pending, id, line}
+               end
+
+             _ ->
+               :pending
+           end
+         end
+
+         defp unconfirmed_line(id, source) do
+           line =
+             "the route is not confirmed; previous VM #{id} may still be running. " <>
+               "Check that no route or app still uses it before mj kill #{id}. " <>
+               "Until then both versions can run, including scheduled jobs against a shared database."
+
+           if is_binary(source) and source != "" do
+             line <> " A conflicting declaration is in #{source}."
+           else
+             line
+           end
+         end
+
+       '''},
+      # Q5.
+      {~S'''
+             :exit, _ -> :pending
+           end
+         end
+
+       ''',
+       ~S'''
+         defp route_fields(result, {:pending, id, {kind, word}, line}) do
+           Map.merge(result, %{
+             route: "pending",
+             route_detail: line,
+             previous_vm: Atom.to_string(kind),
+             previous_vm_id: id,
+             previous_vm_reason: word
+           })
+         end
+
+       ''',
+       ~S'''
+         defp route_fields(result, :pending) do
+       ''',
+       ~S'''
+         defp route_fields(result, {:pending, _id, line}) do
+           Map.merge(result, %{route: "pending", route_detail: line})
+         end
+
+       '''}
+    ]
   end
 
   # What stood there in 87eec25f, and what asks the rows of `Hosts` now.
@@ -489,23 +913,6 @@ defmodule Mjolnir.Gateway.VetoTest do
     ]
   end
 
-  defp strip_helpers(source) do
-    start = "  # D9. Asked only for a socket or unchanged confirmation."
-    finish = "  # The file that also declares the name, when the confirmed body shows one.\n"
-    [head, rest] = String.split(source, start, parts: 2)
-    [_helpers, tail] = String.split(rest, finish, parts: 2)
-    head <> finish <> tail
-  end
-
-  defp publish_clause do
-    """
-            {:ok, :confirmed, body, omitted, evidence}
-            when is_map(body) and is_list(omitted) and is_tuple(evidence) ->
-              {:confirmed, body, omitted, evidence}
-
-    """
-  end
-
   defp start_deploy_registry! do
     dir = Path.join(System.tmp_dir!(), "veto-#{Mjolnir.VmId.generate()}")
     File.mkdir_p!(dir)
@@ -564,19 +971,8 @@ defmodule Mjolnir.Gateway.VetoTest do
 
     merged = Map.merge(base, Map.new(extra))
 
-    Map.put_new(merged, :stop_if, fn id, fun ->
-      case merged.vm_state.(id) do
-        {:ok, state} ->
-          if fun.(state) == true do
-            Agent.update(agent, &[{:stop, id} | &1])
-            :ok
-          else
-            {:error, :not_confirmed}
-          end
-
-        _ ->
-          {:error, :not_found}
-      end
+    Map.put_new_lazy(merged, :lock, fn ->
+      StandInStop.lock(merged.vm_state, fn id -> Agent.update(agent, &[{:stop, id} | &1]) end)
     end)
   end
 
@@ -631,6 +1027,63 @@ defmodule Mjolnir.Gateway.VetoTest do
   # As `router_hunks/0`: W2 and W3 of `add-serialised-vm-stop`, D8.
   defp vm_hunks do
     [
+      # W1, the removal of `stop_if/2`.
+      {~S'''
+             [] ->
+               {:error, :not_found}
+           end
+         end
+
+       ''', "",
+       ~S'''
+         @doc """
+         Create a named snapshot of a running VM's filesystem.
+       ''',
+       ~S'''
+         @doc """
+         Stop the one process `vm_id` resolves to, when `fun` returns true for its state.
+
+         The pid is resolved once and the state is read from that pid. A process that
+         is gone, replaced, or not running is left alone. A failed or timed-out stop
+         is not followed by an id-based force kill.
+         """
+         @spec stop_if(vm_id(), (t() -> boolean())) :: :ok | {:error, term()}
+         def stop_if(vm_id, fun) when is_function(fun, 1) do
+           case registered(vm_id) do
+             [{pid, _}] ->
+               timeout = Application.get_env(:mjolnir, :vm_stop_timeout_ms, 10_000)
+
+               try do
+                 state = GenServer.call(pid, :get_state, timeout)
+
+                 still =
+                   same_process?(vm_id, pid) and match?(%{state: :running}, state) and
+                     fun.(state) == true
+
+                 if still and same_process?(vm_id, pid) do
+                   GenServer.stop(pid, :normal, timeout)
+                   :ok
+                 else
+                   {:error, :not_confirmed}
+                 end
+               catch
+                 :exit, _ -> {:error, :not_confirmed}
+               end
+
+             [] ->
+               {:error, :not_found}
+           end
+         rescue
+           # Registry.lookup raises while the registry itself is restarting. The VM
+           # can outlive it, so this is "unknown", like any other failed read.
+           ArgumentError -> {:error, :not_confirmed}
+         end
+
+         defp same_process?(vm_id, pid) do
+           match?([{^pid, _}], registered(vm_id))
+         end
+
+       '''},
       # W2, the lookup.
       {~S'''
              [] ->

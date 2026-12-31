@@ -104,6 +104,71 @@ defmodule Mjolnir.Gateway.CutoverPathsTest do
     "the generated file has an older id" => {2, 1, 1, 0}
   }
 
+  # The word that a kept VM is reported with, for the condition of its row.
+  @words Map.new(
+           [
+             {"route",
+              [
+                "no reload is delivered",
+                "the reconciler is not running",
+                "the reconciler exits",
+                "the reply is later than the caller waits",
+                "the files are refused before the write",
+                "one route of a check has no endpoint",
+                "the files are refused by the reload",
+                "a file is saved after the load",
+                "the generated file has an older id",
+                "the last check ends after the deadline",
+                "a host of the last check is incomplete"
+              ]},
+             {"omitted",
+              [
+                "another file has the domain",
+                "the domain is under no apex",
+                "a unix route has the domain",
+                "another route of the domain appears with the reload"
+              ]},
+             {"target", ["B is not registered", "B's address is not known"]},
+             {"served", ["B has another address", "B has another port"]},
+             {"named",
+              [
+                "a configured extra names A",
+                "a configured extra names an app on A",
+                "another app is on A"
+              ]},
+             {"process",
+              [
+                "A is not registered",
+                "A is replaced while it answers",
+                "the VM registry is down at the first look",
+                "the VM registry goes down while A answers",
+                "the VM registry restarts after the question",
+                "A is replaced after the count was read"
+              ]},
+             {"state", ["A is not running", "A's address is not known"]},
+             {"points",
+              [
+                "another name routes to A on another port",
+                "another name routes to A's mapped address",
+                "an unrelated route to a mapped address with a scope",
+                "an unrelated route to port 0",
+                "an unrelated route to an address with a scope",
+                "a route to the address A has, not the one it would be given"
+              ]},
+             {"count",
+              [
+                "another app adopts A while the deploy waits",
+                "A is adopted and given back",
+                "a domain is given to A and moved away",
+                "another app takes A while its state is read",
+                "the count has moved",
+                "the registry has restarted",
+                "the count cannot be read"
+              ]}
+           ]
+           |> Enum.flat_map(fn {word, labels} -> for label <- labels, do: {label, word} end)
+         )
+
   for {row, label, outcome} <- @table do
     test "row #{row}: #{label}" do
       expected = unquote(Macro.escape(outcome))
@@ -114,6 +179,8 @@ defmodule Mjolnir.Gateway.CutoverPathsTest do
       assert outcome(socket) == expected
       assert outcome(absent) == expected
       assert outcome(off) == expected
+      word = Map.get(@words, unquote(label))
+      assert {word(socket), word(absent), word(off)} == {word, word, word}
 
       # The deploy says the same on each path, and the same names are left out.
       assert socket.said == off.said
@@ -162,7 +229,10 @@ defmodule Mjolnir.Gateway.CutoverPathsTest do
 
       assert {:ok, %{service_vm_id: b, route: "pending", route_detail: detail}} = run.result
       assert b == ctx.b
-      assert detail =~ ctx.a
+
+      assert detail =~
+               "the route is confirmed; previous VM #{ctx.a} was not stopped (untyped) and"
+
       refute detail =~ "conflicting declaration"
       assert run.a == :kept
       assert File.read!(ctx.sim.path) =~ "10.0.0.2:3000"
@@ -198,6 +268,7 @@ defmodule Mjolnir.Gateway.CutoverPathsTest do
   test "each case with a count of its own is in the table" do
     labels = for {_, label, _} <- @table, do: label
     assert Map.keys(@counts) -- labels == []
+    assert Map.keys(@words) -- labels == []
   end
 
   # T1, the one intended difference.
@@ -276,7 +347,7 @@ defmodule Mjolnir.Gateway.CutoverPathsTest do
     if label == "the reply is later than the caller waits", do: Process.sleep(200)
     Supervisor.restart_child(Mjolnir.Supervisor, Mjolnir.VMRegistry)
     Application.delete_env(:mjolnir, :gateway_extra_domains)
-    assert Cutover.lock_free?(ctx.a)
+    assert Cutover.lock_freed?(ctx.a)
 
     events = Sim.events(ctx.sim)
 
@@ -308,9 +379,10 @@ defmodule Mjolnir.Gateway.CutoverPathsTest do
 
   defp outcome(%{run: %{a: a, result: result}}) do
     case result do
-      {:ok, %{route: "pending", route_detail: detail}} ->
+      {:ok, %{route: "pending", route_detail: detail} = result} ->
         assert a == :kept
-        assert detail =~ "the route is not confirmed; previous VM"
+        assert %{previous_vm: "kept", previous_vm_id: id, previous_vm_reason: word} = result
+        assert detail =~ said_of(word, id)
 
         case Regex.run(~r/A conflicting declaration is in (\S+)\.$/, detail) do
           [_, source] -> {:kept, source}
@@ -327,8 +399,26 @@ defmodule Mjolnir.Gateway.CutoverPathsTest do
     end
   end
 
+  defp said_of("route", id),
+    do: "the route is not confirmed; previous VM #{id} may still be running."
+
+  defp said_of(word, id) when word in ~w(omitted target served) do
+    "the publication is confirmed, but app.example.com is not verified at the new VM; " <>
+      "previous VM #{id} may still be running."
+  end
+
+  defp said_of(word, id) do
+    "the route is confirmed; previous VM #{id} was not stopped (#{word}) and may still be " <>
+      "running."
+  end
+
+  defp word(%{run: %{result: {:ok, result}}}), do: Map.get(result, :previous_vm_reason)
+  defp word(_), do: nil
+
+  # Without the line of the decision, which another process writes in its own time.
   defp said(log, ctx) do
     for [line] <- Regex.scan(~r/Deploy\.Runtime: .*$/m, log),
+        not (line =~ "app previous VM"),
         do: line |> String.replace(ctx.a, "A") |> String.replace(ctx.b, "B")
   end
 
@@ -431,12 +521,15 @@ defmodule Mjolnir.Gateway.CutoverPathsTest do
 
   defp replace_a(ctx) do
     GenServer.call(ctx.vm_a, :unregister)
-    replacement(ctx)
+    {:ok, _} = StandInVm.start(ctx.a, Cutover.ip_a())
   end
 
-  defp replacement(ctx) do
-    {:ok, pid} = StandInVm.start(ctx.a, Cutover.ip_a())
-    on_exit(fn -> Process.exit(pid, :kill) end)
+  # The count is read outside the test process, which alone may ask for this.
+  defp replacement_ends(ctx) do
+    on_exit(fn ->
+      for {pid, _} <- Elixir.Registry.lookup(Mjolnir.VMRegistry, ctx.a),
+          do: Process.exit(pid, :kill)
+    end)
   end
 
   defp generation(ctx, change) do
@@ -671,6 +764,8 @@ defmodule Mjolnir.Gateway.CutoverPathsTest do
   end
 
   defp arrange("A is replaced after the count was read", ctx, _) do
+    replacement_ends(ctx)
+
     generation(ctx, fn read ->
       replace_a(ctx)
       read

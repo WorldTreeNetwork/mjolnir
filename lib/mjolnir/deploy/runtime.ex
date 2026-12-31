@@ -557,11 +557,13 @@ defmodule Mjolnir.Deploy.Runtime do
   end
 
   defp finish_routed(ops, app_name, report, domain, new_vm_id, port) do
+    ops = Map.put(ops, :note, Mjolnir.Gateway.BaseFile.activity())
+
     case publish_route(ops) do
       {:confirmed, body, omitted, evidence} when is_list(omitted) ->
         if domain in omitted do
           source = conflict(ops, app_name, domain, new_vm_id, port, body)
-          keep_previous(ops, app_name, report, new_vm_id, source)
+          keep_previous(ops, app_name, report, new_vm_id, "omitted", domain, source)
         else
           maybe_stop(ops, app_name, report, domain, new_vm_id, port, body, evidence)
         end
@@ -569,13 +571,13 @@ defmodule Mjolnir.Deploy.Runtime do
       {:confirmed, body, omitted} ->
         if domain in omitted do
           source = conflict(ops, app_name, domain, new_vm_id, port, body)
-          keep_previous(ops, app_name, report, new_vm_id, source)
+          keep_previous(ops, app_name, report, new_vm_id, "omitted", domain, source)
         else
           maybe_stop(ops, app_name, report, domain, new_vm_id, port, body, :inference)
         end
 
       _ ->
-        keep_previous(ops, app_name, report, new_vm_id)
+        keep_previous(ops, app_name, report, new_vm_id, "route", domain)
     end
   end
 
@@ -589,14 +591,14 @@ defmodule Mjolnir.Deploy.Runtime do
 
     cond do
       not is_binary(new_ip) ->
-        keep_previous(ops, app_name, report, new_vm_id)
+        keep_previous(ops, app_name, report, new_vm_id, "target", domain)
 
       not Mjolnir.Gateway.Hosts.served_alone?(
         Mjolnir.Gateway.Hosts.from_check(body),
         {domain, new_ip, port}
       ) ->
         source = conflict(ops, app_name, domain, new_vm_id, port, body)
-        keep_previous(ops, app_name, report, new_vm_id, source)
+        keep_previous(ops, app_name, report, new_vm_id, "served", domain, source)
 
       # Nothing was displaced. On a redeploy of the same VM the new row itself
       # names the VM, so this comes before `named`.
@@ -604,26 +606,31 @@ defmodule Mjolnir.Deploy.Runtime do
         :confirmed
 
       report.named ->
-        keep_previous(ops, app_name, report, new_vm_id)
+        keep_previous(ops, app_name, report, new_vm_id, "named", domain)
 
       true ->
-        Mjolnir.Deploy.VmLock.transact(prev, fn ->
-          # The count is read last: reading the state can block, and an app
-          # may be given this VM in the meantime.
-          decide = fn state ->
-            prev_ip = state_ip(state)
+        # The worker reads the address of the previous VM and asks each question of it.
+        decision = %{
+          vm_id: prev,
+          address: &state_ip/1,
+          body: body,
+          serves: fn prev_ip -> serves_new_only?(body, domain, new_ip, prev_ip, port) end,
+          veto: fn prev_ip ->
+            serving_veto?(ops, evidence, domain, new_ip, prev_ip, port)
+          end,
+          generation: Map.get(ops, :generation, &Mjolnir.Deploy.Registry.generation/1),
+          displaced: %{count: report.count, epoch: report.epoch},
+          note: ops.note
+        }
 
-            is_binary(prev_ip) and
-              serves_new_only?(body, domain, new_ip, prev_ip, port) and
-              serving_veto?(ops, evidence, domain, new_ip, prev_ip, port) and
-              generation_holds?(ops, prev, report)
-          end
+        case Mjolnir.Deploy.Stop.previous(Map.merge(decision, Map.take(ops, [:at, :now, :lock]))) do
+          :stopped ->
+            Mjolnir.Deploy.Stop.journal(app_name, prev, :stopped)
+            :confirmed
 
-          case stop_bound(ops, prev, decide) do
-            :ok -> :confirmed
-            _ -> keep_previous(ops, app_name, report, new_vm_id)
-          end
-        end)
+          result ->
+            incomplete(app_name, prev, result, domain, nil)
+        end
     end
   end
 
@@ -729,22 +736,6 @@ defmodule Mjolnir.Deploy.Runtime do
     end
   end
 
-  defp generation_holds?(ops, prev, report) do
-    read = Map.get(ops, :generation, &Mjolnir.Deploy.Registry.generation/1)
-
-    try do
-      case read.(prev) do
-        {:ok, %{count: count, epoch: epoch}} ->
-          count == report.count and epoch == report.epoch
-
-        _ ->
-          false
-      end
-    catch
-      _, _ -> false
-    end
-  end
-
   defp serves_new_only?(body, domain, new_ip, prev_ip, port) do
     hosts = Mjolnir.Gateway.Hosts.from_check(body)
 
@@ -770,42 +761,55 @@ defmodule Mjolnir.Deploy.Runtime do
   defp state_ip(%{net_config: %{guest_ip: ip}}), do: normalize_ip(ip)
   defp state_ip(_), do: nil
 
-  # One pid: the fun sees that process's state, and only that pid is stopped.
-  defp stop_bound(ops, vm_id, fun) do
-    stop_if = Map.get(ops, :stop_if, &Mjolnir.VM.stop_if/2)
-    stop_if.(vm_id, fun)
-  end
-
   defp normalize_ip(ip) when is_binary(ip), do: Mjolnir.Gateway.Hosts.address_text(ip)
   defp normalize_ip(_), do: nil
 
-  defp keep_previous(_ops, app_name, report, new_vm_id, source \\ nil) do
-    case previous_id(report) do
-      id when is_binary(id) ->
-        if same_vm?(id, new_vm_id) do
-          :pending
-        else
-          line = unconfirmed_line(id, source)
-          Logger.warning("Deploy.Runtime: #{app_name} #{line}")
-          {:pending, id, line}
-        end
+  # Kept before a worker was started. Nothing is said of a previous VM when the
+  # write displaced none, or this same one.
+  defp keep_previous(_ops, app_name, report, new_vm_id, word, domain, source \\ nil) do
+    id = previous_id(report)
 
-      _ ->
-        :pending
+    if is_nil(id) or same_vm?(id, new_vm_id) do
+      :pending
+    else
+      incomplete(app_name, id, {:kept, word}, domain, source)
     end
   end
 
-  defp unconfirmed_line(id, source) do
-    line =
-      "the route is not confirmed; previous VM #{id} may still be running. " <>
-        "Check that no route or app still uses it before mj kill #{id}. " <>
-        "Until then both versions can run, including scheduled jobs against a shared database."
+  defp incomplete(app_name, id, result, domain, source) do
+    Mjolnir.Deploy.Stop.journal(app_name, id, result)
+    {:pending, id, result, unconfirmed_line(id, result, domain, source)}
+  end
 
-    if is_binary(source) and source != "" do
-      line <> " A conflicting declaration is in #{source}."
-    else
-      line
-    end
+  defp unconfirmed_line(id, result, domain, source) do
+    check = "Check that no route or app still uses it before mj kill #{id}."
+
+    line =
+      case result do
+        {:kept, word} ->
+          "#{kept_line(id, word, domain)} #{check} " <>
+            "Until then both versions can run, including scheduled jobs against a shared database."
+
+        {:unknown, word} ->
+          "the route is confirmed; a stop may have been sent to previous VM #{id}, and it " <>
+            "was not seen to end cleanly (#{word}). It may have ended, may be ending or may " <>
+            "still be running: see mj info #{id}. #{check}"
+      end
+
+    if source, do: line <> " A conflicting declaration is in #{source}.", else: line
+  end
+
+  defp kept_line(id, "route", _domain),
+    do: "the route is not confirmed; previous VM #{id} may still be running."
+
+  defp kept_line(id, word, domain) when word in ~w(omitted target served) do
+    "the publication is confirmed, but #{domain} is not verified at the new VM; " <>
+      "previous VM #{id} may still be running."
+  end
+
+  defp kept_line(id, word, _domain) do
+    "the route is confirmed; previous VM #{id} was not stopped (#{word}) " <>
+      "and may still be running."
   end
 
   defp same_vm?(a, b) when is_binary(a) and is_binary(b) do
@@ -858,8 +862,14 @@ defmodule Mjolnir.Deploy.Runtime do
     end
   end
 
-  defp route_fields(result, {:pending, _id, line}) do
-    Map.merge(result, %{route: "pending", route_detail: line})
+  defp route_fields(result, {:pending, id, {kind, word}, line}) do
+    Map.merge(result, %{
+      route: "pending",
+      route_detail: line,
+      previous_vm: Atom.to_string(kind),
+      previous_vm_id: id,
+      previous_vm_reason: word
+    })
   end
 
   defp route_fields(result, :pending) do

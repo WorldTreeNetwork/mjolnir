@@ -73,12 +73,23 @@ defmodule Mjolnir.Deploy.Orchestrator do
           resolve_guest: (map() -> {:ok, map() | nil} | {:error, term()})
         }
 
-  @typedoc "A successful deploy."
+  @typedoc """
+  A successful deploy. The five optional fields say that the cutover is not complete
+  and, when it displaced another VM, whether that VM was kept or its end is unknown,
+  with the one word of `Mjolnir.Deploy.Stop` or of the deploy.
+  """
   @type result :: %{
-          url: String.t(),
-          app_name: String.t(),
-          release_snapshot: String.t(),
-          service_vm_id: String.t()
+          required(:url) => String.t(),
+          required(:app_name) => String.t(),
+          required(:release_snapshot) => String.t(),
+          required(:service_vm_id) => String.t(),
+          optional(:route) => String.t(),
+          optional(:route_detail) => String.t(),
+          optional(:previous_vm) => String.t(),
+          optional(:previous_vm_id) => String.t(),
+          optional(:previous_vm_reason) => String.t(),
+          optional(:guest_kind) => String.t(),
+          optional(:guest_pin) => String.t()
         }
 
   @doc """
@@ -625,6 +636,9 @@ defmodule Mjolnir.Deploy.Orchestrator do
     result
     |> copy_field(svc, :route)
     |> copy_field(svc, :route_detail)
+    |> copy_field(svc, :previous_vm)
+    |> copy_field(svc, :previous_vm_id)
+    |> copy_field(svc, :previous_vm_reason)
   end
 
   defp copy_field(result, svc, key) do

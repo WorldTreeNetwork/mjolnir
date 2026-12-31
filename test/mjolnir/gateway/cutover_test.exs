@@ -27,6 +27,15 @@ defmodule Mjolnir.Gateway.CutoverStandIn do
 
   def handle_call(:get_state, _from, state), do: {:reply, state.snap, state}
 
+  # The VM's own clause.
+  def handle_call({:stop_by, _} = request, from, state) do
+    case Mjolnir.VM.handle_call(request, from, state.snap) do
+      {:noreply, _} -> {:noreply, state}
+      {:stop, reason, _} -> {:stop, reason, state}
+      {:reply, answer, _} -> {:reply, answer, state}
+    end
+  end
+
   def handle_call({:take, key}, _from, state) do
     {:ok, _} = Registry.register(Mjolnir.VMRegistry, key, nil)
     {:reply, :ok, state}
@@ -44,6 +53,7 @@ defmodule Mjolnir.Gateway.CutoverTest do
   alias Mjolnir.Gateway.Publisher
   alias Mjolnir.Gateway.RouteReconciler
   alias Mjolnir.Test.GatewaySim, as: Sim
+  alias Mjolnir.Test.StandInStop
 
   @plan %{start_command: "true", port: 3000}
   @domain "app.example.com"
@@ -944,7 +954,7 @@ defmodule Mjolnir.Gateway.CutoverTest do
 
     ops =
       ops(name,
-        stop_if: &Mjolnir.VM.stop_if/2,
+        lock: &Mjolnir.Deploy.VmLock.transact/2,
         publish: fn ->
           {:ok, :confirmed,
            hosts_body([
@@ -1009,7 +1019,7 @@ defmodule Mjolnir.Gateway.CutoverTest do
 
     ops =
       ops(name,
-        stop_if: &Mjolnir.VM.stop_if/2,
+        lock: &Mjolnir.Deploy.VmLock.transact/2,
         publish: fn -> {:ok, :confirmed, hosts_body([exact("10.0.0.2", 3000)])} end
       )
 
@@ -2480,19 +2490,8 @@ defmodule Mjolnir.Gateway.CutoverTest do
         end
       end)
 
-    Map.put_new(merged, :stop_if, fn id, fun ->
-      case merged.vm_state.(id) do
-        {:ok, state} ->
-          if fun.(state) == true do
-            Agent.update(agent, &[{:stop, id} | &1])
-            :ok
-          else
-            {:error, :not_confirmed}
-          end
-
-        _ ->
-          {:error, :not_found}
-      end
+    Map.put_new_lazy(merged, :lock, fn ->
+      StandInStop.lock(merged.vm_state, fn id -> Agent.update(agent, &[{:stop, id} | &1]) end)
     end)
   end
 
