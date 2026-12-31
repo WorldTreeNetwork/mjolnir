@@ -1,0 +1,262 @@
+## c1 14 True
+c1.1 count kept only: always a new reference | BA:106 | 114 {#, 0, 0} ≠ {#, 1, 0}
+c1.2 never a reference | BA:106 | 110 {ref, 0, 0} ≠ :unknown
+c1.3 killed holder not repaired | BA:38 | 46 {#, 2, 0} ≠ {#, 2, 1}
+c1.4 began not raised | BA:21 | 24 {#, 0, 0} ≠ {#, 1, 0}
+c1.5 finished only on a return | BA:30 | 35 {#, 3, 2} ≠ {#, 3, 3}
+c1.6 never finished | BA:21 | 25 {#, 1, 0} ≠ {#, 1, 1}
+c1.7 second reading of began not made | BA:66 | 77 {#, 0, 1} ≠ :unknown
+c1.8 finished read before both begans | BA:66 | 77 {#, 1, 0} ≠ :unknown
+c1.9 without reference: an error | BA:99 | 101 errors were found at the given arguments: | * 
+c1.10 without reference transact fails | BA:99 | 102 :unknown ≠ :done
+c1.11 counted outside the lock | BA:50 | 60 {#, 2, 1} ≠ {#, 1, 0}
+c1.12 finish takes began - stays | BA:21 | 24 {#, 1, 1} ≠ {#, 1, 0}
+c1.13 the lock dropped | BA:50 | 59 Expected truthy, got false  assert Process.ali
+c1.14 application does not count | BA:106 | 110 {ref, 0, 0} ≠ :unknown
+## c2 17 True
+V7a expiry not compared | deploy/vm_stop_request:39 | 40 {returned, nil, vm} ≠ {{:stop, :normal, #Mjolnir.VM<[id: "vm", state
+V7b less than | deploy/vm_stop_request:55 | 57 Expected truthy, got false  assert VM.in_time?
+V7c the negation dropped | deploy/vm_stop_request:34 | 35 {returned, :accepted, vm} ≠ {{:reply, {:refused, :expired}, #Mjolnir.VM<[i
+V7d operands exchanged | deploy/vm_stop_request:34 | 35 {returned, :accepted, vm} ≠ {{:reply, {:refused, :expired}, #Mjolnir.VM<[i
+V7e another unit of the clock | deploy/vm_stop_request:34 | 35 {returned, :accepted, vm} ≠ {{:reply, {:refused, :expired}, #Mjolnir.VM<[i
+V7f wall clock | deploy/vm_stop_request:34 | 35 {returned, :accepted, vm} ≠ {{:reply, {:refused, :expired}, #Mjolnir.VM<[i
+V8a state not compared | deploy/vm_stop_request:44 | 46 {returned, nil, vm} ≠ {{:stop, :normal, #Mjolnir.VM<[id: "vm", state
+V8b state before clock | deploy/vm_stop_request:51 | 52 {{:reply, {:refused, :expired}, _}, nil, _} ≠ {{:reply, {:refused, :not_running}, #Mjolnir.V
+V9 answer through the stop tuple | deploy/vm_stop_request:34 | 35 {returned, :accepted, vm} ≠ {{:stop, :normal, :accepted, #Mjolnir.VM<[id: 
+V9b no answer at all | deploy/vm_stop_request:34 | 35 {returned, :accepted, vm} ≠ {{:stop, :normal, #Mjolnir.VM<[id: "vm", state
+V11a accepted and going on | deploy/vm_stop_request:34 | 35 {returned, :accepted, vm} ≠ {{:reply, :accepted, #Mjolnir.VM<[id: "vm", st
+V11b accepted and an abnormal stop | deploy/vm_stop_request:34 | 36 {:stop, :shutdown, #Mjolnir.VM<[id: "vm", stat ≠ {:stop, :normal, #Mjolnir.VM<[id: "vm", state:
+V12a expired answered and a stop | deploy/vm_stop_request:39 | 41 {:stop, :normal, {:refused, :expired}, #Mjolni ≠ {:reply, {:refused, :expired}, #Mjolnir.VM<[id
+V12b not_running answered and a stop | deploy/vm_stop_request:44 | 47 {:stop, :normal, {:refused, :not_running}, #Mj ≠ {:reply, {:refused, :not_running}, #Mjolnir
+V10 W2 looks up the exact id only | deploy/vm_stop_request:107 | 116 nil ≠ #
+W2 canonical only | deploy/vm_stop_request:107 | 120 # ≠ #
+W2 nobody is an error | deploy/vm_stop_request:107 | 111 no case clause matching: | []
+## c3 61 True
+V1 state read by id a second time | ST:375 | 377 {:stopped, [:lock, :process, :state, :state, : ≠ {:stopped, [:lock, :process, :state | SD:452
+V5a VM.stop on a failed state read | ST:389 | 395 {:normal, {GenServer, :call, [#, :get_state, 5 | -
+V6 rescue dropped | ST:559 | 197 {:kept, "died"} ≠ {:kept, "process"} | -
+M2 lock after the state read | ST:375 | 377 {:stopped, [:process, :state, :lock, :process, ≠ {:stopped, [:lock, :proce | SD:452
+M4 step 6 removed | ST:375 | 377 {:stopped, [:lock, :process, :state, :process, ≠ {:stopped, [:lock, :process, :state, :process, | SD:452
+M4 step 7 before the count | ST:375 | 377 {:stopped, [:lock, :process, :state, :process, ≠ {:stopped, [:lock, :process, :state, :proce | VD:100
+step 2 state read has another limit | ST:1338 | 1341 {:kept, "deadline"} ≠ {:kept, "state"} | -
+word of an unreadable body | ST:439 | 197 {:kept, "served"} ≠ {:kept, "points"} | -
+M8 incomplete load a match | ST:513 | 525 {:stopped, [:lock, :process, :state, :process, ≠ {{:kept, "registry"}, | SD:452
+M9 idle at each sample | ST:483 | 490 :stopped ≠ {:kept, "base"} | SD:452
+step 8 stale before deadline | ST:565 | 583 {:kept, "stale"} ≠ {:kept, "deadline"} | SD:452
+V1b state read by id only | ST:389 | 392 {{:kept, "died"}, [:lock, :process, :state]} ≠ {{:kept, "state"}, [:lock, :process, :state]} | -
+V5b VM.stop after no answer | ST:697 | 140 Assertion failed, no matching message after 30 | SD:452
+V10 exact id only | ST:375 | 377 {:stopped, [:lock, :state, :address, :check, : ≠ {:stopped, [:lock, :process, :state, :process, | -
+M1d reported after the lock is free | ST:1119 | 1138 Assertion failed, no matching message after 10 | -
+M4 step 8 removed | ST:565 | 580 :stopped ≠ {:kept, "deadline"} | SD:452
+M4 t_e after the veto | ST:375 | 377 {:stopped, [:lock, :process, :state, :process, ≠ {:stopped, [:lock, :process, :state, :proce | -
+step 3 truthy passes | ST:439 | 197 :stopped ≠ {:kept, "served"} | -
+M8 count not compared | ST:513 | 525 {:stopped, [:lock, :process, :state, :process, ≠ {{:kept, "count"}, [:l | SD:785
+M8 incomplete load reported as count | ST:513 | 525 {{:kept, "count"}, [:lock, :process, :state, : ≠ {{:kept, "registry"}, [:lock, :process, :s | SD:452
+M9 unknown accepted | ST:483 | 493 {:stopped, [:lock, :process, :state, :process, ≠ {{:kept, "base | -
+V2 running dropped | ST:424 | 427 {{:kept, "not_running"}, [:lock, :process, :st ≠ {{:kept, | SD:452
+V5c request again after a timeout | ST:697 | 707 [_] ≠ [-576460736720, -576460736720] | SD:939
+no process taken as one | ST:383 | 385 {{:kept, "state"}, [:lock, :process, :state]} ≠ {{:kept, "process"}, [:lock, :process]} | SD:452
+M3 fresh lookup at step 9 | ST:375 | 377 {:stopped, [:lock, :process, :state, :process, ≠ {:stopped, [:lock, :process, :sta | -
+M4 steps 5 and 6 exchanged | ST:375 | 377 {:stopped, [:lock, :process, :state, :process, ≠ {:stopped, [:lock, :process, :state, :proce | SD:914
+M4 expiry computed at the send | ST:375 | 377 {:stopped, [:lock, :process, :state, :process, ≠ {:stopped, [:lock, :process, :state | -
+step 4 truthy passes | ST:466 | 475 {{:kept, "veto"}, reads} ≠ {:stopped, [:lock, :process, :state, :process, | -
+M8 epoch not compared | ST:513 | 525 {:stopped, [:lock, :process, :state, :process, ≠ {{:kept, "count"}, [:l | RL:177
+M8 every error reported as registry | ST:513 | 525 {{:kept, "registry"}, [:lock, :process, :state ≠ {{:kept, "count"}, [:lock, :process, :s | SD:452
+step 8 decide limit not tested | ST:565 | 580 :stopped ≠ {:kept, "deadline"} | SD:452
+V3a first comparison dropped | ST:375 | 377 {:stopped, [:lock, :process, :state, :address, ≠ {:stopped, [:lock, :process, :state, :process, | -
+V5d request twice | ST:375 | 362 2 ≠ 1 | SD:939
+M1 lock not taken | ST:375 | 377 {:stopped, [:process, :state, :process, :addre ≠ {:stopped, [:lock, :process, :state, :process, | SD:452
+M4 step 3 removed | ST:375 | 377 {:stopped, [:lock, :process, :state, :process, ≠ {:stopped, [:lock, :process, :state, :process, | SD:452
+M4 steps 4 and 5 exchanged | ST:375 | 377 {:stopped, [:lock, :process, :state, :process, ≠ {:stopped, [:lock, :process, :state, :proce | SD:864
+M4 expiry from t_e | ST:972 | 989 {:unknown, "no_answer"} ≠ {:kept, "expired"} | -
+step 4 any passes | ST:466 | 475 {{:kept, "veto"}, reads} ≠ {:stopped, [:lock, :process, :state, :process, | SD:452
+M8 failed read a match | ST:513 | 525 {:stopped, [:lock, :process, :state, :process, ≠ {{:kept, "count"}, [:l | SD:452
+M8 count of another id | ST:513 | 538 Assertion failed, no matching message after 0m | SD:452
+step 8 decide limit inclusive | ST:565 | 580 :stopped ≠ {:kept, "deadline"} | SD:452
+V3b comparison after the address | ST:375 | 377 {:stopped, [:lock, :process, :state, :address, ≠ {:stopped, [:lock, :process, :state, :proce | -
+V5e state read again after a failure | ST:389 | 392 {{:kept, "died"}, [:lock, :process, :state]} ≠ {{:kept, "state"}, [:lock, :process, :state]} | -
+M1b lock of another id | ST:618 | 622 Unexpectedly received message {:state_read, "A | SD:619
+M4 step 4 removed | ST:375 | 377 {:stopped, [:lock, :process, :state, :process, ≠ {:stopped, [:lock, :process, :state, :process, | SD:452
+M4 veto before the check | ST:375 | 377 {:stopped, [:lock, :process, :state, :process, ≠ {:stopped, [:lock, :process, :state, :proce | SD:452
+M4 expiry without the window | ST:673 | 679 {:kept, "expired"} ≠ :stopped | SD:939
+untyped after points | ST:439 | 455 {"untyped", {:kept, "points"}} ≠ {"untyped", {:kept, "untyped"}} | SD:452
+M8 raise a match | ST:513 | 525 {:stopped, [:lock, :process, :state, :process, ≠ {{:kept, "count"}, [:l | -
+M9 busy pair accepted | ST:483 | 197 :stopped ≠ {:kept, "base"} | SD:850
+step 8 window not tested | ST:565 | 582 :stopped ≠ {:kept, "stale"} | SD:452
+V4 step 7 dropped | ST:375 | 377 {:stopped, [:lock, :process, :state, :process, ≠ {:stopped, [:lock, :process, :state, :process, | VD:100
+V5f a state read that raises an exit not caught | ST:389 | 392 {{:kept, "died"}, [:lock, :process, :state]} ≠ {{:kept, "state"}, [:lock, :process, :state]} | -
+M1c the default takes no lock | ST:618 | 622 Unexpectedly received message {:state_read, "4 | SD:757
+M4 step 5 removed | ST:375 | 377 {:stopped, [:lock, :process, :state, :process, ≠ {:stopped, [:lock, :process, :state, :process, | SD:452
+M4 clock of step 8 before step 6 | ST:375 | 377 {:stopped, [:lock, :process, :state, :process, ≠ {:stopped, [:lock, :process, :state | SD:452
+step 2 address of any kind | ST:433 | 435 {:stopped, [:lock, :process, :state, :process, ≠ {{:kept, "state"}, [:lock, | SD:647
+points never | ST:439 | 455 {"points", {:kept, "served"}} ≠ {"points", {:kept, "points"}} | SD:452
+M8 only exits caught | ST:513 | 525 {{:kept, "died"}, [:lock, :process, :state, :p ≠ {{:kept, "count"}, [:lock, :process, :state | -
+M9 another reference accepted | ST:483 | 197 :stopped ≠ {:kept, "base"} | -
+step 8 window inclusive | ST:565 | 582 :stopped ≠ {:kept, "stale"} | SD:452
+## c3b 77 True
+M14 DOWN after an announcement kept | ST:1025 | 1028 {:kept, "died"} ≠ {:unknown, "died"} | SD:452
+M14 send, gate, announce | ST:1025 | 1028 {:kept, "died"} ≠ {:unknown, "died"} | SD:452
+M14 a pair outside T4 valid: look | ST:1312 | 1322 {:kept, "unproven"} ≠ {:unknown, "unproven"} | -
+M14 no_answer reported kept | ST:697 | 702 {:kept, "expired"} ≠ {:unknown, "no_answer"} | SD:452
+any other answer: accepted | ST:1153 | 1169 {:kept, "expired"} ≠ {:unknown, "died"} | -
+M15 lock released at the call's time-out | ST:697 | 140 Assertion failed, no matching message after 30 | SD:452
+the keeper has no timer | ST:913 | 140 Assertion failed, no matching message after 30 | SD:971
+the keeper linked to the deploy | ST:913 | 140 Assertion failed, no matching message after 30 | SD:971
+the DOWN of another process: look | ST:924 | 142 {[], [{:DOWN, #, :process, #, :normal}]} ≠ {[], []} | -
+an announcement of another process | ST:1142 | 197 {:unknown, "died"} ≠ {:kept, "died"} | -
+the monitor left | ST:1074 | 142 {[{:DOWN, #, :process, #, :normal}], []} ≠ {[], []} | -
+valid: stopped is none | ST:375 | 377 {{:unknown, "died"}, [:lock, :process, :state, ≠ {:stopped, [:lock, :process, :sta | SD:477
+setting above an hour | ST:1368 | 1387 {:stop_decide_ms, 3600001, 3600001} ≠ {:stop_decide_ms, 3600001, 3600000} | -
+M14 DOWN without an announcement unknown | ST:913 | 918 {:unknown, "deadline"} ≠ {:kept, "deadline"} | SD:452
+M14 send, announce, gate | ST:1025 | 202 Expected truthy, got false  assert Process.ali | SD:677
+M14 a second, blocking look | ST:1312 | 140 Assertion failed, no matching message after 10 | -
+abnormal DOWN: stopped | ST:738 | 741 :stopped ≠ {:unknown, "abnormal"} | SD:452
+the wait for the end has another limit | ST:711 | 140 Assertion failed, no matching message after 10 | SD:452
+M15b given up after one wait | ST:847 | 852 Unexpectedly received message :adoption_reads  | -
+the keeper ends normally at the end | ST:913 | 140 Assertion failed, no matching message after 30 | SD:971
+no link to the keeper | ST:913 | 140 Assertion failed, no matching message after 30 | SD:971
+a report of another decision: await | ST:1119 | 1138 Assertion failed, no matching message after 10 | -
+died and deadline: the end itself | ST:1061 | 197 {:kept, "died"} ≠ {:kept, "deadline"} | SD:452
+the DOWN not flushed | ST:651 | 142 {[{:DOWN, #, :process, #, :normal}], []} ≠ {[], []} | -
+times: end without accept | ST:1061 | 197 {:kept, "deadline"} ≠ {:kept, "died"} | -
+times relative, wake-up | ST:1312 | 140 Assertion failed, no matching message after 10 | -
+M14 the report before the announcement | ST:1025 | 1028 {:kept, "died"} ≠ {:unknown, "died"} | SD:452
+M14 the wake-up not matched | ST:924 | 140 Assertion failed, no matching message after 30 | SD:452
+M14 a normal DOWN without accepted: stopped | ST:746 | 751 :stopped ≠ {:unknown, "gone"} | SD:452
+ending reported stopped | ST:711 | 731 :stopped ≠ {:unknown, "ending"} | SD:452
+M14 journal in the deploy's own process | ST:1481 | 1500 Assertion with != failed, both sides are exact | SD:687
+M15c given up at the expiry | ST:777 | 788 {:unknown, "no_answer"} ≠ {:kept, "expired"} | -
+the keeper outlives the worker | ST:1449 | 1460 it did not happen | -
+the link after the lock | ST:913 | 140 Assertion failed, no matching message after 30 | SD:971
+a report of another process: await | ST:1119 | 1138 Assertion failed, no matching message after 10 | -
+died and deadline: exchanged | ST:913 | 918 {:kept, "died"} ≠ {:kept, "deadline"} | SD:452
+valid: kept with a word of unknown | ST:1091 | 1113 {{:kept, "no_answer"}, {:kept, "no_answer"}} ≠ {{:kept, "no_answer"}, {:kept, "died"}} | -
+times: end without the grace | ST:913 | 919 0 ≠ 295..2000 | -
+snapshot: accept read again | ST:913 | 921 Unexpectedly received message {:state_read, "8 | -
+M14 never announced | ST:1025 | 1028 {:kept, "died"} ≠ {:unknown, "died"} | SD:452
+M14 a limit from a clock reading | ST:913 | 918 {:unknown, "unproven"} ≠ {:kept, "deadline"} | -
+M14 gone reported kept | ST:405 | 420 {:stopped, [:lock, :process, :state, :process, ≠ {{:kept, "process"}, | SD:452
+ending reported kept | ST:711 | 731 {:kept, "not_running"} ≠ {:unknown, "ending"} | SD:452
+journal from a linked process | ST:1508 | 1519 Assertion failed, no matching message after 10 | -
+M15d the last look not made | ST:757 | 768 {:unknown, "no_answer"} ≠ :stopped | -
+the keeper does not trap exits | ST:1449 | 1460 it did not happen | -
+the link inside the lock | ST:913 | 140 Assertion failed, no matching message after 30 | SD:971
+a report of another decision and process: look | ST:924 | 142 {[], [{#, #, {:report, :stopped}}]} ≠ {[], []} | -
+unproven reported kept | ST:924 | 929 {:kept, "unproven"} ≠ {:unknown, "unproven"} | SD:452
+valid: unknown with a word of kept | ST:1091 | 1113 {{:unknown, "expired"}, {:unknown, "expired"}} ≠ {{:unknown, "expired"}, {:kept, "died"}} | -
+times: end without stop | ST:1061 | 197 {:kept, "deadline"} ≠ {:kept, "died"} | -
+snapshot: window read again | ST:1401 | 1409 {:kept, "stale"} ≠ :stopped | -
+M14 stopped on accepted alone | ST:711 | 731 :stopped ≠ {:unknown, "ending"} | SD:452
+M14 a report at the look not counted | ST:1244 | 1263 {:unknown, "died"} ≠ :stopped | -
+M14 a normal DOWN of another: stopped | ST:711 | 731 :stopped ≠ {:unknown, "ending"} | -
+a refusal of any kind: expired | ST:777 | 790 {:kept, "expired"} ≠ {:kept, "not_running"} | SD:452
+journal stopped as a warning | ST:1481 | 1504 Assertion failed, no matching message after 10 | SD:477
+M16 the keeper kills on the deploy's DOWN | ST:860 | 865 Expected truthy, got false  assert Process.ali | -
+M16 the deploy kills the worker before its wake-up | ST:913 | 918 {:kept, "died"} ≠ {:kept, "deadline"} | SD:452
+the worker monitored late | ST:1074 | 1085 it did not happen | -
+a wake-up of another decision | ST:618 | 142 {[], [{#, :clock, :wake_up}]} ≠ {[], []} | -
+messages of the decision left | ST:618 | 142 {[{#, #, {:announced, -576460681517}}], []} ≠ {[], []} | -
+valid: a longer tuple | ST:1091 | 1113 {{:kept, "veto", 1}, {:kept, "veto", 1}} ≠ {{:kept, "veto", 1}, {:kept, "died"}} | -
+times: cutoff without cleanup | ST:913 | 918 {:unknown, "unproven"} ≠ {:kept, "deadline"} | SD:971
+default clock of another unit | ST:697 | 140 Assertion failed, no matching message after 30 | SD:452
+M14 a pair outside T4 valid: await | ST:1091 | 1113 {{:stopped, "stopped"}, {:stopped, "stopped"}} ≠ {{:stopped, "stopped"}, {:kept, "died"}} | -
+a DOWN at the look not counted | ST:1288 | 1305 {:unknown, "unproven"} ≠ {:kept, "died"} | -
+ended: any DOWN of another: abnormal | ST:711 | 731 {:unknown, "abnormal"} ≠ {:unknown, "ending"} | -
+any other answer: kept | ST:1153 | 1169 {:kept, "not_running"} ≠ {:unknown, "died"} | -
+journal kept as info | ST:1481 | 1504 Assertion failed, no matching message after 10 | SD:452
+M16 the keeper's timer before the end | ST:913 | 918 {:kept, "died"} ≠ {:kept, "deadline"} | SD:971
+the worker is not killed at the wake-up | ST:924 | 930 it did not happen | -
+the DOWN of another process: await | ST:375 | 377 {{:unknown, "died"}, [:lock, :process, :state, ≠ {:stopped, [:lock, :process, :sta | -
+an announcement of another decision | ST:913 | 142 {[], [{#, #, {:announced, 1}}]} ≠ {[], []} | -
+the timer left | ST:1338 | 1343 [{#, :clock, :wake_up}] ≠ [] | -
+valid: any first element | ST:1091 | 1113 {{:unknown, "expired"}, {:unknown, "expired"}} ≠ {{:unknown, "expired"}, {:kept, "died"}} | -
+setting below zero | ST:1368 | 1387 {:stop_decide_ms, -1, -1} ≠ {:stop_decide_ms, -1, 0} | -
+## c4 88 True
+Q1/Q2 keep `omitted` evidence given `route` | SD:452 | 461 Assertion with == failed   assert Map.take(res
+Q1/Q2 keep `omitted` inference given `served` | CP:173 | 183 {"omitted", "served", "served"} ≠ {"omitted", "omitted", "omitted"}
+Q1/Q2 keep `target`  given `route` | SD:452 | 461 Assertion with == failed   assert Map.take(res
+Q1/Q2 keep `served`  given `target` | SD:452 | 461 Assertion with == failed   assert Map.take(res
+keep `omitted` evidence without its source | SD:452 | 461 Assertion with == failed   assert Map.take(res
+keep `served`  with another name | SD:452 | 461 Assertion with == failed   assert Map.take(res
+step 3 always passes | SD:452 | 461 Assertion with == failed   assert Map.take(res
+M6 A's address as B's | SD:452 | 461 Assertion with == failed   assert Map.take(res
+A's address is B's | SD:452 | 461 Assertion with == failed   assert Map.take(res
+M17 the expected epoch read afresh | RL:113 | at test/support/gateway_cutove no match of right hand side value: | {:error, 
+a kept VM told by B's id | SD:452 | 461 Assertion with == failed   assert Map.take(res
+M10 no displacement not compared | SD:486 | 503 Assertion with == failed   assert {row, how, M
+no source told | SD:452 | 461 Assertion with == failed   assert Map.take(res
+Q5 the kind is always kept | SD:452 | 461 Assertion with == failed   assert Map.take(res
+M11 no previous_vm_reason | SD:452 | 461 Assertion with == failed   assert Map.take(res
+Q1/Q2 keep `omitted` evidence given `target` | SD:452 | 461 Assertion with == failed   assert Map.take(res
+Q1/Q2 keep `omitted` inference given `named` | CP:173 | 183 {"omitted", "named", "named"} ≠ {"omitted", "omitted", "omitted"}
+Q1/Q2 keep `target`  given `omitted` | SD:452 | 461 Assertion with == failed   assert Map.take(res
+Q1/Q2 keep `served`  given `named` | SD:452 | 461 Assertion with == failed   assert Map.take(res
+keep `omitted` inference without its source | CP:173 | 180 :kept ≠ {:kept, "gateway.d/hand.toml"}
+M13 the note taken after the publication | SD:452 | 461 Assertion with == failed   assert Map.take(res
+step 3 another port | SD:452 | 461 Assertion with == failed   assert Map.take(res
+M6 another port as B's | SD:452 | 461 Assertion with == failed   assert Map.take(res
+M12 B's count | SD:619 | 640 Assertion failed, no matching message after 0m
+M19 an unrelated VM handed over | SD:452 | 461 Assertion with == failed   assert Map.take(res
+stopped told as pending | SD:477 | 480 %{route: "pending", route_detail: "the route i ≠ %{}
+M10 nothing is ever named | SD:452 | 461 Assertion with == failed   assert Map.take(res
+S1a not told apart | SD:452 | 461 Assertion with == failed   assert Map.take(res
+Q5 the kind as an atom | SD:452 | 461 Assertion with == failed   assert Map.take(res
+orchestrator: no previous_vm | SD:516 | 521 Assertion with == failed   assert Map.take(res
+Q1/Q2 keep `omitted` evidence given `served` | SD:452 | 461 Assertion with == failed   assert Map.take(res
+Q1/Q2 keep `route`  given `omitted` | SD:452 | 461 Assertion with == failed   assert Map.take(res
+Q1/Q2 keep `target`  given `served` | SD:452 | 461 Assertion with == failed   assert Map.take(res
+Q1/Q2 keep `named`  given `route` | SD:452 | 461 Assertion with == failed   assert Map.take(res
+keep `served`  without its source | SD:452 | 461 Assertion with == failed   assert Map.take(res
+the note read again for the worker | SD:452 | 461 Assertion with == failed   assert Map.take(res
+step 3 another name | SD:452 | 461 Assertion with == failed   assert Map.take(res
+M6 another name | SD:452 | 461 Assertion with == failed   assert Map.take(res
+the default count read fails | SD:653 | 242 Expected false or nil, got true  refute Map.ha
+B handed over as the previous VM | SD:452 | 461 Assertion with == failed   assert Map.take(res
+stopped without its line | SD:477 | 245 Assertion failed, no matching message after 20
+a keep before the worker told as unknown | SD:452 | 461 Assertion with == failed   assert Map.take(res
+S1b not of `omitted` | SD:452 | 461 Assertion with == failed   assert Map.take(res
+Q5 no route | SD:452 | 461 Assertion with == failed   assert Map.take(res
+orchestrator: no previous_vm_id | SD:516 | 521 Assertion with == failed   assert Map.take(res
+Q1/Q2 keep `omitted` evidence given `named` | SD:452 | 461 Assertion with == failed   assert Map.take(res
+Q1/Q2 keep `route`  given `target` | SD:452 | 461 Assertion with == failed   assert Map.take(res
+Q1/Q2 keep `target`  given `named` | SD:452 | 461 Assertion with == failed   assert Map.take(res
+Q1/Q2 keep `named`  given `omitted` | SD:452 | 461 Assertion with == failed   assert Map.take(res
+keep `omitted` evidence with another name | SD:452 | 461 Assertion with == failed   assert Map.take(res
+M5 a check read again | SD:452 | 461 Assertion with == failed   assert Map.take(res
+the word's body is another | SD:452 | 461 Assertion with == failed   assert Map.take(res
+M7 inference handed over | SD:452 | 461 Assertion with == failed   assert Map.take(res
+the seam of the count not used | SD:452 | 461 Assertion with == failed   assert Map.take(res
+M18 unknown told as kept | SD:452 | 461 Assertion with == failed   assert Map.take(res
+the stopped line names B | SD:477 | 245 Assertion failed, no matching message after 20
+a keep drops its source | SD:452 | 461 Assertion with == failed   assert Map.take(res
+S1b not of `target` | SD:452 | 461 Assertion with == failed   assert Map.take(res
+Q5 no sentence | SD:452 | 461 Assertion with == failed   assert Map.take(res
+orchestrator: no previous_vm_reason | SD:516 | 521 Assertion with == failed   assert Map.take(res
+Q1/Q2 keep `omitted` inference given `route` | CP:173 | 183 {"omitted", "route", "route"} ≠ {"omitted", "omitted", "omitted"}
+Q1/Q2 keep `route`  given `served` | SD:452 | 461 Assertion with == failed   assert Map.take(res
+Q1/Q2 keep `served`  given `route` | SD:452 | 461 Assertion with == failed   assert Map.take(res
+Q1/Q2 keep `named`  given `target` | SD:452 | 461 Assertion with == failed   assert Map.take(res
+keep `omitted` inference with another name | CP:173 | 385 Assertion with =~ failed   assert detail =~ sa
+M5 an empty table | SD:452 | 461 Assertion with == failed   assert Map.take(res
+M6 B's address where A's belongs | SD:452 | 461 Assertion with == failed   assert Map.take(res
+step 4 always passes | SD:452 | 461 Assertion with == failed   assert Map.take(res
+M17 the expected generation read afresh | SD:452 | 172 Assertion failed, no matching message after 50
+M18 unknown told as confirmed | SD:452 | 461 Assertion with == failed   assert Map.take(res
+the stopped line of another app | SD:477 | 245 Assertion failed, no matching message after 20
+an incomplete cutover without its line | SD:452 | 470 Assertion failed, no matching message after 20
+S1b not of `served` | SD:452 | 461 Assertion with == failed   assert Map.take(res
+M11 no previous_vm | SD:452 | 461 Assertion with == failed   assert Map.take(res
+Q1/Q2 keep `omitted` inference given `target` | CP:173 | 183 {"omitted", "target", "target"} ≠ {"omitted", "omitted", "omitted"}
+Q1/Q2 keep `route`  given `named` | SD:452 | 461 Assertion with == failed   assert Map.take(res
+Q1/Q2 keep `served`  given `omitted` | SD:452 | 461 Assertion with == failed   assert Map.take(res
+Q1/Q2 keep `named`  given `served` | SD:452 | 461 Assertion with == failed   assert Map.take(res
+keep `target`  with another name | SD:452 | 461 Assertion with == failed   assert Map.take(res
+M5 the addresses exchanged | SD:452 | 461 Assertion with == failed   assert Map.take(res
+M6 a constant where A's address belongs | SD:452 | 461 Assertion with == failed   assert Map.take(res
+A's address not normalised | SD:647 | 251 match (=) failed | The following variables wer
+M17 the expected count read afresh | SD:452 | 172 Assertion failed, no matching message after 50
+a kept VM told as confirmed | SD:452 | 461 Assertion with == failed   assert Map.take(res
+M10 the same id not compared | SD:486 | 503 Assertion with == failed   assert {row, how, M
+told without a source | SD:452 | 461 Assertion with == failed   assert Map.take(res
+S1b of every word | SD:452 | 461 Assertion with == failed   assert Map.take(res
+M11 no previous_vm_id | SD:452 | 461 Assertion with == failed   assert Map.take(res
