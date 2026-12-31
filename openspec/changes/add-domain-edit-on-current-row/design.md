@@ -2,6 +2,8 @@
 
 Second text of this change, 2026-12-31, after advise round 1 (`reviews/2026-12-31-advise-1.md`, send-back, eight points) and steer 7 to 9. Written against `main` at `d9698991`; `lib/`, `test/` and `scripts/` are unchanged since `0bf37fbb`, so the line numbers are those of both. The first text of this change is commit `ce2140bc`. Its header said "second text" because it continued the count of `add-serialised-vm-stop`, of whose first text (commit `c0dcf4ca`) this change was Part A. Places amended now carry "(second text, 2026-12-31)"; the last section answers the review point by point.
 
+Third text, 2026-12-31, after advise round 2 (`reviews/2026-12-31-advise-2.md`, send-back, seven points) and steer 10 to 13. A small amendment: only what the seven points and the three should-change items need was changed. `lib/`, `test/` and `scripts/` are still those of `0bf37fbb`. Places amended now carry "(third text, 2026-12-31)"; the section at the end answers round 2.
+
 **Steer n** means point n of [`steer.md`](steer.md) in this directory (second text, 2026-12-31: the first text cited the steer of `add-serialised-vm-stop`, before this directory had one). Every rule is stated here once (steer 5); [`proposal.md`](proposal.md), [`tasks.md`](tasks.md) and the [spec delta](specs/app-domain-edit/spec.md) cite decisions by number.
 
 **Numbering.** D1 here is D2 of the first text of `add-serialised-vm-stop`; D3 is the part of its D8 about `registry.ex`, `domains.ex` and the router, D4 Part A of its D10, D5 the part of its D11 about these tests, D6 the part of its D12 about this deploy. D2 is this change's own. The tasks A1 to A3, TA1 to TA3, RH2 and RH3 keep the names they had there.
@@ -46,7 +48,7 @@ The answer on success is `{:ok, row}` with the row as written. It carries no dis
 
 **The callers.** `Domains.set_domain/3` and `Domains.remove_domain/2` take the actor in their options (`:actor`) and call this in place of their write. A call without `:actor` raises before anything is read: it is a fault of the caller, not a refusal (second text, 2026-12-31). Their `ops` seam offers `registry_set_domain` where it offered `registry_put` (`domains.ex:298`). The router passes `actor: %{user_id: conn.assigns[:user_id]}`, the value it authorised (`authz.ex:118`), in both calls. These are the only two callers (Fact 4).
 
-**The order of the refusals does not change** (second text, 2026-12-31). `Domains` keeps its checks and their order: a name that is no canonical host (400), a gateway configuration that cannot be read (503), a reserved host (409), a missing app (404), a name under no configured apex (400), and then the write (`domains.ex:75–90`). The row it reads first (`domains.ex:86`, `130`) serves only the fourth of these. So the 404 this change promises is for the policy's refusal, or a missing row, **at the write**. A request that fails an earlier check gets that check's answer, as today: a former owner who sets a name under no apex gets the 400 when the app was transferred and the 404 when it was deleted. Neither answer follows a write.
+**The order of the refusals does not change** (second text, 2026-12-31). `Domains` keeps its checks and their order: a name that is no canonical host (400), a gateway configuration that cannot be read (503), a reserved host (409), a missing app (404), a name under no configured apex (400), and then the write (`domains.ex:75–90`). The row it reads first (`domains.ex:86`, `130`) serves only the fourth of these. So the 404 this change promises is for the policy's refusal, or a missing row, **at the write**. A request that fails an earlier check gets that check's answer, as today. (Third text, 2026-12-31; round 2 point 4.) For a former owner who sets a name under no apex, the answer depends on where the change of the row falls. The router looks the app up and applies the policy before it calls `Domains` (`api/authz.ex:117–135`), so a transfer or a deletion before that lookup gives the 404, whatever the name. After the router authorised the request and before `Domains` reads the row (`domains.ex:86`), a transfer gives the 400 of the apex check and a deletion the 404 of the missing app. After that read, both give the 400. None of these answers follows a write.
 
 So a domain edit never writes a VM id it read earlier, never changes a row its caller may not change at that moment, and never replaces a file that is another app's. The schedule above then ends with the row naming B under the edited domain, and A stopped.
 
@@ -57,7 +59,8 @@ So a domain edit never writes a VM id it read earlier, never changes a row its c
 **Exclusion, time and what a lost caller knows** (second text, 2026-12-31; stated once, here).
 
 - The exclusion is the one callback of the one registry process, which `Mjolnir.Deploy.Supervisor` starts and restarts (`deploy/supervisor.ex:24–29`, `registry.ex:138–185`). The table being protected is not what serialises the steps; that they are one callback is.
-- Nothing bounds the time of the sync or the rename. The call has the default limit of five seconds, as `put` has (`registry.ex:93–95`). When it passes, the calling process exits and the callback goes on. `Domains` does not catch that exit, so the request ends without any answer of this contract, and the outcome is **unknown** to the caller: the write may still be made, complete, with its count, and this request triggers no reconciliation for it. A returned error is different: it means nothing was changed. After an exit the caller reads the app and repeats the edit; repeating is safe, and the repeated edit triggers the reconciliation.
+- Nothing bounds the time of the sync or the rename. The call has the default limit of five seconds, as `put` has (`registry.ex:93–95`). (Third text, 2026-12-31; round 2 point 6: the advice to repeat the edit was wrong.) When it passes, the call raises an exit in the calling process and the callback goes on. `Domains` does not catch the exit, which unwinds it, so the request ends without any answer of this contract, and the outcome is **unknown** to the caller: the write may still be made, complete, with its count, and this request triggers no reconciliation for it. The HTTP status says nothing either way, since the server may catch the exit and try an empty 500 (see Unverified). "Nothing was changed" holds only for an explicit error that this registry operation returned. A retry is no repair. It is a fresh authorised write, made only if the edit is still intended: the first set to X may have been committed, another allowed edit may since have set Y, and a replay of X then overwrites Y and raises the count again. The retry can itself be refused, by a name check or by the policy. Only a retry that succeeds triggers the reconciliation.
+- (Third text, 2026-12-31; a finding of round 2.) A write whose caller was lost is in the row and may not be in the gateway's output. With the reconciliation enabled it stays so until the next publication trigger of `gateway/route_reconciler.ex`: the render at the controller's start; the settle renders 15, 60 and 180 seconds after it (line 36); a VM event among `vm_spawned`, `vm_started`, `vm_restored`, `vm_stopped` and `vm_dormant` (line 39); the retry of a pending publication; or another `trigger`, which every later successful domain edit makes (lines 119–156). On a quiet, settled controller none of these comes by itself, so the stale output can last. A restart of the registry alone publishes nothing.
 - A restart of the whole controller ends a request in flight the same way. Before the rename the old file is what loads; after it, the new one, with a new epoch and zero counts.
 - **No fence against a row deleted and created again.** When the app is deleted and created again by the same owner between the request's first read and the write, the edit is applied to the new row, because the policy allows that owner. A row has no incarnation to compare. Out of scope; no production caller deletes a row today (`registry.ex:180–181`, `197–208` have no caller in `lib`).
 
@@ -85,28 +88,39 @@ So a domain edit never writes a VM id it read earlier, never changes a row its c
 
 **The condition.** In the commit that lifts the comparison for a file, each condition that file guards has a test of its own, and the builder's report shows for each a mutant that the test catches. A mutant is one named edit of that commit's code, made in the working tree and never committed; the report gives the mutant, the test and the line of its failure. An existing test serves where it already fails on the mutant; the tables name the candidates by file and line, and the report says which were used (second text, 2026-12-31; steer 9).
 
-**The conditions `deploy/registry.ex` guards** (second text, 2026-12-31: R5 changed, R8 to R12 added):
+**A test line binds by the mutants it must catch, not by how it observes** (third text, 2026-12-31; steer 12; stated once, here). For every rule of this change that guards a write, a route or an authorisation, this design gives the rule and a list headed "Mutants that must be caught". Each mutant of a list fails a test in the commit that introduces the rule or lifts the comparison for its file. The builder chooses the observation: a trace of the registry process, local function traces, the seams of D5, or another. The report shows each mutant caught, and the code review (G3) checks that. Where this text describes a way of observing, it is a suggestion and binds nobody. The lists for R1 to R12 and N1 to N8 and N10 are in task A3, one line per condition, as before; the lists the third text adds stand below, each under its rule, and A3 cites them.
+
+**The conditions `deploy/registry.ex` guards** (second text, 2026-12-31: R5 changed, R8 to R12 added; third text, 2026-12-31: the candidates of R1 to R3, R5, R10 and R11 corrected, R13 and R14 added):
 
 | | Condition | Where | Existing test that may serve |
 |---|---|---|---|
-| R1 | A write raises the count of the VM its row names, once | `registry.ex:153–154`, `249–254`; for `set_domain/4`, D1 step 6 | `test/mjolnir/gateway/cutover_test.exs:478` |
-| R2 | The count is kept per canonical id, so both spellings of one VM share it | `registry.ex:185`, `250`, `305` | `cutover_test.exs:861` |
-| R3 | The displacement gives the row that was replaced and that VM's count at the write | `registry.ex:155`, `256–269` | `cutover_test.exs:175` |
+| R1 | A write raises the count of the VM its row names, once | `registry.ex:153–154`, `249–254`; for `set_domain/4`, D1 step 6 | none: `test/mjolnir/gateway/cutover_test.exs:478` synthesises the increment. An assertion on the registry itself |
+| R2 | The count is kept per canonical id, so both spellings of one VM share it | `registry.ex:185`, `250`, `305` | none: `cutover_test.exs:861` exercises the live IP. An assertion on the registry itself, with both spellings of one id |
+| R3 | The displacement gives the row that was replaced and that VM's count at the write | `registry.ex:155`, `256–269` | none: `cutover_test.exs:175` substitutes the displacement. An assertion on the registry itself, with unequal counts of the two VMs |
 | R4 | `named` is true when another row names the displaced VM. The by-name extra belongs here: see below | `registry.ex:273–277` | `cutover_test.exs:387`; by name, `:337–349` |
-| R5 | `named` is true when a configured extra names the displaced VM by its id, under the key `:vm_id` and under the key `"vm_id"`, with no row left that names it | `registry.ex:279–295` | `cutover_test.exs:316`, `:782` |
+| R5 | `named` is true when a configured extra names the displaced VM by its id, under the key `:vm_id` and under the key `"vm_id"`, with no row left that names it | `registry.ex:279–295` | `cutover_test.exs:316`; `:782` forces `named` and does not serve. An assertion on the registry itself |
 | R6 | A registry that restarted has another epoch and a zero count | `registry.ex:143`, `184–186` | `cutover_test.exs:494` |
 | R7 | The table and the count change only after the file is in place | `registry.ex:151–154`; D1 step 6 | none |
 | R8 | A `put` that omits the domain inherits the row's; one that gives `nil` clears it; one that gives a name stores that name | `registry.ex:212–215` | `test/mjolnir/deploy/runtime_registry_integration_test.exs:87–110`, `112–124`, `126–134`, `136–144`; the clear has none |
 | R9 | The displacement carries the domain the write stored and the registry's epoch | `registry.ex:155`, `268` | none that reads the two members |
-| R10 | `named` compares canonical ids, for a row and for an extra | `registry.ex:275`, `285` | `cutover_test.exs:861` in part |
-| R11 | The domain, the port, the owner, the VM id, the URL, the stateful flag and the four guest fields are in the file and come back at a start | `registry.ex:338–381` | `test/mjolnir/deploy/registry_test.exs:49`, `:169`, `:301`, `:327`; `runtime_registry_integration_test.exs:146–159`; the owner has none |
+| R10 | `named` compares canonical ids, for a row and for an extra | `registry.ex:275`, `285` | none: `cutover_test.exs:861` exercises the live IP. An assertion on the registry itself, with mixed spellings of the id |
+| R11 | The domain, the port, the owner, the VM id, the URL, the stateful flag and the four guest fields are in the file and come back at a start | `registry.ex:338–381` | `test/mjolnir/deploy/registry_test.exs:49`, `:169`, `:301`, `:327`; `runtime_registry_integration_test.exs:146–159`; the owner has none; `registry_test.exs:49` checks the stateful flag in the JSON only, so `true` is checked after a start too |
 | R12 | A domain edit is refused when the file is not that app's (D1 step 4) | new | new |
+| R13 | `get/1` answers by the exact app name: a name that differs from a stored one only in case is not found | `registry.ex:165–173` | none |
+| R14 | `list/0` gives every row, each with its own fields | `registry.ex:175–178` | none: `test/mjolnir/deploy/registry_test.exs:114–121` compares names only and cannot be the test |
 
 *R5 and the by-name extra* (second text, 2026-12-31; round 1 point 3). An extra that names an app resolves to a VM only through a row of that app (`registry.ex:297–301`). For it to resolve to the displaced VM, a row must still name that VM, and then R4 is already true. So resolving an extra by app name can never change `named`, and a mutant that drops it cannot be caught: none is asked for. The example `cutover_test.exs:337–349` stays, as an example of R4. R5 is shown with extras that give the VM id directly, where no remaining row names the VM, so that the extra alone decides.
 
+*R13 and R14, the registry's reads* (third text, 2026-12-31; round 2 point 2). These two guard an authorisation and a route. The deploy's authorisation reads the row by `get` (`api/authz.ex:149–168`): a `get` that lowercased its key would answer one owner's `Shop` with another owner's `shop`. The publication and the lookup of a certificate's app read `list` (`gateway/publisher.ex:688–699`, `gateway/routes.ex:91–102`, `api/certs.ex:145–154`): a dropped row removes a route, and two swapped domains give a certificate to the wrong owner, while `get` and a restart stay right. The case of R14 has two rows with two distinct owners, domains, ports and VMs, and the whole list is compared as a set, whatever its order.
+
+Mutants that must be caught:
+
+- R13: the public `get` lowercasing its key, where `Shop` is stored and `shop` is not, and `shop` is asked for.
+- R14: `list` dropping one row; `list` giving two rows each other's domain.
+
 Why R8 matters to a stop: a redeploy gives no domain, and a `put` that did not inherit it would leave the row without one, so the deploy would take the immediate stop of Fact 2 instead of asking (`runtime.ex:501–513`, `541–543`).
 
-**The conditions `api/domains.ex` guards** (second text, 2026-12-31: N2 to N10 added):
+**The conditions `api/domains.ex` guards** (second text, 2026-12-31: N2 to N10 added; third text, 2026-12-31: a candidate for N5, N9 widened):
 
 | | Condition | Where | Existing test that may serve |
 |---|---|---|---|
@@ -114,14 +128,37 @@ Why R8 matters to a stop: a redeploy gives no domain, and a `put` that did not i
 | N2 | The write is made for the actor given and for the action of the function: `:set_domain` from the set, `:remove_domain` from the removal; without an actor nothing is read | D1, "The callers" | none |
 | N3 | A name that is no canonical host is refused before anything is read | `domains.ex:75` | `cutover_test.exs:1862–1867` |
 | N4 | The reserved hosts and the apexes come from one checked snapshot of the gateway's configuration | `domains.ex:197–217` | `cutover_test.exs:1850–1860`; `test/mjolnir/gateway/controller_certs_test.exs:335–346` |
-| N5 | A configuration that cannot be read refuses, and nothing is written | `domains.ex:207–213`, `219–226`, `233–234` | to be mapped |
+| N5 | A configuration that cannot be read refuses, and nothing is written | `domains.ex:207–213`, `219–226`, `233–234` | `test/mjolnir/gateway/no_answer_test.exs:205–219`, an HTTP fixture: 503 before the lookup and the write |
 | N6 | A reserved host is refused, and nothing is written | `domains.ex:85`, `228–232` | none: `controller_certs_test.exs:61–74` tests the admission of a deploy |
 | N7 | A name under no configured apex is refused, and nothing is written | `domains.ex:87`, `113–114` | `test/mjolnir/api/domains_test.exs:85–94`; `controller_certs_test.exs:335–344` |
 | N8 | The reconciliation is triggered once after a write that succeeded, and not after a refusal or a failed write | `domains.ex:90`, `133` | `domains_test.exs:62–83`, `103–113` |
-| N9 | The app list carries each row's owner, which the router's filter of the app list and of the certificate list use | `domains.ex:167–183`; `router.ex:1797–1803`, `1906–1922` | to be mapped |
+| N9 | The app list carries each row's owner, which the router's filter of the app list and of the certificate list use, and each row's own domain, port and VM | `domains.ex:167–183`; `router.ex:1797–1803`, `1906–1922` | none found |
 | N10 | The order of the refusals of D1: canonical name, configuration, reserved host, missing app, apex, write | `domains.ex:75–90` | none for the whole order |
 
-**The order test** of steer 3 is the order of D1's six steps, observed at the write itself (second text, 2026-12-31; round 1 point 5). It lands in the commit that lifts `registry.ex`, and D5 says how each step is seen. The order of the stop's own conditions is not this change's to assert: the files that hold it stay under the byte comparison.
+*N9* (third text, 2026-12-31; round 2 point 2). N9 carries the associations of R14 to the two answers. Its case has two ordinary owners and two hosts that are no alias of each other: each owner sees their own app, with its own domain, port and VM, and their own certificate, and neither sees the other's; the owner is not in the response. A test made as the operator passes the filter by and cannot be the test.
+
+Mutants that must be caught:
+
+- N9: the owner left out of the app list; a row dropped from the app list; two rows of the app list given each other's domain; the filter of the app list removed; the filter of the certificate list removed.
+
+**The order test** of steer 3 is the order of D1's six steps, observed at the write itself (second text, 2026-12-31; round 1 point 5). It lands in the commit that lifts `registry.ex`. (Third text, 2026-12-31; steer 12; round 2 point 1.) The rule is D1's: the lookup, the policy, the identity read, the temporary file written and synced, the rename, the table, the count, in that order and in one callback. D5 suggests a way to see it, which does not bind.
+
+Mutants that must be caught:
+
+- the policy applied before the row is looked up, so that the operator creates or passes a missing row;
+- the policy and the identity check swapped (steps 3 and 4);
+- the file written before the policy refuses;
+- the sync omitted;
+- the table changed before the rename;
+- the count raised before the rename;
+- the read and the policy in one call and the write in a second (the split call, kept);
+- the file written from a row read before the call;
+- the file written and the table left;
+- anything left changed by a rename that fails after the temporary file was written (the failed rename, kept).
+
+*The combined denial and conflict*, for both actions. A request by the owner of `Shop` passes the router's authorisation and is held; `Shop` is given to another owner; then `shop` is committed, so that the file holds `shop`; the request is released. The former owner gets the complete answer of a missing app, the 404, and not the 500 of step 4; nothing is written. It is the case on which the swapped checks fail.
+
+The order of the stop's own conditions is not this change's to assert: the files that hold it stay under the byte comparison.
 
 *Not chosen: compare against a new base commit with permitted hunks.* Steer 2.
 
@@ -133,8 +170,8 @@ One invariant binds, not a list (steer 5): **every commit compiles with no warni
 2. `Domains` and the router call it and pass the actor; the override of D5; TA2, TA3, TA4 through the API, and the tests of N1 to N10. *Breaks* (second text, 2026-12-31: the direct callers are named, and told apart from the rest):
    - the entry `api/domains.ex` in `veto_test.exs:22–30`, and the router comparison, which gains the two hunks in the order D3 gives;
    - **direct callers of `Domains` that give it a `registry_put` or no actor**, which are migrated: `test/mjolnir/api/domains_test.exs:28–117` (its fake registry and the set and remove tests), `test/mjolnir/gateway/controller_certs_test.exs:335–344`, `test/mjolnir/gateway/cutover_test.exs:1855–1865`;
-   - **HTTP fixtures that set or remove a domain through the router**, which need no actor of their own and change only where they replace the registry write: `test/mjolnir/api/router_test.exs`, `cert_store_test.exs`, `test/support/old_cert_path.ex`, `test/support/gateway_cutover.ex`;
-   - **tests that only deploy** (`cutover_paths_test.exs`, `no_answer_test.exs`, `path_split_test.exs`, `serving_query_test.exs` and the rest of `cutover_test.exs`) give `registry_put` to the deploy, not to `Domains`, and are not touched. One of them that edits a domain belongs to one of the two groups above.
+   - **HTTP fixtures that set or remove a domain through the router**, which need no actor of their own and change only where they replace the registry write: `test/mjolnir/api/router_test.exs`, `cert_store_test.exs`, `test/support/old_cert_path.ex`, `test/support/gateway_cutover.ex`, and `test/mjolnir/gateway/no_answer_test.exs:205–219` (third text, 2026-12-31: it was listed below, among the tests that only deploy);
+   - **tests that only deploy** (`cutover_paths_test.exs`, the rest of `no_answer_test.exs`, `path_split_test.exs`, `serving_query_test.exs` and the rest of `cutover_test.exs`) give `registry_put` to the deploy, not to `Domains`, and are not touched. One of them that edits a domain belongs to one of the two groups above.
 
 ## D5. Tests
 
@@ -142,18 +179,19 @@ A rule that guards a registry write has a test that fails when the rule is broke
 
 **Two seams, and why production cannot reach them** (second text, 2026-12-31; round 1 points 5 and 6).
 
-- *The registry's rename.* `Registry.start_link/1` takes an option `:rename`, a function of the temporary and the final path, by default `File.rename/2` (`registry.ex:329`). A test gives one that records its call, reads the table of the process it runs in, and returns an error or renames. It is needed because, with step 4, a destination that cannot be written is refused before any write, so nothing on disk can make the rename fail after a temporary file was written. In production the supervisor starts the registry with no options (`deploy/supervisor.ex:24–29`), and nothing reads the option from the configuration.
-- *The edit's ops, in the process of the request.* `Domains` merges into its defaults the map under the key `:mjolnir_domain_ops` of the calling process's dictionary, and then the `:ops` option (`domains.ex:293`), as `Mjolnir.API.CertStore` does with its own key (`api/cert_store.ex:392`). The router calls `Domains` with the actor alone, so this is the only way a test reaches the edit that a real request makes. A test puts the key in the process that then calls the router. In production the key is never set: no code under `lib/` writes it, which a test asserts by reading the sources; a request runs in a process the HTTP server starts for it; and no part of a request is put into a process dictionary.
+- *The registry's rename.* `Registry.start_link/1` takes an option `:rename`, a function of the temporary and the final path, by default `File.rename/2` (`registry.ex:329`). A test gives one that records its call, reads the table of the process it runs in, and returns an error or renames. (Third text, 2026-12-31; round 2 point 3: the reason given before was wrong.) The option forces that failure deterministically. Step 4 reads and decodes the destination and never tests whether it can be written: a readable record in a directory that refuses a new file passes step 4 and fails when the temporary file is opened, and a filesystem can fail a rename after the sync (`registry.ex:325–334`). A test cannot arrange the second of these on a disk at will. In production the supervisor starts the registry with no options (`deploy/supervisor.ex:24–29`), and nothing reads the option from the configuration.
+- *The edit's ops, in the process of the request.* `Domains` merges into its defaults the map under the key `:mjolnir_domain_ops` of the calling process's dictionary, and then the `:ops` option (`domains.ex:293`), as `Mjolnir.API.CertStore` does with its own key (`api/cert_store.ex:392`). The router calls `Domains` with the actor alone, so this is the only way a test reaches the edit that a real request makes. A test puts the key in the process that then calls the router. (Third text, 2026-12-31; round 2 point 3: two of the three reasons given before were wrong.) The boundary in production is this. No code under `lib/` writes that fixed key, which a test asserts by reading the sources, and none maps data of a request or of the configuration to it. A process dictionary is written only by its own process, so no other process can set the key for a request. And the supervisor gives the registry no `:rename`. Nothing is claimed about a fresh process for each request, nor about request data staying out of process dictionaries: a deploy puts its connection under `:deploy_conn` (`api/router.ex:2962–2968`), and the HTTP server may use one connection process for several requests (see Unverified).
 
-**The gate.** Through that key the test replaces `registry_get` with a function that makes the real read, tells the test, and waits to be released, and `reconcile` with one that counts. The request has then passed the router's authorisation and made its first read (`domains.ex:86`, `130`), and has not written.
+**The gate.** Through that key the test replaces `registry_get` with a function that makes the real read, tells the test, and waits to be released, and `reconcile` with one that counts. The request has then passed the router's authorisation and made its first read (`domains.ex:86`, `130`), and has not written. (Third text, 2026-12-31; round 2 point 4.) For a transfer or a deletion that must fall before that read (D1, "The order of the refusals"; TA5), the function tells the test and waits **before** it makes the real read: the request has then passed the router's authorisation and has read nothing in `Domains`.
 
-**What is observed at the write** (the order test and TA1):
+**A suggested way to observe the write** (the order test and TA1; third text, 2026-12-31: a suggestion, which binds nobody. What binds is the mutant lists of D3 and of task A3, steer 12):
 
 - *One callback.* The test traces the messages the registry receives during one edit (`:erlang.trace/3`, `:receive`): exactly one call arrives, the edit's. A version that reads and writes in two calls fails here, whatever its results.
 - *The row before the policy.* The operator on a missing row gets `not_found`, no file appears and the rename is not called.
 - *The policy before the file.* After a refusal the rename was called zero times, no temporary file is left, and the file's bytes are those of before.
 - *The file before the table and the count.* At the moment of the rename the table still holds the old row. When the rename then fails, after the temporary file was written, the row read back, the count and the file's bytes are those of before, and the temporary file is gone.
 - *What is on disk.* After each success the file decodes to exactly the row the call returned and the row a read returns. After each refusal the bytes are unchanged. So a write that reaches only the disk, a write from an older row, and a write made before a refusal all fail.
+- *Inside the callback* (third text, 2026-12-31). End states and a count of calls do not show a sync left out, a count raised early, or two checks in the other order. A trace of the registry process with local function traces of the lookup, the policy, the read of the file, the sync, the rename, the table insert and the count shows their order within the one callback.
 - *Time.* The row is seeded with the time of update `1` (`registry.ex:230` takes it); the edit must leave a later one. No test waits for the clock's second to pass.
 
 ## D6. Rehearsal, rollout and the way back
@@ -174,6 +212,8 @@ In that state neither sticky reason can arise during the deploy, because the sto
 
 Under `unreadable` or `lost` there is no restart, no deploy and no rollback; "Withdraw by hand" of `docs/runbooks/application-releases.md` comes first (its lines 17–31 and 864–882).
 
+(Third text, 2026-12-31.) A precondition that fails is not one of these two states diagnosed. Any failed check stops the step, deploy or rollback. A status that cannot be read diagnoses no damage by itself: the runbook's branch for a status that finds no process says what to read next (its lines 846–865), and "Withdraw by hand" is used where that reading prescribes it.
+
 **Order with the sibling node.** The controller half of `RP` is on `main` and waits for its soak (`../remove-elixir-gateway-parser/rollout.md`, A2; its `tasks.md`, A3). A controller deploy of this change carries it. So this change's controller deploy comes after A3 of `RP` is done and recorded, never in its place (steer 1).
 
 **What the way back goes back to** (second text, 2026-12-31). The rollback target of the rollout is the release that is live when R0 is saved, which is the release A3 of `RP` left. The rehearsal's way back is made against a release of that commit. When the rehearsal ran before that commit was known, its way back is repeated against the real target before R1.
@@ -182,16 +222,17 @@ Under `unreadable` or `lost` there is no restart, no deploy and no rollback; "Wi
 
 **Deploy command.** `MJOLNIR_CALL_ARTIFACT=/var/lib/mjolnir/call-artifacts/<build_id> MJOLNIR_CALL_ARTIFACT_SHA256=<sha256> MJOLNIR_REQUIRE_CALL_PAGE=1 ./scripts/deploy.sh root@45.76.77.97 --app-only`, with build and digest from `clients/call-crypto/logs/artifacts/`. The gateway is not deployed by this change. The campaign's test VM is killed before it (`mjolnir-08hs.20`).
 
-The lines themselves are in the tasks. The previous VM of the rehearsal is a stand-in process, as in the `RP` rehearsal: the test VM has no KVM.
+The lines themselves are in the tasks. The previous VM of the rehearsal is a stand-in process, as in the `RP` rehearsal: the test VM has no KVM. (Third text, 2026-12-31; round 2 point 5.) So a deploy of the rehearsal is no HTTP deploy, which cannot be given a stand-in spawn (`api/router.ex:2973–2980`). It is `Mjolnir.Deploy.Runtime.start/4` called in the running release with `spawn`, `get_ticket` and `exec` replaced, as `../remove-elixir-gateway-parser/rehearsal.md:56` records, and on the microkernel path, whose write carries the four guest fields (`deploy/runtime.ex:252–296`); the Linux path gives none of them and so clears them (`409–466`). The guest metadata given to it equals the seeded. The domain edits of the rehearsal are HTTP requests. A redeploy changes A to B and may change the release and the URL, so each edit is compared with its own row of just before, and B with what the deploy was given.
 
 ## Unverified
 
 Read from the code and the reviews, not run.
 
 - The existing tests the tables of D3 name were read by their titles and, for the lines the review cites, by their text. That each fails on its mutant is for the builder to show; where one does not, a new test is written (task A3).
-- "To be mapped" in D3 (N5, N9) means no test was looked for beyond `domains_test.exs`, the two gateway tests cited and a search of `router_test.exs`.
+- (Third text, 2026-12-31.) The candidate of N5 is the review's and was read here (`no_answer_test.exs:205–219`). No existing test was found for N9, R13 or R14; none was looked for beyond `domains_test.exs`, `registry_test.exs`, the gateway tests cited and a search of `router_test.exs`.
+- (Third text, 2026-12-31.) That each mutant of the lists of D3 can be caught was not tried. Steer 12 leaves the observation to the builder; a mutant that no observation catches is reported, not dropped.
 - The inventory of D4 comes from a search for `registry_put`, `set_domain` and `remove_domain` in `test/` and from the review, not from a run.
-- What the HTTP server sends when the request process exits at the five-second limit (D1) was not looked up; the contract promises only that it is not one of this change's answers.
+- (Third text, 2026-12-31.) What the HTTP server does when the call exits at the five-second limit (D1), and that it may use one connection process for several requests (D5), is the review's reading of Bandit 1.14.1 (`mix.lock:2`; its `lib/bandit/pipeline.ex:57–59`, `271–283`, `lib/bandit/http1/handler.ex:23–54`), not looked up here. The contract promises only that the status is no answer of this change and proves nothing about the write.
 - That tracing the registry's received messages shows one call per edit in a test run alongside other tests of the same registry assumes a registry started for that test.
 - That the HTTP tests run the router in the calling process, so that the key of D5 is seen, is how `test/mjolnir/api/cert_store_test.exs` is read to use its key; not run.
 - The exact command of the runbook's controller rollback is cited, not restated.
@@ -206,8 +247,8 @@ Read from the code and the reviews, not run.
 2. *Taken (steer 8).* D1 step 4, "Why step 4" and "What the caller of a refused step 4 gets"; condition R12; task TA4 with `Shop` and `shop`, both actions, and a start on the same directory; a spec scenario. The caller gets the 500 of a failed registry write, whose body names nothing. The other writers are bead `mjolnir-08hs.30`. Read: `registry.ex:147–163`, `190–195`, `311–336`, `402–411`; `api/validation.ex:22–36`; `api/router.ex:3012–3017`, `1751–1753`, `1778–1780`.
 3. *Taken.* R5 is the direct extra under each of its two keys with no row left that names the VM; the by-name example stays under R4, and the implication is written under the table. Read: `registry.ex:273–303`; `test/mjolnir/gateway/cutover_test.exs:325–349`.
 4. *Taken.* D3 gains R8 to R11 and N2 to N10, each with the existing tests that may serve; A3 lists a mutant for each. The router's scope, early authorisation, error mapping and certificate filters stay pinned, and the comparison refuses each new hunk with the operator in place of the actor or with no actor. Read: `registry.ex:153–156`, `211–247`, `256–285`, `338–381`; `runtime.ex:501–513`, `541–543`; `api/domains.ex:72–119`, `126–139`, `162–184`, `197–236`; `api/router.ex:1797–1803`, `1906–1922`; the tests the tables cite.
-5. *Taken.* D5, "What is observed at the write": one call seen by a trace, the rename seam with a failure after the temporary write, the table read at the moment of the rename, the file decoded after each success and compared after each refusal, a seeded time of update. A3 names the split-call mutant, the write before the refusal and the write to disk alone. The seam is an addition to the registry's start options; it is needed because step 4 refuses an unwritable destination before the write. Read: `registry.ex:130–144`, `320–336`.
-6. *Taken.* D5, "Two seams" and "The gate": a process-local key that `Domains` merges, with the three reasons production cannot reach it. TA2 and TA3 run through the router for `PUT` and `DELETE`; TA3 has the adoption, the deletion and the re-creation by another owner separately, the complete answer compared with that of the same name missing, the file, the table and the counts unchanged, nothing created, no reconciliation, a call without an actor and a Sites actor equal to the stored string. Read: `api/domains.ex:293–309`; `api/cert_store.ex:385–393`; `policy/app.ex:51–80`; `api/authz.ex:117–135`.
+5. *Taken.* D5, "What is observed at the write": one call seen by a trace, the rename seam with a failure after the temporary write, the table read at the moment of the rename, the file decoded after each success and compared after each refusal, a seeded time of update. A3 names the split-call mutant, the write before the refusal and the write to disk alone. The seam is an addition to the registry's start options; it is needed because step 4 refuses an unwritable destination before the write (third text, 2026-12-31: that reason was wrong, and the list of observations no longer binds; D5 and D3 as amended). Read: `registry.ex:130–144`, `320–336`.
+6. *Taken.* D5, "Two seams" and "The gate": a process-local key that `Domains` merges, with the three reasons production cannot reach it (third text, 2026-12-31: two of them were wrong; D5 has the boundary). TA2 and TA3 run through the router for `PUT` and `DELETE`; TA3 has the adoption, the deletion and the re-creation by another owner separately, the complete answer compared with that of the same name missing, the file, the table and the counts unchanged, nothing created, no reconciliation, a call without an actor and a Sites actor equal to the stored string. Read: `api/domains.ex:293–309`; `api/cert_store.ex:385–393`; `policy/app.ex:51–80`; `api/authz.ex:117–135`.
 7. *Taken as steer 7 decides, with one `decision` reported.* D6, "The precondition of the rollout", and tasks RH, R1 and R4. The sentence on the two sticky reasons was checked against the store's design and holds (lines 409–412, 458, 266). The review asked for a guarded activation path; steer 7 decides that this change does not build one and waits for `mjolnir-08hs.24` whenever the precondition fails. `deploy.sh` has no pause before the activation, so how the second check is made is reported as a `decision`. Read: `scripts/deploy.sh:1–116`; `scripts/cutover-release.sh`; `scripts/release_control.py:280–309`; `docs/runbooks/application-releases.md:15–31`, `864–882`.
 8. *Taken.* D2 point 2 names bead `mjolnir-08hs.29`; O2 links it.
 
@@ -220,3 +261,27 @@ Read from the code and the reviews, not run.
 **Notes**
 
 Stated once, in D1, "Exclusion, time and what a lost caller knows": the one callback of the supervised process, no bound on sync or rename, the five-second limit and the unknown outcome, the full restart, and the missing fence for a row deleted and created again. Every citation of adoption is `api/adopt.ex`. The note on which write wins for one exact key is what D1's rule gives and is not restated.
+
+## Answers to advise round 2
+
+(Third text, 2026-12-31.) `reviews/2026-12-31-advise-2.md`; steer 10 to 13. Each cited place was read in the code before the answer was written.
+
+**Must change**
+
+1. *Taken as steer 12 decides.* D3, "A test line binds by the mutants it must catch", and under "The order test" the rule with its list: the swapped checks, the omitted sync and the early count are added; the split call and the failed rename are kept; the combined denial and conflict is a case for both actions (TA3, a spec scenario). D5's observations are a suggestion and say so. The review asked that a trace of the registry process be required; steer 12 decides that the method is the builder's, so the trace is suggested, not required. Read: `registry.ex:147–163`, `320–336`.
+2. *Taken.* R13 and R14 with their mutants, the case with two distinct owners, domains, ports and VMs, and N9 with the same associations. `registry_test.exs:114–121` is named as no test of R14. Read: `registry.ex:165–178`; `api/authz.ex:149–168`; `gateway/publisher.ex:688–699`; `gateway/routes.ex:91–102`; `api/certs.ex:145–154`; `api/router.ex:1797–1803`, `1906–1922`.
+3. *Taken (steer 13).* D5, "Two seams": the rename option forces the failure deterministically; the boundary of the key is that nothing in production writes it or maps data to it, that no other process can set it, and that the supervisor gives no rename option. The claims of a fresh process and of no request data in a dictionary are withdrawn. Read: `registry.ex:320–336`; `api/router.ex:2962–2968`; `deploy/supervisor.ex:24–29`.
+4. *Taken (steer 13).* The Sites actor gets `:not_found` in a direct registry call, and the scope denial of HTTP stays (TA1, the spec scenario). D1, "The order of the refusals", D5, "The gate", TA5 and the last name-check scenario put the transfer or the deletion after the router's authorisation and before the read of `Domains`, gated before the real read. Read: `sites/token.ex:74`; `api/authz.ex:15–28`, `117–135`; `api/router.ex:1716`, `1767`; `api/domains.ex:84–88`, `113–114`, `130`.
+5. *Taken (steer 13).* D6 and RH2: HTTP for the two edits; `Runtime.start/4` in the release, on the microkernel path, with a stand-in spawn and matching guest metadata for the deploy between; each edit compared with its own row of just before; B checked against the deploy's inputs. "The other fields are as seeded throughout" is gone. Read: `api/router.ex:2973–2980`; `deploy/runtime.ex:252–296`, `409–466`; `../remove-elixir-gateway-parser/rehearsal.md:56`.
+6. *Taken (steer 13).* D1, "Exclusion, time and what a lost caller knows": the exit unwinds `Domains`, the outcome is unknown, a retry is a fresh authorised write only if still intended, only a successful retry triggers the reconciliation, and "nothing was changed" holds only for an explicit error of that registry operation. The review's note on stale output is there too, with the triggers by name. Read: `registry.ex:93–95`; `gateway/route_reconciler.ex:36–39`, `119–156`.
+7. *Taken (steer 13).* O1 tells absence, a failed read or decode, and a mismatch of the exact name apart; only the last means another name at that path.
+
+**Should change**
+
+- *The candidates: taken.* D3's tables and D4's inventory: `no_answer_test.exs:205–219` is an HTTP fixture and N5's candidate; `cutover_test.exs:175`, `478`, `782` and `861` do not serve R1 to R3, R5 and R10, which are shown on the registry itself with unequal counts and mixed spellings; the stateful flag is checked as `true` after a start. Read: `test/mjolnir/gateway/no_answer_test.exs:205–219`; `test/mjolnir/deploy/registry_test.exs:49`, `114–121`. The four lines of `cutover_test.exs` are taken as the review reads them.
+- *The collision mutant: taken.* TA4 makes the start right after the refused attempts, or edits the winner in a separate directory; the byte checks stay.
+- *The rollback diagnosis: taken.* D6, under the precondition, and R4. Read: `docs/runbooks/application-releases.md:846–865`.
+
+**Notes**
+
+The note on stale output is in D1. The notes on N5 and N9 are in D3. The other notes confirm D1 and D6 and change nothing.

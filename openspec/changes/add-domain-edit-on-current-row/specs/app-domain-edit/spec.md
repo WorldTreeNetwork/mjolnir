@@ -1,6 +1,6 @@
 # app-domain-edit (delta)
 
-Second text of this change, 2026-12-31, after advise round 1. The rule, its order and its reasons are in [`design.md`](../../design.md), D1; the requirement names the decision and does not restate it.
+Second text of this change, 2026-12-31, after advise round 1. The rule, its order and its reasons are in [`design.md`](../../design.md), D1; the requirement names the decision and does not restate it. Third text, 2026-12-31, after advise round 2: two scenarios put at the right layer and one added.
 
 **Rebased at the fold.** The pending requirement "A stop needs every condition the earlier controller needed" of `gateway-serving-query` lists, under "Excluded", "a domain edit that read the app's row before the deploy and writes afterwards, and its authorisation". This change closes that item; it is struck there when either change is folded.
 
@@ -40,11 +40,12 @@ Setting or removing an app's domain SHALL change only the domain and the time of
 - WHEN they write
 - THEN each fails with the complete answer of an app that does not exist, and the new row is unchanged
 
-#### Scenario: The operator, the two spellings of an owner, and a Sites token
-- GIVEN the operator on the unix socket, an owner whose stored id is spelled in the other of its two forms, and a Sites token whose id equals the stored owner string
-- WHEN each sets the domain of that app
+#### Scenario: The operator, the two spellings of an owner, and a Sites actor
+- GIVEN the operator on the unix socket, an owner whose stored id is spelled in the other of its two forms, and a Sites actor whose id equals the stored owner string
+- WHEN each sets the domain of that app, the Sites actor by a direct call of the registry operation (third text, 2026-12-31)
 - THEN the operator and the owner succeed
-- AND the Sites token fails as not found
+- AND the Sites actor is refused as not found
+- AND an HTTP request with a Sites token is refused before that, for its scope, as today
 
 #### Scenario: The other fields of the row
 - GIVEN an app whose row holds a guest kind, a guest pin, an image digest and an image path
@@ -61,9 +62,17 @@ Setting or removing an app's domain SHALL change only the domain and the time of
 - AND setting the domain of `shop` succeeds
 
 #### Scenario: A name that fails an earlier check
-- GIVEN a former owner of an app sets a name that lies under no configured apex
-- WHEN the app was given to another owner before the request read it
+- GIVEN a former owner of an app sets a name that lies under no configured apex, and the request was authorised for that owner (third text, 2026-12-31)
+- WHEN the app is given to another owner before the edit reads its row
 - THEN the request fails with the answer of that name check, as it does today, and nothing is written
+- AND when the app is deleted at that point instead, the request fails as not found, and nothing is written
+
+#### Scenario: The app changed owner and another name holds its stored record
+- GIVEN (third text, 2026-12-31) a domain edit, and a domain removal, each authorised for the owner of `Shop`
+- AND before either writes, `Shop` is given to another owner, and an app `shop` then takes the stored record
+- WHEN they write
+- THEN each fails with the complete answer of an app that does not exist, and not as a failed write
+- AND the stored record, both rows and the counts of both service VMs are unchanged
 
 #### Scenario: The write fails
 - GIVEN an app's row, and a registry whose write fails after its temporary file was written
