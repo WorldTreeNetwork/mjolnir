@@ -1,45 +1,13 @@
 # serialised-vm-stop (delta)
 
-First text, 2026-12-31. The rules, their order, their numbers and their reasons are in [`design.md`](../../design.md); a requirement here names the decision it comes from and does not restate it. Written on the recommended option of every fork of the design.
+Second text, 2026-12-31. The rules, their order, their numbers and their reasons are in [`design.md`](../../design.md); a requirement here names the decision it comes from and does not restate it. The requirement about a domain edit, which the first text had here, is now in `add-domain-edit-on-current-row` (capability `app-domain-edit`).
 
-**Rebased at the fold.** Three sentences of requirements that are still pending in other changes are changed by this one. They are edited where they then stand, not here:
+**Rebased at the fold.** Sentences of requirements that are still pending in other changes are changed by this one. They are edited where they then stand, not here:
 
-- `gateway-serving-query`, "A stop needs every condition the earlier controller needed": "in the deploy's process and under the same lock" becomes "in a process the deploy starts for that decision, under the same lock" (D3); and its "Excluded" paragraph loses the domain edit, the older base file, and the stop that takes effect later, and keeps the rest with the owners of D9.
+- `gateway-serving-query`, "A stop needs every condition the earlier controller needed": "in the deploy's process and under the same lock" becomes "in a process the deploy starts for that decision, under the same lock" (D3). Its "Excluded" paragraph loses the older base file and the stop that takes effect later, which this change closes; it loses "a later publication of the controller that changes what is served while a stop is decided", which design D1 shows to stop no routed VM; and it keeps the rest with the owners of D9. The domain edit is struck there by `add-domain-edit-on-current-row`.
 - `gateway-serving-query`, "One more look before the stop can only keep the VM": "with the result it gives today for a route that is not confirmed" becomes "with the result of design D7 of `add-serialised-vm-stop`".
 
 ## ADDED Requirements
-
-### Requirement: A domain edit changes the registry row as it is, for whoever may change it then
-Setting or removing an app's domain SHALL change only the domain and the time of the update of the app's registry row, as that row is at the moment of the write, and SHALL keep the service VM and every other field the row then has. It SHALL NOT write a service VM that it read earlier. The write SHALL be made only when the app policy allows the requesting actor that action on the row as it is at that moment; when it does not, or the row does not exist, the request SHALL fail as an app that is not found, and no row SHALL be created. A write that fails SHALL leave the row and the VM's count as they were. (Design D2.)
-
-#### Scenario: A domain edit that began before a deploy
-- GIVEN a domain edit has read the app's row, which names VM A
-- AND a deploy then replaces A with B, is confirmed, and stops A
-- WHEN the domain edit writes
-- THEN the row names B with the new domain
-- AND the count of A is unchanged and the next publication has no route to A
-
-#### Scenario: The app changed owner
-- GIVEN a domain edit, and a domain removal, each authorised for the app's owner
-- AND an operator's forced adoption gives the app another owner before either writes
-- WHEN they write
-- THEN each fails with the answer of an app that does not exist, and the row is unchanged
-
-#### Scenario: The app is gone
-- GIVEN a domain edit authorised for the app's owner, and the row is deleted before the edit writes
-- WHEN it writes
-- THEN it fails as not found and no row exists afterwards
-
-#### Scenario: The operator and the two spellings of an owner
-- GIVEN the operator on the unix socket, and an owner whose stored id is spelled in the other of its two forms
-- WHEN each sets the domain of that owner's app
-- THEN both succeed
-
-#### Scenario: The other fields of the row
-- GIVEN an app whose row holds a guest kind, a guest pin, an image digest and an image path
-- WHEN its domain is set and then removed
-- THEN those four fields, the service VM, the owner, the port, the release and the URL are as they were
-- AND the count of the service VM was raised once by each edit
 
 ### Requirement: The stop of a previous VM is decided in one place and in one order
 For an app with a routed domain, the controller SHALL decide the stop of a deploy's previous VM in one process that the deploy starts for that decision, under that VM's lock, and SHALL evaluate the conditions in the order of design D3. It SHALL send a stop only when every one of them holds, and only to the one process whose state it read. It SHALL send at most one stop request per decision and SHALL NOT use the stop that kills the hypervisor by id. The route reconciler SHALL NOT wait for a decision, and a decision SHALL NOT delay a publication.
@@ -60,7 +28,7 @@ Not covered, each with its owner in design D9: a VM that an operator adopts befo
 #### Scenario: A successor swaps during the decision
 - GIVEN B replaced A and is confirmed, and C replaces B and is served after the gateway answered B's decision and before that decision reads the registry
 - WHEN B's decision ends
-- THEN A is stopped and the name is served at C
+- THEN A is stopped, no registry row names A, and the name is served at C
 
 #### Scenario: The registered process changed during the decision
 - GIVEN a decision that has read A's state and the registry count
