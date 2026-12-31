@@ -74,6 +74,14 @@ To drop only amendment 8: `cutover-release.sh /opt/mjolnir-releases/d0e5289b62df
 
 Zero claims and no requests file, so step 3a of D10 holds without a withdrawal. D10's order ("restore both"): check `status/0` (resolved, durable, no claimed name); then the saved gateway binary and unit from the rollback set; then the saved controller release (`cutover-release.sh /opt/mjolnir-releases/980bce60b4e0-20261229T231638Z-61439`; to drop only the renewal fix, `…/b88df5b24f54-20261230T173831Z-39313`, with the gateway left as it is); then compare with `fingerprints.txt`. The procedure is in `docs/runbooks/application-releases.md`, "Roll back the certificate store". (An earlier text of this section gave the controller first; that was the orchestrator's error, found by the documentation task.)
 
+## Proof names
+
+A number is not used twice; the trial ends at sixteen. A row stays until the name's withdrawal is complete and its directory is removed.
+
+| No. | Name | Binding (app or site) | Owner (a person) | Issued | Review date | State |
+|---|---|---|---|---|---|---|
+| 1 | `store.ishadai.org` | site `ishadai-store` of IdentiKey `5N6QezYt2LhQyrNDywUvsYoaVJEC2xWDV7QTnfGRH6rw` (placeholder page, `sites/ishadai-store/`) | Duke Jones | | 2027-01-30 | row made 2026-12-31, before admission; chosen by the owner |
+
 ## Not done
 
 A3 (proof with a real Let's Encrypt order), A4, A5: the owner's, and A3 no longer waits on `mjolnir-08hs.18`; it waits on the runbook (A6), which must give the working `rpc` form and say that a renewal run's lines are in the journal of `mjolnir.service`.
