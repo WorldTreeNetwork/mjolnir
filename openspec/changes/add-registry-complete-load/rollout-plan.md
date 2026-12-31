@@ -6,11 +6,13 @@ Second text, 2026-12-31, after advise round 1 of the plan (`reviews/2026-12-31-a
 
 Third text, 2026-12-31, after advise round 2 of the plan (`reviews/2026-12-31-advise-plan-2.md`, send-back, four points and two should-change items; round 1 answered in full) and steer 26 and 27. Places amended carry "(plan round 2)"; the last section answers it.
 
+Fourth text, 2026-12-31, after advise round 3 of the plan (`reviews/2026-12-31-advise-plan-3.md`, send-back, five points and two should-change items; the suspended driver found sound) and steer 28 to 30, which supersede steer 13 and 25 and the parts of steer 22, 24 and 27 about a test step. **The rollout makes no write on production**, and everything that served a test write is gone. Places amended carry "(plan round 3)"; the last section answers it, and the answers to the earlier rounds are in the third text, commit `592d461a`.
+
 ## What this plan covers
 
 A controller deploy that carries one of three changes, or the first two together: `add-registry-complete-load` (`RL`), `add-domain-edit-on-current-row` (`DE`) and `add-serialised-vm-stop` (`ST`). The rules are the same for each and are stated here once.
 
-Each change adds two things of its own, in its own `tasks.md`: **its test step**, the one registry write the hold allows it, and what that step records; and any item it adds to the base line. Nothing else of a rollout is stated in a change.
+A change adds, in its own `tasks.md`, only what it records before the hold, any item it adds to the base line, and what it adds to the way back. Nothing else of a rollout is stated in a change. Where a change's tasks name a test step R3, that is "First use" below and no step of the rollout (plan round 3; steer 28).
 
 This plan is advised by itself and needs its own accept. A change may be built when its contract is accepted. **Nothing is deployed before this plan is accepted too** (steer 21).
 
@@ -24,7 +26,7 @@ After A3 of `RP` is done and recorded (`../remove-elixir-gateway-parser/rollout.
 - `RL` and `DE` in one deploy, or `DE` alone after `RL` is live and recorded. `DE` is never live before `RL`;
 - `ST` alone, after `RL` and `DE` are both live and recorded. `ST` never shares an activation with either.
 
-`RL` and `DE` in one deploy share one hold and one activation, and each makes its own test step, in the order of "The end of a test step". Every other deploy has one test step. The reason for the third line: `ST` rewrites the path that the other two changes' test steps exercise, and a failed test step should point at one change.
+`RL` and `DE` in one deploy share one hold and one activation. The reason for the third line: `ST` rewrites the path the other two changes rely on, and a failure should point at one change.
 
 ## The certificate-store precondition
 
@@ -73,78 +75,59 @@ The journal is selected by `journalctl -u mjolnir _SYSTEMD_INVOCATION_ID=<id>`.
 
 With a finding at R0 nothing is deployed and the rollout ends with production as it was. Before the hold ends there, the finding is reported to the owner. That report is the hand-over: the controller then running is the one that ran before R0, unchanged. (Plan round 1: it is not compared with `main`; at a later entry, for `DE` or `ST`, the running release may already hold the rule of `RL`.)
 
-**The rollout repairs no registry.** No step of it moves, deletes, restores or edits a registry file by hand; the ordinary replacement of a record by a test step's own write is the one way a file changes (round 3). Repair is bead `mjolnir-08hs.33`, on an occasion of its own, and the rollout begins again at R0 after it.
+**The rollout repairs no registry.** No step of it moves, deletes, restores or edits a registry file by hand; and, with no write of its own, no file changes during it (plan round 3). Repair is bead `mjolnir-08hs.33`, on an occasion of its own, and the rollout begins again at R0 after it.
 
 ## The hold
 
-*(Steer 11, 13, 16.)* While it stands nobody makes a registry write: no deploy, no domain edit, no adoption, no deletion of an app. The exceptions are the test steps of the changes being deployed, one each, and each only under "Before a test write" and "The end of a test step". Nothing enforces it: it is the operator's rule. It stands from R0 until one of the ends this plan names, through the activation and through the automatic return that a failed activation makes (`release_control.py:294–309`), and again from the decision to go back until the way back is credited.
+*(Steer 11, 16, 28.)* While it stands nobody makes a registry write: no deploy, no domain edit, no adoption, no deletion of an app. There is no exception (plan round 3). Nothing enforces it: it is the operator's rule. It stands from R0 until one of the ends this plan names, through the activation and through the automatic return that a failed activation makes (`release_control.py:294–309`), and again from the decision to go back until the way back is credited. It ends when the verified candidate passes its checks (row 4 of "After the deploy"), or as another row, an abort or the way back says.
 
-**Before the hold, existing evidence only** (plan round 1 point 1; steer 24). What a change has recorded before the hold, a clean stop of a previous VM on the live release among it, is taken from what already exists: the journal of the live release, the list of VMs and the records of earlier deploys. No registry write is made to obtain it, a reference redeploy least of all: it would replace a record's file before item 4 of the registry precondition has compared files against rows. When the evidence does not exist, the rollout stops there, with production as it was and nothing written.
+**Why no test write is made** (plan round 3; steer 28). Three reasons. Every way these changes can fail on first use is safe and visible: a kept VM that the deploy names, a domain edit that is refused or fails, a deploy that says `unknown`; none loses a row or stops a VM in use, and the rehearsal of each change is the evidence that its rule does not inhibit a clean stop. A test write needs an app, and the only one is the owner's, whose redeploy is the owner's to make. And with no write the base line does not move, so every comparison is with one record. The same holds before the hold: no reference redeploy is made to obtain evidence, and what a change records there comes from what already exists.
 
 ## The base line
 
-*(Steer 20, 24.)* The rows of the registry, as the running controller lists them; the gateway's table, which is what every public host serves, as the running gateway answers it (`mjolnir-gateway serving`); and the guests present; with the items a change adds. It is recorded at R0.
+*(Steer 20, 28, 30.)* Three things, recorded once at R0. They do not move: after the switch they are compared exactly as recorded, and so is a way back. Only when the hold was released and is taken again is the base line check made anew and a new base line recorded, for that way back.
 
-**How the table is read and compared** (plan round 2, should-change). The answer is taken as root with `mjolnir-gateway serving`, and the pid it prints on its error stream equals `MainPID` of `mjolnir-gateway`; an answer from another pid, or none, is a check that cannot be read (`docs/runbooks/application-releases.md:253–262`). What is compared is the applied hosts of that answer, each host with its backend, address and port: host by host, with no host more and none less. The comparison is rehearsed in the test VM beside the abort.
+- **The rows** of the registry, as the running controller lists them, with the items a change adds.
+- **The routes** (plan round 3 point 2). The answer of `mjolnir-gateway serving`, taken as root, whose pid on the error stream equals `MainPID` of `mjolnir-gateway` (`docs/runbooks/application-releases.md:253–262`). From it, every entry of `.applied.hosts[]` with `serving == true`, by name, kind and backend: address and port for TCP, path for a Unix socket, node for an alias. Entries that do not serve are left out, so that two declarations of one name which exchange which of them serves are seen. The comparison is name by name, none more and none less. An answer that cannot be read at R0, or comes from another pid, stops the rollout there with a report to the owner, and nothing is deployed.
+- **The guests** to be re-attached (plan round 3 point 3): the VMs present after the campaign's test VM is killed and after any repeat of a rehearsal line, because a guest that the rollout itself retired would fail a healthy switch. An inventory taken earlier is kept apart and is not what the switch is compared with.
 
-**How it advances** (plan round 1 point 3). Under one continuous hold it changes only by what a test step actually did, and in three parts. *The row:* for a redeploy the expected row of "A test redeploy", once it has been compared and found; for an edit, what that change's test step states. Never simply the row as it is found afterwards (plan round 2 point 4). *The routes that row implies:* a redeploy puts the one test host at the new VM's live address and the port its row stores; every other route is unchanged. A route that a configured extra gives the test app by its name moves to the new VM too and keeps the extra's own port, not the row's (`gateway/routes.ex:90–111`, `333–355`); the test app is chosen with no such extra, and when it has one, each is listed in the expectation with its own port. An edit that keeps the domain implies no change of any route. In a joint deploy of `RL` and `DE` (steer 25) the redeploy of `RL` comes first and moves the test host to its new VM; the edit of `DE` that follows is compared with the routes so advanced and changes none. The redeploy of `ST`, in its own later deploy, moves the test host once, from the base line of that deploy (plan round 2 point 2: this spoke of three steps under one activation). *The guests:* those present before each switch of the controller, less a VM that a test step has retired since. The comparison is always the gateway's actual table against the routes so expected, never against the table as it was saved: after a correct redeploy the saved one is wrong for that app's hosts. When the hold has ended and is taken again for a way back, the base line check is made and a new base line recorded first, and the way back is compared with that one.
+The comparison of two serving answers is rehearsed in the test VM beside the abort.
 
 ## The deploy command
 
-`MJOLNIR_CALL_ARTIFACT=/var/lib/mjolnir/call-artifacts/<build_id> MJOLNIR_CALL_ARTIFACT_SHA256=<sha256> MJOLNIR_REQUIRE_CALL_PAGE=1 ./scripts/deploy.sh root@45.76.77.97 --app-only`, with build and digest from `clients/call-crypto/logs/artifacts/`. The call page is enabled on production, and a controller release without the page artifact refuses to start. The gateway is not deployed. The campaign's test VM is killed before the deploy (`mjolnir-08hs.20`).
+`MJOLNIR_CALL_ARTIFACT=/var/lib/mjolnir/call-artifacts/<build_id> MJOLNIR_CALL_ARTIFACT_SHA256=<sha256> MJOLNIR_REQUIRE_CALL_PAGE=1 ./scripts/deploy.sh root@45.76.77.97 --app-only`, with build and digest from `clients/call-crypto/logs/artifacts/`. The call page is enabled on production, and a controller release without the page artifact refuses to start. The gateway is not deployed. The campaign's test VM is killed before the deploy (`mjolnir-08hs.20`). The runbook's prerequisites for restarting a production controller hold as for any deploy: fresh protected backups, an off-host copy verified, the previous release retained (`docs/runbooks/application-releases.md:10–15`; plan round 3, should-change).
+
+**Where it is run from** (plan round 3 point 4; steer 29). `deploy.sh` stamps `HEAD` and sends the working tree (`deploy.sh:71–83`), so an uncommitted file is deployed under a commit that does not hold it. The command is run from a git worktree created for it at **the gated commit**, the one that passed code review, the Linux run and the rehearsal. `git status --porcelain` there is empty before the command and again after it, and the staged tree's `.source-revision`, which is the first twelve characters of `HEAD` (`deploy.sh:71`, `83`), equals those of that commit. Any of the three failing before the activation is an abort; after it, row 1. The campaign's main checkout always has unrelated uncommitted files and is never deployed from.
 
 ## After the deploy
 
 *(Steer 19, 22; round 3 point 1: the rows are exclusive and exhaustive, uncertainty first.)*
 
-**What is read first.** The record of this deploy's activation, `/var/lib/mjolnir/releases/<activation>/activation.json`, with its `phase` (`release_control.py:287–308`, `332–336`). The list of the directories under `/var/lib/mjolnir/releases/` is saved before the command, and the record is **fresh**: its directory is not in that list, its `candidate` is the path of the release this command activates, and its `previous` is the path that was live before the command (plan round 1). A record that only names the right candidate is not enough: a retained release can have a `verified` record from the day it was first deployed. No fresh record with both paths is row 1. Beside the record, the live release is read, by the health answer of the API and by the link `/opt/mjolnir`. The activation unit runs with `--pipe --collect` and prints the path of its evidence only on success, so the record is looked up, not waited for. Then **the checks**: the controller is active and every guest of the base line re-attached; the base line check for the new invocation; the call page answers 200; the next publication is confirmed as `unchanged` or `socket`; the rows equal the base line's and the gateway's actual table equals the routes the base line expects (plan round 1).
+**What is read first.** The record of this deploy's activation, `/var/lib/mjolnir/releases/<activation>/activation.json`, with its `phase` (`release_control.py:287–308`, `332–336`). The list of the directories under `/var/lib/mjolnir/releases/` is saved before the command, and the record is **fresh**: its directory is not in that list, its `candidate` is the path of the release this command activates, and its `previous` is the path that was live before the command (plan round 1). A record that only names the right candidate is not enough: a retained release can have a `verified` record from the day it was first deployed. No fresh record with both paths is row 1. Beside the record, the live release is read, by the health answer of the API and by the link `/opt/mjolnir`. The activation unit runs with `--pipe --collect` and prints the path of its evidence only on success, so the record is looked up, not waited for. Then **the checks**: the controller is active and every guest of the base line re-attached; the base line check for the new invocation; the call page answers 200; the next publication is confirmed as `unchanged` or `socket`; the rows and the routes equal the base line's, exactly (plan round 3).
 
 The rows are tried from the top, and the first that holds applies. The last three pairs divide their case completely, so one row always applies and never two.
 
 | | Case | How it is known | What follows |
 |---|---|---|---|
-| 1 | Uncertain | no fresh record names the candidate and the previous release; or its phase is neither `verified` nor `rolled_back`, `rollback_requested` among them; or the phase and the live release disagree; or any of the checks cannot be read | No test step, no restart, no way back. The hold stays, and the state as read goes to the owner. |
-| 2 | Verified candidate, registry finding | phase `verified`, the candidate is live, and the base line check has a finding, whatever else passes or fails | The candidate stays. No test step and no way back. The hold stays, and the finding goes to the owner. |
-| 3 | Verified candidate, another check fails | phase `verified`, the candidate is live, no finding, and a check fails | No test step. The way back. |
-| 4 | Verified candidate, clean | phase `verified`, the candidate is live, and every check passes | The test steps. |
-| 5 | Confirmed return, clean | phase `rolled_back`, the retained release is live, and every check passes | No test step: it would credit the earlier code. The rollout has failed, and the hold ends. |
-| 6 | Confirmed return, not clean | phase `rolled_back`, the retained release is live, and a check fails or has a finding | No test step and no restart. The hold stays, and the state goes to the owner. |
+| 1 | Uncertain | no fresh record names the candidate and the previous release; or its phase is neither `verified` nor `rolled_back`, `rollback_requested` among them; or the phase and the live release disagree; or any of the checks cannot be read | No restart and no way back. The hold stays, and the state as read goes to the owner. |
+| 2 | Verified candidate, registry finding | phase `verified`, the candidate is live, and the base line check has a finding, whatever else passes or fails | The candidate stays. No way back. The hold stays, and the finding goes to the owner. |
+| 3 | Verified candidate, another check fails | phase `verified`, the candidate is live, no finding, and a check fails | The way back. |
+| 4 | Verified candidate, clean | phase `verified`, the candidate is live, and every check passes | The hold ends, and the rollout is done. "First use" follows, outside it. |
+| 5 | Confirmed return, clean | phase `rolled_back`, the retained release is live, and every check passes | The rollout has failed, and the hold ends. |
+| 6 | Confirmed return, not clean | phase `rolled_back`, the retained release is live, and a check fails or has a finding | No restart. The hold stays, and the state goes to the owner. |
 
-In row 2 the candidate stays when it holds `RL`, because it keeps where the earlier release would stop. A candidate without `RL` cannot exist under "Order".
+In row 2 the candidate stays. In a deploy that brings `RL` it keeps where the earlier release would stop. In a deploy of `DE` or `ST` alone the retained release holds `RL` as well, and the candidate stays because no restart is made on a registry that has a finding (plan round 3, should-change).
 
-## Before a test write
+## First use
 
-*(Plan round 2 point 3; steer 27.)* Row 4 was true when it was read. A registry that restarts alone afterwards and skips the test app's file leaves the invocation, the activation record and the live release as they were, and a redeploy with the domain supplied then sees no previous row and replaces that app's only file. So immediately before each test write three things are read again, and the write is made only when all three hold:
-
-1. *The candidate's identity:* its fresh record still `verified`, and it still live.
-2. *The registry:* the base line check for the present invocation, its four records, with no finding.
-3. *The expected row:* the test app's live row and its file equal the base line's row for that app, its service VM, which the write will displace, among the fields; and that VM runs.
-
-A finding in any of them, or one that cannot be read, **ends R3**: no write, the candidate stays, no way back while a finding is open, the hold stays, and what was read goes to the owner. This narrows the window to the seconds between the reads and the write. It cannot make them atomic with the write: the checks are made from a shell, and the registry can restart after the last of them. What the window still leaves is caught, late, by "The end of a test step".
-
-## A test redeploy
-
-*(Plan round 2 point 4; steer 27.)* The test redeploy of `RL`, and that of `ST` in its own deploy, are made so that what they must produce is known beforehand.
-
-- **The domain is kept and the host is one.** The redeploy supplies the domain the test app's row already has, and that app has that one routed host. A redeploy with another domain replaces the old one, and no rule of "How it advances" would then be right for the old host.
-- **The expected row comes from the deploy's result, not from the registry.** A successful final result names the app, the new service VM, the release snapshot and the URL (`deploy/orchestrator.ex:160–168`; `api/router.ex:2982–2989`). The expected row is: those four; the port the deploy was given; and every other field as the base line's row had it, the domain and the owner among them (`deploy/registry.ex:211–247`).
-- **It is compared before the base line advances,** field by field, with the file of that app and with the live row, the time of the update left out. Only when all three agree does the base line take the expected row.
-- **On a difference** the row and the file as observed are recorded apart, as an observation. They never become the expectation: a wrong row must not be what a later step or a way back is then compared with. The step has failed, and "The end of a test step" follows.
-
-## The end of a test step
-
-*(Round 3 point 2; plan round 1 point 2; steer 24.)* After each test step, its own assertions are read and the checks are made again, against the base line as that step advanced it. A step **passes** when its assertions passed and the repeated checks pass. For a redeploy the assertions include the comparison of "A test redeploy". Only a pass permits the next test step, and only after "Before a test write" has been made again for it. **The order** (steer 25, 26) in a joint deploy of `RL` and `DE` is that of the changes' dependence: the test redeploy of `RL`, then the test edit of `DE`, which leans on a registry seen to load completely and to answer its count. The step of `ST` is the only one of its own deploy (plan round 2 point 2). A step that fails, has a finding or cannot be read **ends R3**: no further test step is made, whatever the hold's exception would otherwise allow, because the next step's write could replace a record the registry no longer holds in memory. A way back, from any place, cancels every test step not yet made. The hold ends only when every test step passed. Otherwise:
-
-- a registry finding in the repeated checks: the candidate stays, no way back, the hold stays, and the finding goes to the owner;
-- an assertion or a check that fails or cannot be read, without a finding: the hold stays and the state goes to the owner. A way back from there is the way back below, under its own rules;
-- the candidate's identity read again between two steps and found changed, or not readable (plan round 2, should-change): the same. No further write, the hold stays, no restart is made, and the state as read goes to the owner.
+*(Plan round 3; steer 28.)* The first ordinary deploy and the first ordinary domain edit after the hold are not steps of the rollout. Whoever makes them reads the result: a deploy that names a kept VM, a deploy that says `unknown`, a domain edit that is refused or fails. Each is safe as it stands, and each is reported. The `rollout.md` of the change records the first of each that is seen, with its result. Where a change's own tasks name a test step R3, with its assertions, it is this first use: read when it happens, required by nothing, and the hold does not wait for it.
 
 ## The way back
 
 Nothing on disk changes shape with any of the three changes, so the way back is the retained release, by the runbook's controller rollback (`docs/runbooks/application-releases.md:1174–1179`), which is the same activation as a deploy.
 
 - It is not made while a registry finding is open (row 2), nor under `unreadable` or `lost`.
-- The hold stands, or is taken again with a new base line.
+- The hold stands, and the base line is the one of R0; or the hold was released and is taken again, with the base line check made anew and a new base line recorded first.
 - The certificate-store read is made immediately before the restart.
 - **It is credited only on evidence** (round 3 point 4): the fresh record of that activation, found as in "After the deploy" from a list saved before the command, has the retained release as its candidate, the release left as its previous and the phase `verified`; the retained release is live; and the checks pass against the base line. A way back whose own activation returned to the candidate, failed, or cannot be read is not credited: the hold stays, no further restart is made, and the state as read goes to the owner.
 - The registry copy of R0 is evidence, not a step. The hold ends when the way back is credited.
@@ -154,11 +137,11 @@ Nothing on disk changes shape with any of the three changes, so the way back is 
 
 Run by the owner, or by the orchestrator under the grant on `mjolnir-08hs`, after the gates and the rehearsal of every change in the deploy. Each step records what it read. A change's `tasks.md` gives its lines the same names.
 
-- **R0. The hold begins.** What each change records before it, from existing evidence only; without it the rollout stops. Then the certificate-store precondition; the base line check, its four records each written down; the base line. With a finding, or a certificate precondition that fails or cannot be read: "A finding", and the rollout stops. Otherwise a rollback set under `/var/lib/mjolnir/rollback/` (0700 root): the path of the live controller release, a copy of the deploy registry directory, the base line, the list of the activation directories, the status as read, and `SUMS`. The test VM of the campaign is killed.
-- **R1. The deploy command**, with the second read: the time the driver was stopped and that it was seen stopped, its `ssh` child and that child's command line at both looks, the status and its time, and which of the three outcomes of "Which `ssh` the driver waits on" applied. With the window not proved: what was read of an activation in flight, and row 1. After a kill, the four records of "After such an abort" and whether the abort is proved, and the rollout stops; the hold ends only as "How an abort ends" says.
+- **R0. The hold begins.** What each change records before it, from what already exists. Any repeat of a rehearsal line, and the campaign's test VM killed. Then the certificate-store precondition; the base line check, its four records each written down; the base line, its guests recorded last. With a finding, a serving answer that cannot be read, or a certificate precondition that fails or cannot be read: "A finding", and the rollout stops. Otherwise a rollback set under `/var/lib/mjolnir/rollback/` (0700 root): the path of the live controller release, a copy of the deploy registry directory, the base line, the list of the activation directories, the status as read, and `SUMS`.
+- **R1. The deploy command**, from the clean worktree, with the gated commit, both readings of `git status --porcelain` and the staged `.source-revision` recorded; and with the second read: the time the driver was stopped and that it was seen stopped, its `ssh` child and that child's command line at both looks, the status and its time, and which of the three outcomes of "Which `ssh` the driver waits on" applied. With the window not proved: what was read of an activation in flight, and row 1. After a kill, the four records of "After such an abort" and whether the abort is proved, and the rollout stops; the hold ends only as "How an abort ends" says.
 - **R2. After the deploy:** the fresh activation record and the live release, recorded; the checks; the row of the table, named.
-- **R3. The test steps**, for row 4 only, one at a time: "Before a test write", its three reads recorded; the step as its change states it, a redeploy by "A test redeploy" with the expected row written down before it is compared; then "The end of a test step". The first that does not pass, and a read before a write that does not hold, end R3.
-- **R4. The way back**, when a row or the end of a test step sends there, or by decision afterwards, with the list of the activation directories saved again before its command. It cancels the test steps not yet made.
+- **R3. First use.** Not a step of the rollout: "First use".
+- **R4. The way back**, when a row sends there, or by decision afterwards, with the list of the activation directories saved again before its command.
 
 ## Unverified
 
@@ -167,58 +150,25 @@ Read from the code, the runbook and the reviews; nothing here was run.
 - That `_SYSTEMD_INVOCATION_ID` with `systemctl show -p InvocationID` selects exactly the lines of the present run of `mjolnir.service` on that host is how journald is documented, not tried there. Nor that the invocation's start time and its earliest journal line can be compared as item 2 says.
 - That a local driver stopped with `SIGSTOP` issues no activation while its `ssh` child carries the build is the review's trace of `scripts/deploy.sh:71–87`, `106–114`, confirmed in round 3 and not run. What an abort leaves on the host is what the rehearsal of the abort shows.
 - That a fresh record is found by the saved list and its two paths was read from `release_control.py:287–292`, `332`, not tried. It is rehearsed beside the abort, with the journal selection of the first point (plan round 1): the list saved, an activation made, its record found and an older record of the same candidate passed over.
-- That `mjolnir-gateway serving` gives the whole table in a form two readings of which can be compared host by host is the runbook's (`docs/runbooks/application-releases.md:255–256`), not tried for this comparison; the rehearsal tries it (plan round 2).
+- That `mjolnir-gateway serving` gives the whole table in a form two readings of which can be compared host by host is the runbook's (`docs/runbooks/application-releases.md:255–256`), not tried for this comparison; the rehearsal tries it (plan round 2). That each entry of `.applied.hosts[]` carries `serving`, a kind and the backend fields named in "The base line" is the review's reading of `native/mjolnir_gateway/src/serving.rs:1063–1105`.
 - That the stopped driver has exactly one `ssh` child whose command line shows the remote unit's name is read from `scripts/deploy.sh:8`, `107–114`, where `remote` runs one `ssh` with the whole command as its argument; not tried. The rehearsal of the abort shows it, or shows that it is not so, and then the deploy does not start (plan round 2).
 - The exact command of the runbook's controller rollback is cited, not restated.
 
-## Answers to advise round 3
+## Answers to advise round 3 of the plan
 
-`reviews/2026-12-31-advise-3.md`; steer 21 and 22. Read before the answers: `scripts/release_control.py:280–336`; `docs/runbooks/application-releases.md:1170–1182`; `deploy/registry.ex:311–317`, `386–392`.
-
-**Must change**
-
-1. *Taken.* "After the deploy": six rows tried from the top, uncertainty first; a verified candidate divided into finding, other failure and clean; a confirmed return divided into clean and not clean, which holds and reports with no test step and no restart. An unreadable check is row 1 and so can no longer mean both a way back and no restart.
-2. *Taken.* "The end of a test step": the hold ends only on the step's assertions and the repeated checks; a finding keeps the candidate and the hold and forbids the way back; a failed or unreadable check has a held exit.
-3. *Taken.* "The registry precondition", item 4: decoded names all different and equal to the live names, each file's name the slug of its own name, no two names on one path. "A finding": no file is touched by hand; a test step's ordinary replacement is the one exception.
-4. *Taken.* "The way back", "It is credited only on evidence".
-
-**Should change**
-
-- *Timestamps, the id read again, explicit unknowns: taken.* "The registry precondition", items 1 and 2; "A finding".
-- *The driver seen stopped, `SIGKILL`, the abort's records and its rehearsal: taken.* "The second read" and "After such an abort"; step R1; task RH5 of this change.
-- *The activation record and the live release: taken.* "After the deploy", "What is read first"; `rollback_requested` is row 1.
-
-## Answers to advise round 1 of the plan
-
-`reviews/2026-12-31-advise-plan-1.md`; steer 24. Read before the answers: `scripts/release_control.py:284–336`; `scripts/deploy.sh:68–114`; `gateway/cert_requests.ex:874–892`; `docs/runbooks/application-releases.md:255–256`.
+`reviews/2026-12-31-advise-plan-3.md`; steer 28 to 30. Read before the answers: `scripts/deploy.sh:71–83`; `docs/runbooks/application-releases.md:8–15`, `253–262`; `native/mjolnir_gateway/src/serving.rs:1063–1070`.
 
 **Must change**
 
-1. *Taken.* "The hold", "Before the hold, existing evidence only"; step R0; task R0 of this change.
-2. *Taken.* "The end of a test step": a pass alone permits the next step, on the same candidate read again; any other end closes R3; a way back cancels the rest. "The hold" binds its exception to that section; steps R3 and R4.
-3. *Taken.* "The base line", "How it advances": the row, the routes it implies and the guests. "After the deploy", the checks: the gateway's actual table against the expected routes.
-4. *Taken, in the plan alone (steer 24).* "The way back", "This rule controls for every change". The accepted contract of `DE` is not edited; where its R4 and this section differ, this section is the rule.
+1. *Its subject is removed (steer 28).* No test redeploy is made, so no inputs are left to bound. "Why no test write is made"; "First use".
+2. *Taken (steer 30).* "The base line", the routes: serving entries only, by name, kind and backend. The alternative that allowed by-name extras is gone with the test app.
+3. *Taken (steer 30).* "The base line", the guests; step R0 records them last.
+4. *Taken (steer 29).* "The deploy command", "Where it is run from"; step R1; task RH5 of this change.
+5. *Its subject is removed (steer 28).* There is no write whose window could be misstated.
 
 **Should change**
 
-- *A proved abort and an unproved one: taken.* "How an abort ends"; step R1.
-- *Direct entry into `lost`, and no comparison with `main`: taken.* The last paragraph of "The certificate-store precondition"; "A finding".
-- *The saved list and the fresh record with both paths, rehearsed: taken.* "After the deploy", "What is read first"; row 1; "The way back"; steps R0, R2 and R4; "Unverified"; task RH5 of this change. The pointer in `DE`'s tasks to "the other three rows" is left as it is, because that directory is not edited now.
+- *The two explanations limited: taken where the subject remains.* The sentence below the table of "After the deploy"; the other was in "Before a test write", which is gone.
+- *An unreadable serving answer at R0, and the backup prerequisites: taken.* "The base line", the routes; "The deploy command".
 
-## Answers to advise round 2 of the plan
-
-`reviews/2026-12-31-advise-plan-2.md`; steer 26 and 27. Read before the answers: `scripts/deploy.sh:8`, `107–114`; `deploy/orchestrator.ex:158–168`; `deploy/registry.ex:211–247`; `docs/runbooks/application-releases.md:253–262`.
-
-**Must change**
-
-1. *Taken.* "Which `ssh` the driver waits on": the child's command line names the build unit of this release, read before and after the status; three outcomes; a window not proved is row 1 even on a healthy status, with an activation in flight recorded. "How an abort ends" no longer accepts "had not yet reached it". Step R1.
-2. *Taken, as steer 26 decides.* "Order", "The permitted groupings": `ST` alone, after both. "What this plan covers", "How it advances" and "The end of a test step" no longer describe three steps under one activation; steer 25's order stays for `RL` with `DE`.
-3. *Taken.* "Before a test write": identity, the registry check for the present invocation and the expected row with its previous VM, before every write; a finding or an unreadable result ends R3 held and reported. The section says that it narrows the window and is not atomic with the write.
-4. *Taken.* "A test redeploy": the existing domain, one host, the expected row from the final result and the base line, compared with the file and the live row before the base line advances; an observed wrong row is kept apart. "How it advances", the row.
-
-**Should change**
-
-- *The comparison by host and backend, the pid, the extras, the rehearsal: taken.* "How the table is read and compared"; "How it advances", the routes; "Unverified"; task RH5 of this change.
-- *The identity recheck between steps: taken.* "The end of a test step", third bullet.
-
-One sentence of the second text was broken by its own edit ("Then and the live release") and is mended in "After the deploy".
+**Removed by steer 28:** the sections "Before a test write", "A test redeploy" and "The end of a test step"; "How it advances"; the order of test steps; the hold's exception; the words "test step" in the table's rows and in steps R3 and R4; the paragraph on existing evidence, of which one sentence remains.
