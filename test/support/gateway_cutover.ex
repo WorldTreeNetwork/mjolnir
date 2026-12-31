@@ -4,6 +4,11 @@ defmodule Mjolnir.Test.StandInVm do
 
   `on_state` runs inside the state read, so between that read and the decision.
   Like a real VM it outlives `Mjolnir.VMRegistry`.
+
+  A stop request is answered by the clause of `Mjolnir.VM` itself. `now` is the
+  clock it is judged by, when it is not the node's. `on_stop_by` runs before the
+  clause and `on_terminate` at the end of an accepted stop. `:block` as a message
+  holds the process until it gets `:release`.
   """
   use GenServer
 
@@ -17,7 +22,9 @@ defmodule Mjolnir.Test.StandInVm do
   def init(opts) do
     Process.flag(:trap_exit, true)
     if opts[:register] != false, do: {:ok, _} = register(opts.id)
-    {:ok, Map.merge(%{state: :running, on_state: nil}, opts)}
+
+    defaults = %{state: :running, on_state: nil, now: nil, on_stop_by: nil, on_terminate: nil}
+    {:ok, Map.merge(defaults, opts)}
   end
 
   defp register(id), do: Registry.register(Mjolnir.VMRegistry, id, nil)
@@ -30,14 +37,43 @@ defmodule Mjolnir.Test.StandInVm do
     {:reply, %{state: vm.state, net_config: net}, %{vm | on_state: nil}}
   end
 
+  def handle_call({:stop_by, expiry}, from, vm) do
+    if vm.on_stop_by, do: vm.on_stop_by.(expiry)
+
+    # The answer of the real clause, whatever tuple carries it.
+    case Mjolnir.VM.handle_call({:stop_by, by_clock(vm.now, expiry)}, from, %{state: vm.state}) do
+      {:reply, answer, _} -> {:reply, answer, vm}
+      {:stop, reason, _} -> {:stop, reason, vm}
+      {:stop, reason, answer, _} -> {:stop, reason, answer, vm}
+      {:noreply, _} -> {:noreply, vm}
+    end
+  end
+
   def handle_call({:set, changes}, _from, vm), do: {:reply, :ok, Map.merge(vm, changes)}
 
   def handle_call(:unregister, _from, vm) do
     {:reply, Registry.unregister(Mjolnir.VMRegistry, vm.id), vm}
   end
 
+  # An expiry that the node's clock judges as `now` judges the one given.
+  defp by_clock(nil, expiry), do: expiry
+
+  defp by_clock(now, expiry) do
+    shift = if Mjolnir.VM.in_time?(now.(), expiry), do: 60_000, else: -1
+    System.monotonic_time(:millisecond) + shift
+  end
+
   @impl true
+  def handle_info(:block, vm) do
+    receive do
+      :release -> {:noreply, vm}
+    end
+  end
+
   def handle_info(_, vm), do: {:noreply, vm}
+
+  @impl true
+  def terminate(_reason, vm), do: if(vm.on_terminate, do: vm.on_terminate.())
 end
 
 defmodule Mjolnir.Test.GatewayCutover do

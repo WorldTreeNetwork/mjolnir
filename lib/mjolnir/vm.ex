@@ -446,6 +446,18 @@ defmodule Mjolnir.VM do
     end
   end
 
+  @doc """
+  The registered process of `vm_id`, looked up by the exact id and then by the
+  canonical one. Raises `ArgumentError` while the registry itself is restarting.
+  """
+  @spec registered_process(vm_id()) :: pid() | nil
+  def registered_process(vm_id) do
+    case registered(vm_id) do
+      [{pid, _}] -> pid
+      [] -> nil
+    end
+  end
+
   @doc "Allow `xid` to open this VM's terminal without becoming the owner."
   @spec grant_pty(vm_id(), String.t()) :: {:ok, [String.t()]} | {:error, term()}
   def grant_pty(vm_id, xid) when is_binary(xid) do
@@ -1821,6 +1833,10 @@ defmodule Mjolnir.VM do
 
   defp reply_queued_await_boot(_state, _reply), do: :ok
 
+  @doc "Whether a request that expires at `expiry` is in time at `now`. At the expiry it is."
+  @spec in_time?(integer(), integer()) :: boolean()
+  def in_time?(now, expiry), do: now <= expiry
+
   @impl true
   def handle_call(:await_boot, _from, %{state: :running} = state) do
     {:reply, {:ok, state}, state}
@@ -1904,6 +1920,24 @@ defmodule Mjolnir.VM do
 
   def handle_call(:get_state, _from, state) do
     {:reply, state, state}
+  end
+
+  # A stop that is void after `expiry`, a reading of this node's monotonic clock in
+  # milliseconds: whoever sent it may have given up long before this process is
+  # free to take it. The answer leaves before the stop begins, and the stop tuple
+  # carries none, because OTP would send that one after `terminate/2`.
+  def handle_call({:stop_by, expiry}, from, state) do
+    cond do
+      not in_time?(System.monotonic_time(:millisecond), expiry) ->
+        {:reply, {:refused, :expired}, state}
+
+      state.state != :running ->
+        {:reply, {:refused, :not_running}, state}
+
+      true ->
+        GenServer.reply(from, :accepted)
+        {:stop, :normal, state}
+    end
   end
 
   # Persistent secrets and restart_policy: :never cannot go dormant

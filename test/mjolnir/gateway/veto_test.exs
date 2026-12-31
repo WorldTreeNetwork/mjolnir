@@ -4,7 +4,8 @@ defmodule Mjolnir.Gateway.VetoTest do
   `finish_routed` clause, the one conjunct in `maybe_stop`, the
   `publish_route` clause that keeps the term, the veto helpers, and the hunks
   of `remove-elixir-gateway-parser` that ask typed rows, in their places.
-  Everything else in the stop files matches 87eec25f. The router is that of
+  Everything else in the stop files matches 87eec25f, and `vm.ex` does with the hunks
+  of `add-serialised-vm-stop`. The router is that of
   87eec25f with the four hunks of `add-one-certificate-store` and the two actors
   of `add-domain-edit-on-current-row` in their places, and the deploy registry with
   the hunks of the second, and after them those of `add-registry-complete-load`, in
@@ -23,13 +24,8 @@ defmodule Mjolnir.Gateway.VetoTest do
   @domain "app.worldtree.network"
 
   test "stop files match 87eec25f outside the veto hunks" do
-    for file <- [
-          "lib/mjolnir/vm.ex",
-          "lib/mjolnir/deploy/vm_lock.ex"
-        ] do
-      {out, 0} = System.cmd("git", ["show", "87eec25f:#{file}"])
-      assert File.read!(file) == out
-    end
+    {out, 0} = System.cmd("git", ["show", "87eec25f:lib/mjolnir/deploy/vm_lock.ex"])
+    assert File.read!("lib/mjolnir/deploy/vm_lock.ex") == out
 
     {old, 0} = System.cmd("git", ["show", "87eec25f:lib/mjolnir/deploy/runtime.ex"])
     new = File.read!("lib/mjolnir/deploy/runtime.ex")
@@ -63,6 +59,42 @@ defmodule Mjolnir.Gateway.VetoTest do
       end)
 
     assert stripped == permitted
+  end
+
+  # `add-serialised-vm-stop`, D8.
+  test "the VM is 87eec25f with the hunks of the stop that expires in their places" do
+    {old, 0} = System.cmd("git", ["show", "87eec25f:lib/mjolnir/vm.ex"])
+    new = File.read!("lib/mjolnir/vm.ex")
+    permitted = permitted(old, vm_hunks())
+    assert new == permitted
+
+    {_, clause, _, _} = Enum.find(vm_hunks(), &(elem(&1, 1) =~ "{:stop_by, expiry}"))
+    before = "  # Runs the vsock round-trip OFF the GenServer (mjolnir-8ie).\n"
+    exact = "    case Registry.lookup(Mjolnir.VMRegistry, vm_id) do\n      [] ->\n"
+
+    for {what, other} <- [
+          moved: new |> String.replace(clause, "") |> String.replace(before, clause <> before),
+          repeated: String.replace(new, clause, clause <> clause),
+          unexpiring:
+            String.replace(
+              new,
+              "not in_time?(System.monotonic_time(:millisecond), expiry) ->",
+              "is_nil(expiry) ->"
+            ),
+          # The lines beside a hunk.
+          surroundings:
+            String.replace(
+              new,
+              "  # Persistent secrets and restart_policy: :never cannot go dormant\n",
+              ""
+            ),
+          # `registered/1` without its second lookup.
+          exact_only: String.replace(new, exact, exact <> "        [] ->\n"),
+          longer: new <> "\n"
+        ] do
+      assert other != new, "#{what}: nothing was changed"
+      refute other == permitted, "#{what}"
+    end
   end
 
   # The permitted registry is built as the permitted router below: each hunk at the
@@ -594,6 +626,81 @@ defmodule Mjolnir.Gateway.VetoTest do
       ],
       "names" => []
     }
+  end
+
+  # As `router_hunks/0`: W2 and W3 of `add-serialised-vm-stop`, D8.
+  defp vm_hunks do
+    [
+      # W2, the lookup.
+      {~S'''
+             [] ->
+               {:error, :not_found}
+           end
+         end
+
+       ''',
+       ~S'''
+         @doc """
+         The registered process of `vm_id`, looked up by the exact id and then by the
+         canonical one. Raises `ArgumentError` while the registry itself is restarting.
+         """
+         @spec registered_process(vm_id()) :: pid() | nil
+         def registered_process(vm_id) do
+           case registered(vm_id) do
+             [{pid, _}] -> pid
+             [] -> nil
+           end
+         end
+
+       ''',
+       ~S'''
+         @doc "Allow `xid` to open this VM's terminal without becoming the owner."
+       ''', ""},
+      # W3, the comparison and the clause.
+      {~S'''
+         defp reply_queued_await_boot(_state, _reply), do: :ok
+
+       ''',
+       ~S'''
+         @doc "Whether a request that expires at `expiry` is in time at `now`. At the expiry it is."
+         @spec in_time?(integer(), integer()) :: boolean()
+         def in_time?(now, expiry), do: now <= expiry
+
+       ''',
+       ~S'''
+         @impl true
+         def handle_call(:await_boot, _from, %{state: :running} = state) do
+       ''', ""},
+      {~S'''
+         def handle_call(:get_state, _from, state) do
+           {:reply, state, state}
+         end
+
+       ''',
+       ~S'''
+         # A stop that is void after `expiry`, a reading of this node's monotonic clock in
+         # milliseconds: whoever sent it may have given up long before this process is
+         # free to take it. The answer leaves before the stop begins, and the stop tuple
+         # carries none, because OTP would send that one after `terminate/2`.
+         def handle_call({:stop_by, expiry}, from, state) do
+           cond do
+             not in_time?(System.monotonic_time(:millisecond), expiry) ->
+               {:reply, {:refused, :expired}, state}
+
+             state.state != :running ->
+               {:reply, {:refused, :not_running}, state}
+
+             true ->
+               GenServer.reply(from, :accepted)
+               {:stop, :normal, state}
+           end
+         end
+
+       ''',
+       ~S'''
+         # Persistent secrets and restart_policy: :never cannot go dormant
+       ''', ""}
+    ]
   end
 
   # As `router_hunks/0`: P1 to P5 of `add-domain-edit-on-current-row`, D3. Another
