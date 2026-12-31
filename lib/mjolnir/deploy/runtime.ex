@@ -1116,7 +1116,7 @@ defmodule Mjolnir.Deploy.Runtime do
     %{
       spawn: &Mjolnir.VM.spawn/1,
       exec: &Mjolnir.VM.exec/3,
-      get_ticket: &Mjolnir.VM.get_ticket/1,
+      get_ticket: &Mjolnir.Deploy.Ticket.get/1,
       registry_get: &Mjolnir.Deploy.Registry.get/1,
       registry_put: &Mjolnir.Deploy.Registry.put/2,
       stop: &Mjolnir.VM.stop/1,

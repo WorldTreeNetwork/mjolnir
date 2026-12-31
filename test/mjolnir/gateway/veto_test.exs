@@ -2,7 +2,7 @@ defmodule Mjolnir.Gateway.VetoTest do
   @moduledoc """
   D9. The veto only keeps a VM. `deploy/runtime.ex` is that of 87eec25f with the
   veto, the hunks of `remove-elixir-gateway-parser` that ask typed rows, and Q1 to Q5
-  of `add-serialised-vm-stop`, each in its place; `vm.ex` with W1 to W3 of the last;
+  of `add-serialised-vm-stop`, and the ticket op of mjolnir-z1ig, each in its place; `vm.ex` with W1 to W3 of the last;
   and `deploy/vm_lock.ex` as it was. The router is that of
   87eec25f with the four hunks of `add-one-certificate-store` and the two actors
   of `add-domain-edit-on-current-row` in their places, and the deploy registry with
@@ -31,7 +31,7 @@ defmodule Mjolnir.Gateway.VetoTest do
   end
 
   # `add-serialised-vm-stop`, D8. First the hunks that the file had before that change,
-  # the whole veto among them, and then Q1 to Q5.
+  # the whole veto among them, then Q1 to Q5, and then the ticket op of mjolnir-z1ig.
   test "the deploy runtime is 87eec25f with its hunks in their places" do
     {old, 0} = System.cmd("git", ["show", "87eec25f:lib/mjolnir/deploy/runtime.ex"])
     new = File.read!("lib/mjolnir/deploy/runtime.ex")
@@ -42,7 +42,7 @@ defmodule Mjolnir.Gateway.VetoTest do
         String.replace(text, deployed, now)
       end)
 
-    permitted = permitted(before, stop_hunks())
+    permitted = before |> permitted(stop_hunks()) |> permitted(ticket_hunks())
     assert new == permitted
 
     note = "    ops = Map.put(ops, :note, Mjolnir.Gateway.BaseFile.activity())\n\n"
@@ -828,6 +828,15 @@ defmodule Mjolnir.Gateway.VetoTest do
          end
 
        '''}
+    ]
+  end
+
+  # mjolnir-z1ig: the ticket wait asks the guest when the boot-time wait missed it.
+  defp ticket_hunks do
+    [
+      {"      exec: &Mjolnir.VM.exec/3,\n", "      get_ticket: &Mjolnir.Deploy.Ticket.get/1,\n",
+       "      registry_get: &Mjolnir.Deploy.Registry.get/1,\n",
+       "      get_ticket: &Mjolnir.VM.get_ticket/1,\n"}
     ]
   end
 
