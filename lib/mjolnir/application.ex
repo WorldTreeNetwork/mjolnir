@@ -13,6 +13,8 @@ defmodule Mjolnir.Application do
 
   @impl true
   def start(_type, _args) do
+    # Before any child can edit the base configuration of the gateway.
+    Mjolnir.Gateway.BaseFile.count_edits()
     Mjolnir.Biscuit.authority()
 
     api_port = Application.get_env(:mjolnir, :api_port, 4000)
