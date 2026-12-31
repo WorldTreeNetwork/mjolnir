@@ -53,7 +53,7 @@ D5 suggests how each thing is observed; what binds is the mutants (D3, steer 12;
 ## Gates
 
 - [x] G1 Mac: gateway, deploy and API suites over at least four seeds at both commits; the warning set compared with `warnings-4acf8ce9.txt`.
-- [ ] G2 Linux, OTP 27, in the campaign's test VM (`. /srv/rehearsal/bin/env.sh`; tree `/srv/mj`): the three suites at each commit, the full tree once at the head, `MJOLNIR_API_PORT` set per run. (Second text, 2026-12-31.) The gate of D4 is that the three suites pass at each commit. Failures of the full tree that belong to the families failing on the base commit in that VM are listed apart, each with its family, and count neither for nor against the gate; a failure outside those families fails G2.
+- [x] G2 Linux, OTP 27, in the campaign's test VM (`. /srv/rehearsal/bin/env.sh`; tree `/srv/mj`): the three suites at each commit, the full tree once at the head, `MJOLNIR_API_PORT` set per run. (Second text, 2026-12-31.) The gate of D4 is that the three suites pass at each commit. Failures of the full tree that belong to the families failing on the base commit in that VM are listed apart, each with its family, and count neither for nor against the gate; a failure outside those families fails G2.
 - [ ] G3 Code review before the rehearsal.
 
 ## Rehearsal, in the test VM
