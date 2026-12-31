@@ -1,6 +1,6 @@
 # Tasks
 
-Second text, 2026-12-31. `D1` to `D6` are in [`design.md`](design.md); a task states no rule of its own. "Steer point n" is `../add-serialised-vm-stop/steer.md`. The tasks keep the names they had as Part A of `add-serialised-vm-stop` (A1 to A3, TA1 to TA3, RH2, RH3); the other lines are new with the split.
+Second text of this change, 2026-12-31, after advise round 1. `D1` to `D6` are in [`design.md`](design.md); a task states no rule of its own. "Steer n" is [`steer.md`](steer.md) of this directory. The tasks A1 to A3, TA1 to TA3, RH2 and RH3 keep the names they had as Part A of `add-serialised-vm-stop`. Lines amended now carry "(second text, 2026-12-31)".
 
 Every commit obeys the invariant of D4. Its inventories are a start, not a limit.
 
@@ -10,57 +10,81 @@ Every commit obeys the invariant of D4. Its inventories are a start, not a limit
 
 ## The build
 
-- [ ] A1 `Registry.set_domain/4`, the five steps of D1. Commit 1 of D4.
-- [ ] A2 `Domains.set_domain/3` and `Domains.remove_domain/2` take `:actor` and call A1; their `ops` seam offers `registry_set_domain` in place of `registry_put`; the router passes the actor it authorised (D1). Commit 2 of D4.
-- [ ] A3 The comparison of D3. In commit 1, `deploy/registry.ex` leaves the list of `veto_test.exs`, and the same commit holds one test for each of R1 to R7 and the order test of D1's steps. In commit 2, `api/domains.ex` leaves the list with the test of N1, and the router comparison gains the two hunks of A2 and nothing else. The builder's report has one row per condition: the mutant, the test, the failing line. The mutants:
-  - R1: `put` without the count; `set_domain/4` without the count (two rows).
+- [ ] A1 `Registry.set_domain/4`, the six steps of D1, and the start option `:rename` of D5. Commit 1 of D4. (Second text, 2026-12-31: step 4 and the option.)
+- [ ] A2 `Domains.set_domain/3` and `Domains.remove_domain/2` take `:actor` and call A1; their `ops` seam offers `registry_set_domain` in place of `registry_put` and merges the process-local key of D5; the router passes the actor it authorised (D1). Commit 2 of D4.
+- [ ] A3 The comparison of D3. In commit 1, `deploy/registry.ex` leaves the list of `veto_test.exs`, and the same commit holds one test for each of R1 to R12 and the order test. In commit 2, `api/domains.ex` leaves the list with the tests of N1 to N10, and the router comparison gains the two hunks of A2 in the order D3 gives, with the four altered routers that must not pass. The builder's report has one row per mutant: the mutant, the test (an existing one by file and line, or the new one), the failing line. The mutants (second text, 2026-12-31: R5 replaced; R8 to R12, N2 to N10 and three order mutants added):
+  - R1: `put` without the count; `set_domain/4` without the count.
   - R2: the count kept under the id as given.
   - R3: the displacement carrying the count of the new VM in place of the displaced one's.
   - R4: `named` ignoring other rows.
-  - R5: `named` ignoring extras; then ignoring only an extra given by app name (two rows).
+  - R5: `named` ignoring extras; ignoring the key `"vm_id"`; ignoring the key `:vm_id`. Each on a case with no row left that names the VM. No mutant for an extra given by app name (D3).
   - R6: a fixed epoch.
-  - R7: the table changed before the rename, in `put` and in `set_domain/4` (two rows).
+  - R7: the table changed before the rename, in `put` and in `set_domain/4`.
+  - R8: `put` never inheriting the domain; `put` inheriting it over an explicit `nil`.
+  - R9: the displacement without the stored domain; with an epoch that is not the registry's.
+  - R10: `named` comparing ids as given, for a row and for an extra.
+  - R11: each of the owner, the domain and the port left out of the file; each left out of the load.
+  - R12: step 4 removed; step 4 comparing the file's name without regard to case.
   - N1: the edit writing the VM id of the row it read first.
-  - The order: the policy applied before the row is looked up, so that the operator creates or passes a missing row; the file written before the policy.
+  - N2: the operator in place of the actor, in the removal only and in the set only; the removal sent as `:set_domain`; a default actor when none is given.
+  - N3: the canonical check removed.
+  - N4: the reserved hosts and the apexes read in two calls.
+  - N5: an unreadable configuration read as an empty one.
+  - N6: the reserved check removed.
+  - N7: the apex check removed.
+  - N8: no reconciliation after a write; a reconciliation after a refusal.
+  - N9: the owner left out of the app list.
+  - N10: the apex checked before the app is looked for.
+  - The order: the policy applied before the row is looked up, so that the operator creates or passes a missing row; the file written before the policy; the read and the policy in one call and the write in a second; the file written from a row read before the call; the file written and the table left.
 
 ## Tests
 
-- [ ] TA1 *The operation by itself.* For both actions:
-  - the row read back after a set and then a remove has its VM id, owner, port, stateful flag, release, URL and four guest fields as before, a later time of update, and the count of the VM it names was raised once per edit;
-  - no row: `not_found`, also for the operator, and no file is created;
-  - the operator succeeds on a row of any owner and on a row without an owner; a user is refused on a row without an owner; a Sites token is refused; an owner whose stored id is in the other of its two spellings succeeds;
+How each thing is observed is in D5. The registry of TA1 and TA4 is one started for the test with the `:rename` option.
+
+- [ ] TA1 *The operation by itself.* (Second text, 2026-12-31: the observations of D5, "What is observed at the write", apply to every line.) For both actions, on a row seeded with the time of update `1`:
+  - the row read back after a set and then a remove has its VM id, owner, port, stateful flag, release, URL and four guest fields as before, a later time of update, and the count of the VM it names was raised once per edit; the file decodes to that row after each;
+  - one call reaches the registry per edit;
+  - no row: `not_found`, also for the operator; no file is created and the rename is not called;
+  - the operator succeeds on a row of any owner and on a row without an owner; a user is refused on a row without an owner; a Sites token is refused, also when its id equals the stored owner string; an actor of `nil` and an actor without a user id are refused; an owner whose stored id is in the other of its two spellings succeeds. After each refusal: no rename, the bytes of before;
   - an action outside the two, `:set_domain` with `nil` or an empty string, and `:remove_domain` with a domain are refused;
-  - a write that fails (the registry's directory replaced by a plain file, which fails for root as well) leaves the table and the count as they were. *Wrong implementation that must fail:* the table changed before the rename.
-- [ ] TA2 *The race, forced.* The real `Domains` code with a gate in its `registry_get` seam: the edit is held after its first read of a row that names A; a deploy replaces A with B and runs to its end; the edit is released. The row names B with the edited domain, A's count is unchanged, A is stopped, and the next render has a route to B and none to A. Once for a set and once for a remove (after which the render has no route for the name and the row names B). *Wrong implementation that must fail:* the read and write of `main`.
-- [ ] TA3 *The owner changed.* The router's authorisation passes; a gate holds the edit; an operator's forced adoption gives the app another owner; the edit is released: the answer is the 404 of an app that is not found and the row is unchanged. *Wrong implementation that must fail:* the edit applied to the current row without the actor. The living scenarios "Previous VM adopted while waiting" and "Another app starts using the previous VM" pass as they do today.
+  - a rename that fails after the temporary file was written leaves the row read back, the count and the bytes as they were, and no temporary file; at the moment of the rename the table held the old row. *Wrong implementations that must fail:* the table changed before the rename; the write made in a second call; the file written before the refusal; the file written from an older row.
+- [ ] TA2 *The race with a deploy, through the router.* (Second text, 2026-12-31: through the router, with the gate of D5.) Once for `PUT` and once for `DELETE`: the request passes the router's authorisation and is held after its first read of a row that names A; a deploy replaces A with B and runs to its end; the request is released. The answer is 200; the row names B with the edited domain (after the removal, B without a domain); A's count is unchanged, A is stopped, and the next render has a route to B and none to A (after the removal, none for the name). *Wrong implementation that must fail:* the read and write of `main`.
+- [ ] TA3 *The row changed under the request, through the router.* (Second text, 2026-12-31.) For `PUT` and for `DELETE`, the request is held as in TA2, and then, as three separate cases: an operator's forced adoption gives the app another owner; the row is deleted; the row is deleted and created again by another owner. The request is released. In each of the six:
+  - the complete answer, status, content type and body, equals the answer to the same request made when no app of that name exists;
+  - the file's bytes (or its absence), the table and the count of every VM named are those of the moment before the release; no row was created; the reconciliation was not called.
+
+  Further: a call of `Domains` without `:actor` raises and reads nothing; the operator's own edit after the adoption succeeds. *Wrong implementations that must fail:* the edit applied to the current row without the actor; the operator passed in place of the actor in one of the two calls; a refusal that writes before it answers. The living scenarios "Previous VM adopted while waiting" and "Another app starts using the previous VM" pass as they do today.
+- [ ] TA4 *Two names, one file.* (Second text, 2026-12-31; steer 8.) `Shop` of one owner on A, then `shop` of another owner on B, both written by `put`, so that the file holds `shop`. A set and a remove of `Shop`, by its owner and by the operator, are refused with `:row_identity`: the bytes, both rows and both counts are unchanged, and the rename is not called. A set and a remove of `shop` succeed. A registry then started on the same directory holds `shop` alone, on B, with what the edits of `shop` left. An edit is refused in the same way when the file is absent and when it is no valid record. Through the router, the refused edit is the 500 of a failed write with its unchanged body, and the reconciliation is not called. *Wrong implementation that must fail:* step 4 removed (the start then finds `Shop` alone).
+- [ ] TA5 *The refusals before the write.* (Second text, 2026-12-31.) N3 to N7 and N10, each with a registry write that fails the test when it is called. For a former owner who sets a name under no apex: 400 when the app was transferred before the request's first read, 404 when it was deleted.
+- [ ] TA6 *The key of D5 is a test's alone.* (Second text, 2026-12-31.) No file under `lib/` writes `:mjolnir_domain_ops`; the test reads the sources.
 
 ## Gates
 
 - [ ] G1 Mac: gateway, deploy and API suites over at least four seeds at both commits; the warning set compared with `warnings-4acf8ce9.txt`.
-- [ ] G2 Linux, OTP 27, in the campaign's test VM (`. /srv/rehearsal/bin/env.sh`; tree `/srv/mj`): the three suites at the head, the full tree once, `MJOLNIR_API_PORT` set per run. Failures are compared with the families that fail on the base commit in that VM.
+- [ ] G2 Linux, OTP 27, in the campaign's test VM (`. /srv/rehearsal/bin/env.sh`; tree `/srv/mj`): the three suites at each commit, the full tree once at the head, `MJOLNIR_API_PORT` set per run. (Second text, 2026-12-31.) The gate of D4 is that the three suites pass at each commit. Failures of the full tree that belong to the families failing on the base commit in that VM are listed apart, each with its family, and count neither for nor against the gate; a failure outside those families fails G2.
 - [ ] G3 Code review before the rehearsal.
 
 ## Rehearsal, in the test VM
 
-Snapshot `gateway-restructure-test-vm-2026-12-30`, `--memory 8192`. No KVM there: a previous VM is a stand-in process, as in the `RP` rehearsal. The preflight of D6 is read before every controller restart and its value recorded.
+Snapshot `gateway-restructure-test-vm-2026-12-30`, `--memory 8192`. No KVM there: a previous VM is a stand-in process, as in the `RP` rehearsal. (Second text, 2026-12-31.) The precondition of D6 is read before every controller restart of the rehearsal and its value recorded.
 
-- [ ] RH0 Save what the later lines go back to: the controller release that is live on production (its commit recorded), a copy of the deploy registry directory, `cert-requests.json` or the fact that there is none.
-- [ ] RH1 The release of RH0: set and remove the test app's domain. Record the row before and after; this is the base line; if the row has guest fields it shows them erased.
-- [ ] RH2 The release of this change: set and remove the test app's domain through the API. The row keeps its VM id and guest fields; a redeploy between two edits is confirmed and stops its previous stand-in; the row then names the new stand-in under the edited domain.
-- [ ] RH3 The same edit by a user after an operator's forced adoption to another owner: 404, row unchanged. The operator's own edit succeeds.
-- [ ] RH4 The way back: the release of RH0 over the rows this change wrote. It starts, reads the registry, confirms a publication, and a domain edit works as in RH1. Then forward again.
+- [ ] RH0 Save what the later lines go back to: a controller release built from the commit that A3 of `RP` records as live (the rollback target of D6), a copy of the deploy registry directory, and the fact that there is no `cert-requests.json`. (Second text, 2026-12-31.) When that commit is not yet known, the release live on production is used and RH4 is repeated before R1.
+- [ ] RH1 The release of RH0: set and remove the domain of a test app whose row has the four guest fields. Record the row before and after; this is the base line, and it shows them erased.
+- [ ] RH2 (Second text, 2026-12-31.) Seed the four guest fields again. The release of this change, through the API, in this order, the row and the publication recorded after each: set the domain; a routed redeploy, confirmed, which stops its previous stand-in; the row names the new stand-in B under the domain; remove the domain; the row names B without a domain. The guest fields and the other fields are as seeded throughout.
+- [ ] RH3 With the guest fields still as seeded: a set and a remove by a user after an operator's forced adoption to another owner give 404 and leave the row unchanged. The operator's own edit succeeds. (The adoption itself erases the guest fields, bead `mjolnir-08hs.29`; they are read before it.)
+- [ ] RH4 The way back: the release of RH0 over the rows this change wrote, with no domain edit between the switch and its checks. It starts, reads the registry, confirms a publication, and a domain edit works as in RH1. Then forward again.
 
 ## Rollout
 
 Run by the owner, or by the orchestrator under the grant on `mjolnir-08hs`, after G1 to G3 and RH0 to RH4. Not before A3 of `remove-elixir-gateway-parser` is done and recorded (D6).
 
-- [ ] R0 Save a rollback set `/var/lib/mjolnir/rollback/domain-edit-<date>/` (0700 root): the path of the live controller release, a copy of the deploy registry directory, the answer of `GET /api/apps`, what every public host serves, `CertRequests.status/0`, and `SUMS`. Kill the campaign's test VM.
-- [ ] R1 Immediately before the deploy, the preflight of D6. Then the command of D6.
-- [ ] R2 Check: the controller is active and every VM re-attached; the call page answers 200; the next publication is confirmed as `unchanged` or `socket`; `GET /api/apps` equals the answer saved in R0; the public hosts serve as saved.
+- [ ] R0 (Second text, 2026-12-31.) The precondition of D6, read and recorded: the status, the allow-list, the absence of the requests file. If it does not hold, or the status cannot be read, the rollout stops here (steer 7). Then save a rollback set `/var/lib/mjolnir/rollback/domain-edit-<date>/` (0700 root): the path of the live controller release, a copy of the deploy registry directory, the answer of `GET /api/apps`, what every public host serves, the status as read, and `SUMS`. If RH4 was not made against this release, repeat it now. Kill the campaign's test VM.
+- [ ] R1 (Second text, 2026-12-31.) The command of D6. While its build runs, the precondition of D6 is read a second time, as late as the build allows, and recorded with its time. From R0 to the end of R2 nobody changes the allow-list or the requests path.
+- [ ] R2 Check: the controller is active and every VM re-attached; the call page answers 200; the next publication is confirmed as `unchanged` or `socket`; the apps of `GET /api/apps`, compared by name, equal those saved in R0; the public hosts serve as saved.
 - [ ] R3 On the owner's test app, set the domain to its present value and read the row file: only the time of update differs from the copy of R0. The publication that follows is confirmed.
-- [ ] R4 **Way back.** The preflight of D6 and zero claims. Activate the release recorded in R0 by the runbook's controller rollback (`docs/runbooks/application-releases.md`), check as R2. No file needs restoring (D6); the registry copy of R0 is evidence, not a step.
+- [ ] R4 **Way back.** (Second text, 2026-12-31.) The precondition of D6, read again; without it there is no rollback, and "Withdraw by hand" of the runbook comes first. No domain is edited from here to the end of the checks. Activate the release recorded in R0 by the runbook's controller rollback (`docs/runbooks/application-releases.md`), check as R2. No file needs restoring (D6); the registry copy of R0 is evidence, not a step. Afterwards a domain edit of a microkernel app is followed by a redeploy of that app (D6).
 
 ## Afterwards
 
-- [ ] O1 `docs/runbooks/application-releases.md`: a domain edit changes the row as it is; a 404 on an edit can mean the app changed owner.
-- [ ] O2 Beads: close on `mjolnir-08hs.28`; on `mjolnir-08hs.9` that D1 here is live; file the guest fields an adoption erases (D2, point 2) if the owner wants it tracked.
+- [ ] O1 `docs/runbooks/application-releases.md`: a domain edit changes the row as it is; a 404 on an edit can mean the app changed owner; a 500 on every edit of one app, with `row_identity` in the log, means two app names share its file (bead `mjolnir-08hs.30`).
+- [ ] O2 (Second text, 2026-12-31.) Beads: close on `mjolnir-08hs.28`; on `mjolnir-08hs.9` that D1 here is live; link `mjolnir-08hs.29` (an adoption erases the four guest fields) and `mjolnir-08hs.30` (two names, one file) from the closing note, with what this change did and did not do for each.
