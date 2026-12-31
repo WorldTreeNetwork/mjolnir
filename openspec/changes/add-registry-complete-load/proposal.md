@@ -4,6 +4,8 @@
 
 > **Contract, second text (2026-12-31), after advise round 1 (send-back, seven points) and steer 8 to 12; not yet reviewed again.** Split out of `add-serialised-vm-stop` (node `mjolnir-08hs.9`) by point 15 of that change's `steer.md`; it ships first. The first text is commit `41aa736e`. The code is that of `0bf37fbb`. Amended places carry "(second text, 2026-12-31)". No fork is open.
 
+> **Third text (2026-12-31), after advise round 2 (send-back, five points, all in the rollout and the recovery) and steer 14 to 20; not yet reviewed again.** The rule is confirmed and unchanged. The rollout of design D6 is rewritten; the operator's repair procedure left this contract for bead `mjolnir-08hs.33`. No fork is open.
+
 **Rigor:** architecture (deploy cutover, VM stop)
 **Capability:** registry-complete-load (new)
 **Node:** `mjolnir-08hs.31`
@@ -40,11 +42,11 @@ Checked in the code of `0bf37fbb`. Paths are under `lib/mjolnir/`. Advise round 
 
 ## User journey & surfaces
 
-No new UI because nothing is added to what a deployer reads. On a host where every registry file loads, nothing changes. On a host with a file that cannot be loaded, a routed redeploy sends no stop to its previous VM and says so in the sentence of today, which names no reason (steer 6); the journal says why at the registry's start. What the operator does is in design D7.
+No new UI because nothing is added to what a deployer reads. On a host where every registry file loads, nothing changes. On a host with a file that cannot be loaded, a routed redeploy sends no stop to its previous VM and says so in the sentence of today, which names no reason (steer 6); the journal says why at the registry's start. Repairing such a registry is bead `mjolnir-08hs.33` and no part of this change (third text, 2026-12-31; steer 14).
 
 ## Out of scope
 
 - The word and the sentence for a VM kept for this reason, and everything else about the stop decision (`add-serialised-vm-stop`).
 - (Second text, 2026-12-31.) The immediate stop of a deploy without a stored domain or with routes disabled (bead `mjolnir-08hs.32`); a kept VM that nothing stops later (`mjolnir-migo`); what a complete load does not detect (design D2).
-- Repairing a registry during a rollout (steer 10; design D6, D7).
+- Repairing a registry, during a rollout or at any other time (steer 10, 14; design D6; bead `mjolnir-08hs.33`).
 - A guard in the activation against a restart under a sticky state of the certificate store (`mjolnir-08hs.24`).

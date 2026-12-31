@@ -1,11 +1,11 @@
 # registry-complete-load (delta)
 
-Second text, 2026-12-31, after advise round 1. The rule and its reasons are in [`design.md`](../../design.md), D1; the requirement names the decision and does not restate it. This requirement stood in the delta of `add-serialised-vm-stop` (second text) and moved here with the rule.
+Second text, 2026-12-31, after advise round 1. The rule and its reasons are in [`design.md`](../../design.md), D1; the requirement names the decision and does not restate it. This requirement stood in the delta of `add-serialised-vm-stop` (second text) and moved here with the rule. Third text, 2026-12-31, after advise round 2: one boundary in the requirement, and one scenario for it.
 
 ## ADDED Requirements
 
 ### Requirement: A registry that did not load completely stops no routed previous VM
-A deploy registry SHALL record at its start whether every stored record was loaded, and SHALL log when not, with the number of records it skipped. A start whose listing of the stored records failed, for any reason, SHALL count as not loaded completely. While its load was incomplete it SHALL answer no write count, and every routed deploy that displaced another VM SHALL send no stop to that VM and SHALL name it to the deployer. This SHALL last until a start of the registry that loads completely; no write and no read SHALL end it. A registry that loaded completely SHALL answer as before. (Design D1; second text, 2026-12-31: "send no stop", and every listing error.)
+A deploy registry SHALL record at its start whether every stored record was loaded, and SHALL log when not, with the number of records it skipped. A start whose listing of the stored records failed, for any reason, SHALL count as not loaded completely. While its load was incomplete it SHALL answer no write count, and every routed deploy that displaced another VM and has not already read the write count successfully SHALL send no stop to that VM and SHALL name it to the deployer. A deploy that had read a matching count from an earlier registry process, the answer still waiting for it included, is not recalled (third text, 2026-12-31). This SHALL last until a start of the registry that loads completely; no write and no read SHALL end it. A registry that loaded completely SHALL answer as before. (Design D1; second text, 2026-12-31: "send no stop", and every listing error.)
 
 Not covered, each in design D2: a deploy without a routed domain, or with routes disabled, which stops its previous VM without this check; a kept VM, which nothing stops later; what a complete load does not detect.
 
@@ -40,6 +40,11 @@ Not covered, each in design D2: a deploy without a routed domain, or with routes
 - GIVEN (second text, 2026-12-31) a registry whose directory is absent at its start, is created, and lists empty
 - WHEN an app is deployed and then redeployed, routed, and every other condition of a stop holds
 - THEN its previous VM is stopped as before
+
+#### Scenario: A count already read
+- GIVEN (third text, 2026-12-31) a routed deploy to which a completely loaded registry has answered a matching write count
+- WHEN the registry process is restarted and its new load is incomplete
+- THEN that deploy's decision goes on with the count it read, and the next deploy's sends no stop
 
 #### Scenario: The registry restarts alone
 - GIVEN (second text, 2026-12-31) a routed deploy that has written its row and has not yet read the write count successfully
