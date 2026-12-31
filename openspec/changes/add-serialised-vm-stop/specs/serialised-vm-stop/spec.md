@@ -1,12 +1,12 @@
 # serialised-vm-stop (delta)
 
-Second text after its review, 2026-12-31. The rules, their order, their numbers and their reasons are in [`design.md`](../../design.md); a requirement here names the decision it comes from and does not restate it. The requirement about a domain edit is in `add-domain-edit-on-current-row` (capability `app-domain-edit`).
+Second text after its review, 2026-12-31. The rules, their order, their numbers and their reasons are in [`design.md`](../../design.md); a requirement here names the decision it comes from and does not restate it. The requirement about a domain edit is in `add-domain-edit-on-current-row` (capability `app-domain-edit`). Third text, 2026-12-31 (steer 15): the requirement "A registry that did not load completely stops no routed previous VM" moved to `add-registry-complete-load` (capability `registry-complete-load`); one scenario here names the word for it.
 
 **Rebased at the fold.** Sentences of requirements that are still pending in other changes are changed by this one. They are edited where they then stand, not here. The requirement "A stop needs every condition the earlier controller needed" stands today in the delta of `remove-elixir-gateway-parser` (its line 21) and in the delta of `add-gateway-serving-query` (its line 343).
 
 - In that requirement, "in the deploy's process and under the same lock" becomes "in a process the deploy starts for that decision, under the same lock" (D3).
-- (Second text, 2026-12-31; round 1 point 7.) In that requirement, both clauses that say what may differ from the controller of `87eec25f` gain the same addition. "three things SHALL differ from that controller and nothing else" becomes "three things SHALL differ from that controller, and besides them only what design D1 and D3 to D7 of `add-serialised-vm-stop` add". "with the setting `off`, and whenever a publication is confirmed by inference, only the third SHALL differ" becomes "… only the third and those additions SHALL differ". What stays as it is there: the conditions are evaluated on the body of the publication's own check, which is not read again, and nothing is asked of the gateway when the publication was confirmed by inference or the setting is `off`. Where that requirement or its scenarios promise that a previous VM is stopped, the promise is now subject to the conditions this change adds.
-- Its "Excluded" paragraph loses the older base file and the stop that takes effect later, which this change closes; it loses "a later publication of the controller that changes what is served while a stop is decided", which design D1 shows to stop no routed VM on a registry that loaded completely; it gains the limits 7 to 9 of design D9; and it keeps the rest with the owners of D9. The domain edit is struck there by `add-domain-edit-on-current-row`.
+- (Second text, 2026-12-31; round 1 point 7.) In that requirement, both clauses that say what may differ from the controller of `87eec25f` gain the same addition. "three things SHALL differ from that controller and nothing else" becomes "three things SHALL differ from that controller, and besides them only what design D3 to D7 of `add-serialised-vm-stop` and the requirement of `registry-complete-load` add" (third text, 2026-12-31: the second text said "design D1 and D3 to D7", when the load rule was D1's). "with the setting `off`, and whenever a publication is confirmed by inference, only the third SHALL differ" becomes "… only the third and those additions SHALL differ". What stays as it is there: the conditions are evaluated on the body of the publication's own check, which is not read again, and nothing is asked of the gateway when the publication was confirmed by inference or the setting is `off`. Where that requirement or its scenarios promise that a previous VM is stopped, the promise is now subject to the conditions this change adds.
+- Its "Excluded" paragraph loses the older base file and the stop that takes effect later, which this change closes; it loses "a later publication of the controller that changes what is served while a stop is decided", which design D1 shows to stop no routed VM on a registry that loaded completely (the requirement of `registry-complete-load`); it gains the limits 7 to 9 of design D9; and it keeps the rest with the owners of D9. The domain edit is struck there by `add-domain-edit-on-current-row`.
 - `gateway-serving-query`, "One more look before the stop can only keep the VM" (line 370 of that delta): "with the result it gives today for a route that is not confirmed" becomes "with the result of design D7 of `add-serialised-vm-stop`".
 
 ## ADDED Requirements
@@ -43,21 +43,6 @@ Not covered, each with its owner in design D9: a VM that an operator adopts befo
 - GIVEN a decision that has read A's state and the registry count
 - WHEN the VM registry is restarted before the decision looks A's process up for the last time, and A's old process lives on
 - THEN nothing is sent to that process
-
-### Requirement: A registry that did not load completely stops no routed previous VM
-A deploy registry SHALL record at its start whether every stored record was loaded. While its load was incomplete it SHALL answer no write count, and every routed deploy SHALL keep its previous VM and say so by name. This SHALL last until a start of the registry that loads completely. (Design D1; second text, 2026-12-31.)
-
-#### Scenario: A record that was skipped and comes back
-- GIVEN apps J and H that share VM A, and a registry start that could not read J's record
-- AND H is redeployed to VM B
-- WHEN the deploy decides
-- THEN A is kept, with the word `registry`
-- AND when the registry restarts and reads J's record, and a publication routes J to A, A still runs
-
-#### Scenario: A complete load after the repair
-- GIVEN the same host, and a registry start that loads every record
-- WHEN a routed redeploy of an app whose previous VM nothing else names is confirmed
-- THEN that VM is stopped
 
 ### Requirement: A stop request expires
 A stop request of a decision SHALL carry an expiry. The VM SHALL act on it only when its own reading of the clock, taken when it takes the request from its mailbox, is no later than that expiry, and it is running; a reading equal to the expiry SHALL count as in time. Otherwise it SHALL answer that it refused and SHALL go on running. When it acts, it SHALL answer that it accepted before it begins to stop. The expiry SHALL be computed from the same reading of the clock that allowed the decision. (Design D4, D5.)
@@ -151,6 +136,11 @@ The cutover of a routed deploy that displaced a distinct VM SHALL end in exactly
 - GIVEN a redeploy whose route is confirmed and whose previous VM is kept because a route in the check points to it
 - WHEN the deploy reports
 - THEN the sentence says that the route is confirmed and that the previous VM was not stopped, with the word `points`
+
+#### Scenario: Kept because the registry did not load completely
+- GIVEN (third text, 2026-12-31) a registry that answers no write count because its load was incomplete
+- WHEN a redeploy whose route is confirmed reports
+- THEN the sentence says that the route is confirmed and that the previous VM was not stopped, with the word `registry`
 
 #### Scenario: Kept under an earlier gateway binary
 - GIVEN a gateway binary whose check prints no endpoints

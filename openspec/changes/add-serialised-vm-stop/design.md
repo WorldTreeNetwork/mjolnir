@@ -2,15 +2,17 @@
 
 Second text of this change after its review, 2026-12-31: advise round 1 (`reviews/2026-12-31-advise-1.md`, send-back, eleven points) and steer 9 to 14. Written against `main` at `57d0f93d`; `lib/`, `test/` and `scripts/` are unchanged since `0bf37fbb`, so the line numbers are those of both. The text the review read is commit `ce2140bc`. Places amended now carry "(second text, 2026-12-31)"; the last section answers the review point by point.
 
+Third text, 2026-12-31: the split of steer 15, and nothing else. The registry's load rule moved to [`add-registry-complete-load`](../add-registry-complete-load/design.md) (`RL`, node `mjolnir-08hs.31`), which ships first: the rule of D1, condition R13 of D8, commit 0 of D10, tasks B0, TB10 and RH10, and the journal precondition of D12. What stays here is what this change relies on from it (D2) and the word a deploy gives a VM kept for that reason (D7). `lib/`, `test/` and `scripts/` are still those of `0bf37fbb`. Places amended now carry "(third text, 2026-12-31)".
+
 **Steer n** is point n of [`steer.md`](steer.md). `DE` is [`add-domain-edit-on-current-row`](../add-domain-edit-on-current-row/design.md) at its second text (`57d0f93d`), which ships first (steer 1). Every rule is stated here once (steer 8); [`proposal.md`](proposal.md), [`tasks.md`](tasks.md) and the [spec delta](specs/serialised-vm-stop/spec.md) cite decisions by number.
 
-**Numbering.** The decisions keep the numbers of the first text (`c0dcf4ca`), so that the steer's references hold. D2 states what this change relies on from `DE`.
+**Numbering.** The decisions keep the numbers of the first text (`c0dcf4ca`), so that the steer's references hold. D2 states what this change relies on from `DE` and, since the third text, from `RL`.
 
 Words. **A** is the previous VM of a deploy, **B** the new one. **The decision** is everything from taking A's lock to the VM's answer. **Fact n** is a numbered fact of the proposal. `SQ` is `add-gateway-serving-query`, `RP` is `remove-elixir-gateway-parser`. Paths without a root are under `lib/mjolnir/`. Adoption is `api/adopt.ex`. **Routed** means: the row the deploy wrote has a domain and routes are enabled (`deploy/runtime.ex:507`). **Distinct displacement** means: the write replaced a row whose VM has another canonical id than B (`runtime.ex:603`, `811–813`).
 
 ## D1. A later publication alone cannot make a stop wrong, on a registry that loaded completely
 
-*Decided (steer 7, steer 9).* This change adds no mechanism against a later publication of the controller and does not touch the route reconciler. It adds one rule to the registry, because the argument needs it. This is the only place where the argument is made.
+*Decided (steer 7, steer 9).* This change adds no mechanism against a later publication of the controller and does not touch the route reconciler. The argument needs one rule in the registry, which is `RL`'s (third text, 2026-12-31; steer 15: the second text added it here). This is the only place where the argument is made.
 
 Advise round 1 tried the argument first: claims C1 to C5 hold, and C6 was broken as an exhaustive proof by a registry that had skipped a row at its start. C6 is rewritten below and claims what holds (second text, 2026-12-31).
 
@@ -33,21 +35,12 @@ Advise round 1 tried the argument first: claims C1 to C5 hold, and C6 was broken
 - **C5. The count and the epoch are read last among the evidence, under A's lock.** Step 6 of D3; on `main`, `runtime.ex:610–619`. A write that named A before that read keeps A, and so does a registry restart that happened before it. A restart after that read is not seen by it. *Held in round 1, as a claim about order.*
 - **C6. After the count read, nothing can newly name A, on two conditions.** (Second text, 2026-12-31.) A row can come to name A in two ways: a write, or a load at a start of the registry.
   - *By a write.* The writers of rows are three. An adoption holds A's lock from before its read to after its write (`api/adopt.ex:48–71`), the decision holds the same lock, and an adoption that gets the lock afterwards reads A's state first and fails for a process that has accepted a stop (`api/adopt.ex:49`, `84–90`; `vm.ex:426–445`). A deploy names the VM its own spawn returned (`runtime.ex:235–238`, `327–329`, `433–435`), and a spawn makes a new id (`vm.ex:269`); the one exception is bead `mjolnir-k9rm` (steer 4; D9, limit 1). A domain edit writes the VM id the row has at that moment (`DE` D1, step 5). In `lib`, `Registry.put` has no other caller than `runtime.ex:501`, `api/adopt.ex:66` and, until `DE`, `domains.ex:89` and `132`.
-  - *By a load.* `Deploy.Registry` is restarted by its own supervisor, apart from everything else (`deploy/supervisor.ex:24–29`). The new process builds its table from the files (`registry.ex:138–143`, `383–410`). A file the earlier start could not read, and that this start can, is a row the earlier table did not have. Round 1 gave the schedule: J and H share A; a start skips J's file on a read error; H is redeployed to B and A is displaced with `named` false; the registry alone restarts after the count read and loads J; the next publication routes J to A; A is stopped. **The condition:** the epoch of the displacement began with a complete load (the rule below). Then every row on disk was in the table when `named` and the count were computed, every later change of the files went through a write (C4), and a later load can find nothing that names A.
+  - *By a load.* `Deploy.Registry` is restarted by its own supervisor, apart from everything else (`deploy/supervisor.ex:24–29`). The new process builds its table from the files (`registry.ex:138–143`, `383–410`). A file the earlier start could not read, and that this start can, is a row the earlier table did not have. Round 1 gave the schedule: J and H share A; a start skips J's file on a read error; H is redeployed to B and A is displaced with `named` false; the registry alone restarts after the count read and loads J; the next publication routes J to A; A is stopped. **The condition:** the epoch of the displacement began with a complete load, which `RL` D1 lets a decision know (third text, 2026-12-31; D2). Then every row on disk was in the table when `named` and the count were computed, every later change of the files went through a write (C4), and a later load can find nothing that names A.
   - *What the two conditions leave out,* each under D9: `mjolnir-k9rm`; a registry file changed by something other than the registry; a `delete` whose file could not be removed, which leaves a file its table no longer has (`registry.ex:197–208`; no caller in `lib`).
 
 From C1 to C6: after the count read, under those conditions, no row names A and none can come to name A, so no publication of the controller, at any later time, has a route to A. What the controller's own base-file editor writes back is D6.
 
-**The rule: an incomplete load inhibits routed stops** (second text, 2026-12-31; steer 9).
-
-- *How it is known.* A load is **complete** when the directory could be listed, or does not exist, and every file whose name ends in `.json` gave a row. It is **incomplete** when the listing failed with anything but "does not exist" (`registry.ex:393–394`), or when at least one file was skipped: it could not be read, is not JSON, or is no valid record (`registry.ex:402–411`). The start records which, with the number of files skipped. A file that stays unreadable counts as much as one that fails once: the registry cannot tell them apart.
-- *What it does.* While the registry's load was incomplete, `generation/1` answers `{:error, :incomplete_load}` in place of a count and an epoch. Step 6 of D3 then fails, and the previous VM of a routed deploy is kept, with the word `registry` (D7). Reading, writing and listing rows are unchanged, and so is the immediate stop of an app without a routed domain, which reads no count (D9, limit 5).
-- *What the journal and the deployer say.* At the start, one error line beside the warnings per file that exist today: `Deploy.Registry: load incomplete (<n> skipped); previous VMs of routed deploys are kept until the registry starts with a complete load`. Per kept VM, the line and the sentence of D7 with `registry`.
-- *How it ends.* Only with a start of the registry whose load is complete; nothing during an epoch clears it. The operator repairs or removes each file the warnings name, after reading what it holds, and restarts the controller under the precondition of D12. A restart of the registry process alone has the same effect on this rule.
-- *What a restart of `Deploy.Registry` alone does, in every case.* A new process, a table built from the files, every count zero and a new epoch. A decision that holds a displacement of the earlier epoch fails step 6 and keeps (`count`).
-
-*Not chosen: a second read of the epoch just before the send.* It moves the gap to after that read (steer 9).
-*Not chosen: clear the state when a later write replaces the skipped file.* The displacement of an earlier deploy in the same epoch was computed without that row.
+**The rule C6 rests on is `RL`'s** (third text, 2026-12-31; steer 15). How an incomplete load is known, what it does, what the journal says, how it ends, what a restart of `Deploy.Registry` alone does, and the two alternatives not chosen stood here in the second text and are now `RL` D1. D2 says what of it this change uses. This change's part is one line: at step 6 of D3 the answer `{:error, :incomplete_load}` keeps the VM with the word `registry` (D7).
 
 **What the argument does not give.** It does not make "H is served at B" true at the moment of the stop. When a later publication has already taken H elsewhere at step 3, the gateway's answer keeps A, as on `main` (`runtime.ex:696`); nothing stops that A later (D9, limit 2). When B dies between step 3 and step 5, A is stopped and H is down; A would not have served H either, because no row names it.
 
@@ -64,9 +57,17 @@ This change relies on three things of it (second text, 2026-12-31: the step numb
 
 1. A domain edit writes no VM id but the one the current row names (`DE` D1, step 5). C6 of D1 uses it.
 2. A domain edit raises the count of the VM its row names, after the file is in place (`DE` D1, step 6). C4 of D1 uses it.
-3. `deploy/registry.ex` keeps the conditions R1 to R12 of `DE` D3, each under a test of its own. This change adds one rule to that file, the one of D1, as condition R13 (D8), and changes nothing else in it. It does not edit `api/domains.ex` or the router.
+3. `deploy/registry.ex` keeps the conditions of `DE` D3, each under a test of its own. (Third text, 2026-12-31.) This change does not edit that file, `api/domains.ex` or the router.
 
 Without `DE` deployed, D1's claim has one more exception: the stale write of a domain edit. D3 to D7 hold either way.
+
+**And from `add-registry-complete-load`** (third text, 2026-12-31; steer 15). The rule that an incomplete load inhibits routed stops is `RL` D1 and is not restated here. `RL` is built, reviewed and deployed before this change. This change relies on three things of it:
+
+1. A registry records at its start whether every stored record was loaded, and while it was not, `generation/1` answers `{:error, :incomplete_load}` for every VM id until a start that loads completely; no write and no read ends it (`RL` D1). C6 of D1 uses it: a count that can be read was computed on a table that had every stored record.
+2. A restart of the registry alone gives a new epoch, zero counts and a load judged anew (`RL` D1). Step 6 of D3 and limit 7 of D9 use it.
+3. The start logs `Deploy.Registry: load incomplete (<n> skipped); …` and, per file, the warning `Deploy.Registry skipping` of today (`RL` D1, D6). Tasks R0 and R2 read them.
+
+Without `RL` deployed, C6 has the hole round 1 found, and step 6 never sees that answer: the word `registry` is then never given. D3 to D7 hold either way. This change adds one thing to `RL`'s rule and takes nothing from it: the word and the sentence a deployer reads for a VM kept for that reason, where `RL` alone leaves the sentence of `main` (`RL` D7).
 
 ## D3. The order of the decision
 
@@ -249,7 +250,7 @@ On an uncertain dispatch the deploy does not send again and does not kill by id 
 | `points` | kept | step 3, a route in the check points to A's address | S2 |
 | `veto` | kept | step 4; the veto's own word is in the veto's line | S2 |
 | `base` | kept | step 5 | S2 |
-| `registry` | kept | step 6, the registry's load was incomplete (D1) | S2 |
+| `registry` | kept | step 6, the registry's load was incomplete (`RL` D1; third text, 2026-12-31) | S2 |
 | `count` | kept | step 6, the count or the epoch differs, or the read failed otherwise | S2 |
 | `process` | kept | A's registered process is missing or changed (steps 2 and 7) | S2 |
 | `stale` | kept | step 8, the evidence window | S2 |
@@ -282,10 +283,10 @@ When this change is built, `DE` has landed, and `test/mjolnir/gateway/veto_test.
 - `deploy/vm_lock.ex` is not edited. Its comparison stays.
 - `vm.ex` leaves the comparison in the commit that adds the request of D4.
 - `deploy/runtime.ex` leaves it in the commit that moves the decision into the worker (D3).
-- `deploy/registry.ex` is no longer compared when this change starts (`DE` D3); the rule of D1 is added to it under the same condition, as R13.
+- `deploy/registry.ex` is not edited by this change (third text, 2026-12-31; steer 16). Its comparison is `RL`'s and `DE`'s business (`RL` D3, `DE` D3).
 - The router's comparison is not this change's: this change does not edit the router.
 
-**The condition.** In the commit that lifts the comparison for a file, or that adds a rule to a file `DE` lifted, each condition that file guards has a test of its own, and the builder's report shows for each a mutant that the test catches. A mutant is one named edit of that commit's code, made in the working tree and never committed; the report gives the mutant, the test and the line of its failure. An existing test serves where it already fails on the mutant.
+**The condition.** In the commit that lifts the comparison for a file, each condition that file guards has a test of its own, and the builder's report shows for each a mutant that the test catches. A mutant is one named edit of that commit's code, made in the working tree and never committed; the report gives the mutant, the test and the line of its failure. An existing test serves where it already fails on the mutant.
 
 **The conditions `vm.ex` guards**, in `stop_if/2` (round 1 confirmed the places):
 
@@ -304,7 +305,7 @@ When this change is built, `DE` has landed, and `test/mjolnir/gateway/veto_test.
 
 (Second text, 2026-12-31: V9 and V10 are new, V3 and V5 say more.) **V1 to V6 and V10 hold of the final worker**, not only of `stop_if/2`: when `stop_if/2` leaves in the last commit, each of their tests runs against the worker, and each mutant is made in the worker. In particular V5's mutants are a kill by id and a second request added to the worker for a timeout and for an uncertain dispatch.
 
-**The condition `deploy/registry.ex` gains**: **R13**, a registry whose load was incomplete answers no count and no epoch (D1).
+(Third text, 2026-12-31.) R13 of the second text, the load rule, is now the rules L1 to L4 of `RL` D4. What stays here is the word for it, under TB10.
 
 **The conditions `deploy/runtime.ex` guards** (second text, 2026-12-31: the last five rows are new; the existing tests are those round 1 cites):
 
@@ -340,22 +341,21 @@ The cases of the earlier controller's keeps (`SQ` spec, "Every keep of the earli
 *Decided (steer 4) for limits 1 and 2.* Each with its owner. The spec delta repeats none of the reasons.
 
 1. **A VM adopted before its deploy committed** (`mjolnir-k9rm`). Deploy X starts A and has not yet written its row; an operator force-adopts A into app Y while Y deploys B; Y displaces and stops A; X's write then names a stopped VM. It is the one registry write that introduces a VM id without that VM's lock (`runtime.ex:501`).
-2. **A kept VM is not stopped later** (`mjolnir-migo`). This change adds reasons to keep (`base`, `registry`, `deadline`, `stale`, `expired`) and gives every kept VM a word in the journal, which is what a later retry would start from.
+2. **A kept VM is not stopped later** (`mjolnir-migo`). This change adds reasons to keep (`base`, `deadline`, `stale`, `expired`; `registry` is `RL`'s reason, third text, 2026-12-31) and gives every kept VM a word in the journal, which is what a later retry would start from.
 3. **Confirmation by inference.** There is no veto on that path, so a reload that somebody else caused and that is in flight at the decision is not seen, and the evidence window there bounds no observation of the gateway (D5). D4, D5 and D6 hold on that path as on the others. Owner: node `mjolnir-08hs.7`, which removes the path.
 4. **A file saved by someone outside the controller** after the publication's check, and any reload that loads it; and a registry file changed by something other than the registry. The campaign's standing exclusion (DECISION 11).
-5. **The health of B**, connections opened under an earlier table, two VMs with one address, and an app without a routed domain, whose stop is immediate and reads neither the count nor the rule of D1. As in the `SQ` requirement.
+5. **The health of B**, connections opened under an earlier table, two VMs with one address, and an app without a routed domain, whose stop is immediate and reads neither the count nor the rule of `RL` D1. As in the `SQ` requirement.
 6. **A stop that was accepted and is slow, or fails, to finish.** After `unknown` with `ending` or `abnormal`, A is or was terminating. Nothing here shortens or repairs `terminate/2`.
 7. (Second text, 2026-12-31.) **What happens after the step that observed it.** A registered process lost after step 7; a base-file edit that begins after step 5 (D6 says why it is harmless); a restart of the registry after step 6 on a complete load (D1 says why it is harmless). Steer 10.
 8. (Second text, 2026-12-31.) **When a killed worker's lock is free.** Eventually (D5).
-9. (Second text, 2026-12-31.) **A registry `delete` whose file could not be removed** (D1, C6). No caller in `lib`.
+9. (Second text, 2026-12-31.) **A registry `delete` whose file could not be removed** (D1, C6; `RL` D2). No caller in `lib`.
 
 ## D10. Order of commits
 
 One invariant binds, not a list (steer 8): **every commit compiles with no warning that is not in `openspec/changes/remove-elixir-gateway-parser/logs/warnings-4acf8ce9.txt`, and passes the gateway, deploy and API suites on its own. A test, a fixture or a caller is changed in the commit that breaks it.** A missing entry in the inventories below is a should-change of the review.
 
-The base is `main` with `DE` landed. (Second text, 2026-12-31: commit 0 is new; the inventories of commits 2 and 4 are longer.)
+The base is `main` with `DE` and `RL` landed. (Second text, 2026-12-31: the inventories of commits 2 and 4 are longer. Third text, 2026-12-31: commit 0 of the second text, the load rule, is `RL`'s one commit; the numbers 1 to 4 are kept.)
 
-0. `Deploy.Registry` records whether its load was complete and answers `generation/1` by it (D1), with the test and the mutants of R13. It stands alone: on `main` a failed count read already keeps (`runtime.ex:740–741`). *Breaks:* nothing expected; a test that starts a registry on a directory with a bad file and then expects a routed stop.
 1. `BaseFile` counts, and `Mjolnir.Application` creates the reference when none exists. No reader yet. *Breaks:* nothing expected.
 2. `Mjolnir.VM` answers `{:stop_by, expiry}` and offers the lookup of D4. `stop_if/2` still exists. The tests of V1 to V10 and the order test of `main`'s order (D8). *Breaks:* the entry `vm.ex` in the byte comparison of `veto_test.exs`.
 3. `Mjolnir.Deploy.Stop`: the worker and the guard of D3 to D5, with their own tests against stand-ins. No caller yet.
@@ -384,13 +384,13 @@ The tests against the real gateway need the hooked binary (`cargo test --no-run`
 
 ## D12. Rehearsal, rollout and the way back
 
-**Nothing on disk changes shape.** The counters, the load state and the request live in memory, and this change writes no row. So the way back is the controller release that was live before.
+**Nothing on disk changes shape.** The counters and the request live in memory, and this change writes no row. So the way back is the controller release that was live before.
 
 **The precondition of the rollout** (second text, 2026-12-31; steer 13; this replaces "the restart preflight"). It is the precondition of `DE` D6, "The precondition of the rollout", with every clause of it: what is read, when, what happens when it does not hold or cannot be read, and that it governs a rollback. It is not restated here. The `decision` reported with `DE` on how the second check is made with `scripts/deploy.sh` applies to this rollout as it is settled there.
 
-**A precondition of this change's own** (second text, 2026-12-31). Since the last start of the controller the journal has no line `Deploy.Registry skipping`. With such a file on the host, the rule of D1 would keep the previous VM of every routed redeploy from the first minute. The file is repaired or removed first.
+**The journal precondition** (second text, 2026-12-31; third text, 2026-12-31: it is `RL`'s now, `RL` D6, and is read again here). Since the last start of the controller the journal has no `Deploy.Registry skipping`, no `could not list` and no `load incomplete` line of the registry. With one, every routed redeploy keeps its previous VM with `registry`, and R3 cannot show a stop. What is done about such a file is `RL` D6 and D7.
 
-**Order.** This change's controller deploy comes after the deploy of `DE` is done and recorded, which itself comes after A3 of `RP` (`DE` D6). It never stands in for either.
+**Order** (third text, 2026-12-31; steer 15). The chain is: A3 of `RP`; then `RL` and `DE`, in either order or together (`RL` D6, `DE` D6); then this change. Its controller deploy comes after the deploys of both are done and recorded, and never stands in for one of them. It may share a deploy with another accepted and rehearsed change that is not before it in the chain.
 
 **The way back, and what it is compared with** (second text, 2026-12-31; round 1 point 11). The rollout itself changes rows: its test redeploy gives the test app another service VM. So the state after a rollback is compared, app by app, with the state read immediately before the rollback, and the changes recorded since R0 explain the difference from R0. R0 stays the record of the release to go back to and of the first checks. Before the switch no decision is in flight: no deploy runs, and thirty seconds have passed since the last one ended. A restart of the node ends workers and guards with it; a request already accepted goes on in the VM or is cut by the restart. So every VM that the journal names as `unknown` since R1, and every one whose decision the switch may have cut, is looked at after the restart: its process, its guest, its row and what routes to it.
 
@@ -425,7 +425,7 @@ Settled by round 1 from the OTP sources, and no longer open: that the lock of a 
 Still open:
 
 - "To be mapped" in D8: which existing test fails on each mutant was not established beyond the tests round 1 cites.
-- Whether production has a registry file that is skipped at every start (D12). The rollout reads the journal; this text did not.
+- Whether production has a registry file that is skipped at every start. (Third text, 2026-12-31.) `RL`'s rollout finds that out first; R0 here reads the journal again.
 - That `Process.send_after/4` with an absolute time, or its equivalent, gives the guard one timer for the end was not looked up; D5 needs only that one timer is armed for one time.
 - That the last line of the deploy API's answer carries whatever the orchestrator's result holds was read at `api/router.ex:2982–2993` (`Map.put(r, :ok, true)`), not run.
 - The inventory of D10 comes from searches for `stop_if`, the stand-ins and the sentence in `test/`, and from the review.
@@ -439,7 +439,7 @@ Still open:
 
 **Must change**
 
-1. *Taken (steer 9).* D1, "The rule: an incomplete load inhibits routed stops": how it is known, what it does, what is said, how it ends, what a restart of the registry alone does. Condition R13 in D8, commit 0 in D10, task TB10 with the skipped row and its recovery at the gate before step 7, and its mutants. Read: `deploy/registry.ex:130–144`, `383–411`; `deploy/supervisor.ex:24–29`; `application.ex:121`, `155`; `deploy/runtime.ex:732–746`.
+1. *Taken (steer 9). Third text, 2026-12-31: what this answer names moved to `RL` with steer 15, as D1, D3 to D5 and tasks TL1 and TL2 there.* D1, "The rule: an incomplete load inhibits routed stops": how it is known, what it does, what is said, how it ends, what a restart of the registry alone does. Condition R13 in D8, commit 0 in D10, task TB10 with the skipped row and its recovery at the gate before step 7, and its mutants. Read: `deploy/registry.ex:130–144`, `383–411`; `deploy/supervisor.ex:24–29`; `application.ex:121`, `155`; `deploy/runtime.ex:732–746`.
 2. *Taken (steer 10).* D5, "One model of time" and "What is bounded, and what is not"; D3, "What each observation is tied to"; D4, inclusive at the expiry. The spec's two SHALLs on the send are replaced by SHALLs on the VM's acceptance; the registry scenario is scoped to a loss visible at the last lookup; TB4 has the equality case and the stall that crosses the decide limit inside the accept window. On inference *t_e* observes nothing of the gateway, and D5 says what the window then bounds.
 3. *Taken (steer 11).* D5, "The guard": one absolute end, live through the worker's exit and the deploy's loss, one `DOWN` taken once, a cleanup bound, 29 s as the scheduled kill, the lock free eventually, only the calls before step 8 cut. TB4 has the death of a real lock holder, a stalled release and the loss of the caller. Read: `deploy/vm_lock.ex`; `gateway/serving.ex:77–118`.
 4. *Taken (steer 11).* D4: `GenServer.reply/2` once and then the stop tuple without a reply; `stopped` needs the acceptance and then a normal `DOWN`; `abnormal`, `gone`. TB2 runs the VM's real clause inside a GenServer with a gated `terminate/2`, with a kill during it. Read: `vm.ex:506–539`, `2566–2586`.

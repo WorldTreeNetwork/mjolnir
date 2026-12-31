@@ -1,0 +1,50 @@
+# add-registry-complete-load
+
+> **PENDING**
+
+> **Contract, first text (2026-12-31); not yet reviewed.** Split out of `add-serialised-vm-stop` (node `mjolnir-08hs.9`) by point 15 of that change's `steer.md`: it is the load rule of that change's second text (commit `9cf0042f`), and ships first. Written against `main` at `7b65502a`, whose code is that of `0bf37fbb`. One fork is reported with this text (design D3: how the comparison of `deploy/registry.ex` with `87eec25f` is kept).
+
+**Rigor:** architecture (deploy cutover, VM stop)
+**Capability:** registry-complete-load (new)
+**Node:** `mjolnir-08hs.31`
+
+## Why
+
+When a deploy replaces an app's VM, it stops the previous VM only if no other app's row names it and no row has come to name it since. Both are read from the deploy registry's table. The table is built at a start from one file per app, and a file that cannot be read or decoded is skipped with a warning. After such a start the table says less than the stored records do, and a deploy can stop a VM that a skipped record names. The record comes back at the next start, and its app is then routed to a stopped VM. The wrong stop is reachable on today's controller. The schedule is in design D2.
+
+## What
+
+A registry records at its start whether every stored record was loaded. When not, it answers no write count until it is started again with a complete load, and a routed deploy that cannot read the count keeps its previous VM, as it already does today for any failed read (design D1). Only `lib/mjolnir/deploy/registry.ex` is edited.
+
+## Facts this contract rests on
+
+Checked in the code at `7b65502a`. Paths are under `lib/mjolnir/`.
+
+1. A start of the registry lists its directory and loads each file whose name ends in `.json`. A file that cannot be read, is not JSON or is no valid record is skipped with the warning `Deploy.Registry skipping <path>: <problem>`, and the start goes on (`deploy/registry.ex:383–411`). A listing that fails with anything but "does not exist" logs `Deploy.Registry could not list …` and leaves an empty table (`:393–394`). Nothing records either.
+2. `Registry.generation/1` answers `{:ok, %{count, epoch}}` always: the count of writes whose row names that VM, zero when there is none, and a reference made at the start (`registry.ex:121–125`, `143`, `184–186`).
+3. Its only reader in `lib` is the routed cutover: `deploy/runtime.ex:619`, `732–746`. It is read last among the conditions, under the previous VM's lock (`:610–620`), and any answer but a matching count and epoch, and any exit, keeps the previous VM (`:740–745`, `:622–625`).
+4. Whether another row names the displaced VM is computed at the write over the rows of the table (`registry.ex:256–277`), and a named VM is never stopped (`runtime.ex:606–607`).
+5. A deploy whose row has no routed domain stops its previous VM at once and reads no count (`runtime.ex:507–513`).
+6. The registry is restarted by a supervisor of its own, apart from everything else (`deploy/supervisor.ex:24–29`). A later start can therefore load a file an earlier one skipped.
+7. A kept VM is reported as "the route is not confirmed; previous VM … may still be running", with `route: "pending"` (`runtime.ex:782–809`, `861–863`).
+8. `test/mjolnir/gateway/veto_test.exs:21–30` holds `deploy/registry.ex` byte-equal to commit `87eec25f`. `add-domain-edit-on-current-row` lifts that comparison for the same file.
+
+## Impact
+
+- Capabilities: ADDED `registry-complete-load`.
+- Code: `lib/mjolnir/deploy/registry.ex`.
+- Tests: `test/mjolnir/gateway/veto_test.exs` compares `deploy/registry.ex` with `87eec25f` outside this change's hunks (design D3); new tests of the rule (design D4).
+- Not edited: `lib/mjolnir/deploy/runtime.ex`, `vm.ex`, `deploy/vm_lock.ex`, `api/domains.ex`, the router, the gateway, the deploy scripts.
+- Depends on: the controller half of `remove-elixir-gateway-parser` being deployed and recorded (design D6). On no code of `add-domain-edit-on-current-row`; the two meet in one test file (design D3).
+- Relied on by: `add-serialised-vm-stop`, whose argument about later publications needs a registry that loaded completely, and which gives the kept VM its word and its sentence.
+
+## User journey & surfaces
+
+No new UI because nothing is added to what a deployer reads. On a host where every registry file loads, nothing changes. On a host with a file that cannot be loaded, a routed redeploy keeps its previous VM and says so in the sentence of today; the journal says why at the registry's start. What the operator does is in design D7.
+
+## Out of scope
+
+- The word and the sentence for a VM kept for this reason, and everything else about the stop decision (`add-serialised-vm-stop`).
+- The stop of an app without a routed domain; a kept VM that nothing stops later (`mjolnir-migo`); a registry file changed by something other than the registry (design D2).
+- Lifting the comparison of the rest of `deploy/registry.ex` (`add-domain-edit-on-current-row`).
+- A guard in the activation against a restart under a sticky state of the certificate store (`mjolnir-08hs.24`).
