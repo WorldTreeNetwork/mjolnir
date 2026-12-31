@@ -270,7 +270,7 @@ A rule that guards a registry write has a test that fails when the rule is broke
 
 *(Seventh text, 2026-12-31; steer 17: rewritten. The earlier texts stated the certificate-store precondition, the second read and the checks of a rollback here; round 6 found two of them behind what `RL` had since decided.)*
 
-**The rules of the rollout are `RL`'s.** `RL D6` below is [`../add-registry-complete-load/design.md`](../add-registry-complete-load/design.md), D6, in the text accepted there. This rollout takes from it, by reference and without restating:
+**The rules of the rollout are the plan's.** "The plan" below is [`../add-registry-complete-load/rollout-plan.md`](../add-registry-complete-load/rollout-plan.md), in the text accepted there (steer 17; steer 21 of that directory moved them out of that change's D6, which this paragraph named before). Nothing is deployed before the plan is accepted. This rollout takes from it, by reference and without restating:
 
 - the certificate-store precondition, with its second read made while the deploy driver is stopped and under a time limit, and the read before a restart that has no build;
 - the registry precondition, that is the base line check, and what a finding does;
@@ -279,7 +279,7 @@ A rule that guards a registry write has a test that fails when the rule is broke
 - the base line, and that a rollback after the hold has ended takes its own;
 - the deploy command.
 
-Where `RL D6` says R0 to R4, the lines of this change's tasks with those names are meant. Where it names the test redeploy of its R3, this change's test edit stands in: it is the one registry write the hold allows, it runs only for a verified candidate that passed R2, and the base line advances only by what it wrote. In a returned release it would be the earlier code's edit, which proves nothing and erases the guest fields (Fact 3).
+Where the plan says R0 to R4, the lines of this change's tasks with those names are meant. Where it names the test redeploy of its R3, this change's test edit stands in: it is the one registry write the hold allows, it runs only in the table's row for a clean verified candidate, it ends as the plan's "The end of a test step" says, and the base line advances only by what it wrote. In a returned release it would be the earlier code's edit, which proves nothing and erases the guest fields (Fact 3).
 
 **Order** (steer 1, steer 17). After A3 of `RP` is done and recorded (`../remove-elixir-gateway-parser/rollout.md`, A2; its `tasks.md`, A3), never in its place. `RL` is deployed before this change, or in the same controller deploy; this change is not deployed first. `ST` comes after both. In one deploy with `RL`, the lines of both rollouts are read together: one hold, one activation, and the two exceptions to the hold, `RL`'s test redeploy and this change's test edit, each recorded.
 
@@ -408,11 +408,11 @@ The note on stale output is in D1. The notes on N5 and N9 are in D3. The other n
 
 **Must change**
 
-1. *Answered by reference (steer 17).* The second read with the driver stopped, its time limit, and the driver killed while stopped otherwise: `RL D6`, "The second read". D6 here states none of it; task R1 records it.
-2. *Answered by reference (steer 17).* The hold over every registry write from R0, and a rollback compared with a base line taken when the hold is taken again: `RL D6`, "The hold" and "The base line". Tasks R0, R2 and R4. No file is restored.
+1. *Answered by reference (steer 17).* The second read with the driver stopped, its time limit, and the driver killed while stopped otherwise: the plan, "The second read". D6 here states none of it; task R1 records it.
+2. *Answered by reference (steer 17).* The hold over every registry write from R0, and a rollback compared with a base line taken when the hold is taken again: the plan, "The hold" and "The base line". Tasks R0, R2 and R4. No file is restored.
 
 **Should change**
 
-- *A verified candidate before the test edit: answered by reference.* `RL D6`, "After the deploy": the activation's report and the running release are read first, and the test edit runs for a verified candidate only. Tasks R2 and R3.
+- *A verified candidate before the test edit: answered by reference.* the plan, "After the deploy": the activation's report and the running release are read first, and the test edit runs for a verified candidate only. Tasks R2 and R3.
 
-**Beside the review** (steer 17). `RL` is not deployed after this change; D6, "Order". D3 says in one sentence that its two commit orders are not deploy orders. No rule of `RL D6` was found not to fit; one is stricter here than it needs to be, and is taken as it stands: no rollback while a registry finding is open, also when the release to go back to already holds `RL`.
+**Beside the review** (steer 17). `RL` is not deployed after this change; D6, "Order". Where these answers say the plan, the seventh text said `RL`'s D6, whose rules the plan now holds. D3 says in one sentence that its two commit orders are not deploy orders. No rule of the plan was found not to fit; one is stricter here than it needs to be, and is taken as it stands: no rollback while a registry finding is open, also when the release to go back to already holds `RL`.

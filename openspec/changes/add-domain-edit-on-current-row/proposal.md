@@ -47,7 +47,7 @@ Checked in the code at `d9698991`. Paths are under `lib/mjolnir/`. Advise round 
 - Code: `lib/mjolnir/deploy/registry.ex` (the operation, and one start option for tests), `lib/mjolnir/api/domains.ex`, `lib/mjolnir/api/router.ex` (two calls).
 - Tests (fifth text, 2026-12-31; steer 14): `test/mjolnir/gateway/veto_test.exs` loses the entry of `api/domains.ex` in its byte comparison, on the condition of steer 2, and gains two router hunks. `deploy/registry.ex` stays compared with `87eec25f`, outside this change's permitted hunks and those of `add-registry-complete-load` (design D3). The earlier texts had both files leave the comparison.
 - Not edited: `lib/mjolnir/deploy/runtime.ex`, `lib/mjolnir/vm.ex`, `lib/mjolnir/deploy/vm_lock.ex`, `lib/mjolnir/api/adopt.ex`, everything under `lib/mjolnir/gateway/`, the gateway, the deploy scripts.
-- Order: deployed after A3 of `remove-elixir-gateway-parser`, not before `add-registry-complete-load` (after it or in the same controller deploy), and before `add-serialised-vm-stop`, whose argument about a later publication relies on design D1 here. Deployed only under the rollout rules of `add-registry-complete-load`, design D6, which bind here by reference (seventh text, 2026-12-31; steer 7, steer 17; design D6).
+- Order: deployed after A3 of `remove-elixir-gateway-parser`, not before `add-registry-complete-load` (after it or in the same controller deploy), and before `add-serialised-vm-stop`, whose argument about a later publication relies on design D1 here. Deployed only under the rules of `../add-registry-complete-load/rollout-plan.md`, which bind here by reference, and not before that plan is accepted (seventh text, 2026-12-31; steer 7, steer 17; design D6).
 
 ## User journey & surfaces
 
