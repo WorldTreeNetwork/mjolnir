@@ -496,7 +496,7 @@ The cases of the earlier controller's keeps (`SQ` spec, "Every keep of the earli
 8. (Second text, 2026-12-31.) **When a worker dies and when its lock is free.** The end is scheduled, and both follow eventually (D5; fifth text, 2026-12-31; steer 30).
 9. (Second text, 2026-12-31.) **A registry `delete` whose file could not be removed** (D1, C6; `RL` D2). No caller in `lib`.
 10. (Fifth text, 2026-12-31; steer 26.) **A render that gives another VM A's address by the allocator's fallback** (D1, "The premise about addresses"). Bug `mjolnir-08hs.34`.
-11. (Fifth text, 2026-12-31; steer 29.) **What a deploy that died decided.** It writes no line. The displacement record and the VM itself say (D12).
+11. (Fifth text, 2026-12-31; steer 29.) **What a deploy that died decided.** It writes no line, unless it had already handed the line to the unlinked writer, which can still finish it (steer 43; code review 1). The displacement record and the VM itself say (D12).
 12. (Sixth text, 2026-12-31; steer 34.) **A worker or its keeper killed from outside this change, or a fault in the worker, between its send and A's answer.** The lock is then free while the request can still be accepted (D1, C6, "Its premises"). No code of the controller does that; an operator's `Process.exit/2` could.
 13. (Seventh text, 2026-12-31; steer 37.) **A registry write that times out and commits after its lock is released** (D1, C6, "Its premises"). Bug `mjolnir-08hs.35`.
 
@@ -589,7 +589,7 @@ Still open:
 - That `Process.send_after/4` with `abs: true`, or its equivalent, gives the keeper and the deploy each one timer for an absolute time of the monotonic clock was not looked up on the target OTP 27; D5 needs only that. (Eighth text, 2026-12-31.) Two limits are meant: that of a relative wait, 4 294 967 295 ms, which the worker's own waits must respect, and the range of an absolute timer, which is another (the review read OTP 29, `erlang.erl:6222–6234`). One hour per setting keeps every relative wait and the longest cutoff offset, 14 402 000 ms, below the first; that this is inside the second was not looked up on OTP 27.
 - That the last line of the deploy API's answer carries whatever the orchestrator's result holds was read at `api/router.ex:2982–2993` (`Map.put(r, :ok, true)`), not run.
 - The inventory of D10 comes from searches for `stop_if`, the stand-ins and the sentence in `test/`, and from the review.
-- The quiet interval of D12 before a switch is the end of D5 plus the cleanup bound plus one second; that nothing else of this change outlives a deploy's return but the keeper and its worker was reasoned, not run (fifth text, 2026-12-31).
+- The quiet interval of D12 before a switch is the end of D5 plus the cleanup bound plus one second; that nothing else of this change outlives a deploy's return but the keeper and its worker was reasoned, not run (fifth text, 2026-12-31). The unlinked writer of the journal line does outlive it (steer 43; code review 1); it has no lock and stops nothing.
 
 ## Answers to advise rounds 1 and 2
 

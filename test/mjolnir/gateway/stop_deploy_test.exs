@@ -41,6 +41,7 @@ defmodule Mjolnir.Gateway.StopDeployTest do
   alias Mjolnir.Gateway.StopDeployTest.Handler
   alias Mjolnir.Test.GatewayCutover, as: Cutover
   alias Mjolnir.Test.GatewaySim, as: Sim
+  alias Mjolnir.Test.LockWait
   alias Mjolnir.Test.StandInVm
 
   @domain "app.example.com"
@@ -53,7 +54,13 @@ defmodule Mjolnir.Gateway.StopDeployTest do
     image: %{path: "/images/d1.ext4", digest: "d1", size: 1, entry: "dist/server.js", files: []},
     app_slug: "app"
   }
-  @settings [:stop_decide_ms, :stop_accept_ms, :vm_stop_timeout_ms, :stop_cleanup_ms]
+  @settings [
+    :stop_decide_ms,
+    :stop_evidence_ms,
+    :stop_accept_ms,
+    :vm_stop_timeout_ms,
+    :stop_cleanup_ms
+  ]
 
   setup do
     saved = for key <- @settings, do: {key, Application.fetch_env(:mjolnir, key)}
@@ -255,6 +262,9 @@ defmodule Mjolnir.Gateway.StopDeployTest do
     assert Process.alive?(w.vm_a)
   end
 
+  defp survives!(:kept, w), do: assert(Process.alive?(w.vm_a))
+  defp survives!(:unknown, _), do: :ok
+
   defp unknown!(w, result, word) do
     assert %{route: "pending", previous_vm: "unknown", previous_vm_reason: ^word} = result
     assert result.previous_vm_id == w.a
@@ -429,7 +439,14 @@ defmodule Mjolnir.Gateway.StopDeployTest do
   end
 
   defp row(:unknown, "gone", w) do
-    StandInVm.set(w.vm_a, on_stop_by: fn _ -> exit(:normal) end)
+    test = self()
+
+    ends = fn _ ->
+      send(test, {:request, w.a})
+      exit(:normal)
+    end
+
+    StandInVm.set(w.vm_a, on_stop_by: ends)
     []
   end
 
@@ -469,7 +486,7 @@ defmodule Mjolnir.Gateway.StopDeployTest do
         line = "Deploy.Runtime: app previous VM #{w.a} #{kind} (#{word})"
         assert_receive {:line, :warning, ^line}, 2_000
         refute_received {:line, _, _}
-        assert Process.alive?(w.vm_a) or kind != :kept
+        survives!(kind, w)
       end
     end
 
@@ -502,6 +519,39 @@ defmodule Mjolnir.Gateway.StopDeployTest do
 
           assert {row, how, Map.take(result, fields())} == {row, how, expected}
           assert requests() == []
+        end
+
+        refute_receive {:line, _, _}, 50
+      end
+
+      # Wrong: the two ids compared as they are written.
+      test "the same VM under its old id#{if guest, do: ", of a microkernel guest"}" do
+        for how <- [:route, :target, :confirmed] do
+          w = world()
+
+          old =
+            "0f8fad5b-d9cb-469f-a165-" <>
+              Base.encode16(:crypto.strong_rand_bytes(6), case: :lower)
+
+          new = Mjolnir.VmId.storage_id(old)
+          refute new == old
+          {:ok, vm} = StandInVm.start(new, "10.0.0.2")
+          on_exit(fn -> Process.exit(vm, :kill) end)
+          ips = Map.merge(w.ips, %{old => "10.0.0.2", new => "10.0.0.2"})
+          w = with_reconciler(%{w | b: new, vm_b: vm, ips: ips})
+          Cutover.seed!(w, "app", old, @domain)
+          assert {:ok, %{service_vm_id: ^old}} = Registry.get(w.registry, "app")
+
+          opts = if how == :confirmed, do: [], else: row(:kept, to_string(how), w)
+          result = run(w, [guest: unquote(guest)] ++ opts)
+
+          expected =
+            if how == :confirmed,
+              do: %{},
+              else: %{route: "pending", route_detail: "the route is not confirmed"}
+
+          assert {how, Map.take(result, fields())} == {how, expected}
+          assert Process.alive?(vm)
         end
 
         refute_receive {:line, _, _}, 50
@@ -574,8 +624,16 @@ defmodule Mjolnir.Gateway.StopDeployTest do
     :ok = :erl_tar.create(to_charlist(tar), files, [:compressed])
 
     :persistent_term.put(__MODULE__, result)
+    on_exit(fn -> :persistent_term.erase(__MODULE__) end)
+    was = Application.fetch_env(:mjolnir, :deploy_src_dir)
     Application.put_env(:mjolnir, :deploy_src_dir, Path.join(dir, "src"))
-    on_exit(fn -> Application.delete_env(:mjolnir, :deploy_src_dir) end)
+
+    on_exit(fn ->
+      case was do
+        {:ok, was} -> Application.put_env(:mjolnir, :deploy_src_dir, was)
+        :error -> Application.delete_env(:mjolnir, :deploy_src_dir)
+      end
+    end)
 
     with_module(
       Orchestrator,
@@ -651,7 +709,30 @@ defmodule Mjolnir.Gateway.StopDeployTest do
     end
 
     test "without a function of its own the count is read from the deploy registry" do
-      # The registry of the application, on files of this test.
+      w = default_registry()
+      stopped!(w, run(w, ops: [generation: nil]))
+    end
+
+    # Wrong: a default that answers what the deploy expects.
+    test "and that count keeps A when an adoption came after the write" do
+      w = default_registry()
+      kept!(w, run(w, later: fn -> adopted(w) end, ops: [generation: nil]), "count")
+      assert requests() == []
+    end
+
+    # Steer 45. Wrong: an exception in the deploy, after its registry write.
+    for key <- @settings do
+      test "a setting that is no integer has its default: #{key}" do
+        for given <- [1.5, :infinity, nil, "20"] do
+          w = world()
+          set([{unquote(key), given}])
+          stopped!(w, run(w))
+        end
+      end
+    end
+
+    # The registry of the application, on files of this test.
+    defp default_registry do
       :ok = Supervisor.terminate_child(Mjolnir.Deploy.Supervisor, Registry)
       on_exit(fn -> {:ok, _} = Supervisor.restart_child(Mjolnir.Deploy.Supervisor, Registry) end)
       w = world()
@@ -659,7 +740,7 @@ defmodule Mjolnir.Gateway.StopDeployTest do
       start_supervised!(%{id: Registry, start: {Registry, :start_link, [opts]}})
       w = with_reconciler(%{w | registry: Registry})
       Cutover.seed!(w, "app", w.a, @domain)
-      stopped!(w, run(w, ops: [generation: nil]))
+      w
     end
 
     # M5. Wrong: the check read again.
@@ -704,29 +785,41 @@ defmodule Mjolnir.Gateway.StopDeployTest do
 
   # ── TB3 ────────────────────────────────────────────────────────────────────
 
-  # An adoption of A by app `y`, as the API makes it. Returns when it has read A for
-  # the first time, before it takes the lock.
+  # An adoption of A by app `y`, as the API makes it. Returns when it has read A once
+  # and was refused A's lock.
   defp adopt(w) do
     test = self()
 
-    ops = %{
+    read = fn id ->
+      n = Process.get(:reads, 0) + 1
+      Process.put(:reads, n)
+      send(test, {:adoption_asks, n})
+      vm = Mjolnir.VM.get(id)
+      send(test, {:adoption_read, n, elem(vm, 0)})
+      vm
+    end
+
+    ops = Map.put(adopt_ops(w), :vm_get, read)
+
+    LockWait.refused!(w.a, fn ->
+      send(test, {:adopted, Adopt.adopt("y", w.a, 3000, release_snapshot: "s", ops: ops)})
+    end)
+
+    assert_received {:adoption_read, 1, :ok}
+    refute_received {:adoption_asks, 2}
+  end
+
+  # The same, in this process and at once.
+  defp adopted(w) do
+    {:ok, _} = Adopt.adopt("y", w.a, 3000, release_snapshot: "s", ops: adopt_ops(w))
+  end
+
+  defp adopt_ops(w) do
+    %{
       registry_get: &Registry.get(w.registry, &1),
       registry_put: &Registry.put(w.registry, &1, &2),
-      vm_get: fn id ->
-        vm = Mjolnir.VM.get(id)
-        send(test, :adoption_reads)
-        vm
-      end,
       reconcile: fn -> :ok end
     }
-
-    pid =
-      spawn(fn ->
-        send(test, {:adopted, Adopt.adopt("y", w.a, 3000, release_snapshot: "s", ops: ops)})
-      end)
-
-    on_exit(fn -> Process.exit(pid, :kill) end)
-    assert_receive :adoption_reads
   end
 
   defp count(w, id) do
@@ -760,13 +853,11 @@ defmodule Mjolnir.Gateway.StopDeployTest do
       worker = at(6)
       before = count(w, w.a)
       adopt(w)
-      # It comes to its lock.
-      Process.sleep(50)
       assert count(w, w.a) == before
-      refute_received :adoption_reads
       go(worker, 6)
       stopped!(w, done(w))
-      assert_receive {:adopted, {:error, :vm_not_found}}, 12_000
+      assert_receive {:adoption_read, 2, :error}, 12_000
+      assert_receive {:adopted, {:error, :vm_not_found}}
       refute Enum.any?(Registry.list(w.registry), &(&1.service_vm_id == w.a))
     end
 
@@ -784,18 +875,7 @@ defmodule Mjolnir.Gateway.StopDeployTest do
     # M17. Wrong: the expected count read afresh by the deploy.
     test "an adoption between the write and the decision: A is kept, by the count" do
       w = world()
-
-      later = fn ->
-        ops = %{
-          registry_get: &Registry.get(w.registry, &1),
-          registry_put: &Registry.put(w.registry, &1, &2),
-          reconcile: fn -> :ok end
-        }
-
-        {:ok, _} = Adopt.adopt("y", w.a, 3000, release_snapshot: "s", ops: ops)
-      end
-
-      kept!(w, run(w, later: later), "count")
+      kept!(w, run(w, later: fn -> adopted(w) end), "count")
       assert requests() == []
     end
   end
@@ -845,7 +925,8 @@ defmodule Mjolnir.Gateway.StopDeployTest do
   defp base_file(w), do: File.read!(Path.join(w.sim.dir, "gateway.toml"))
 
   describe "TB5: an older base file" do
-    for mode <- [:socket, :absent] do
+    # TB9 for the two modes in which nothing is asked.
+    for mode <- [:socket, :absent, :off] do
       # Wrong: the decision without step 5.
       test "an install that is in flight: kept, and A serves what it brings back (#{mode})" do
         w = with_j(unquote(mode))
@@ -858,29 +939,35 @@ defmodule Mjolnir.Gateway.StopDeployTest do
         assert to_a?(w)
         assert requests() == []
         assert Process.alive?(w.vm_a)
+        asked!(w, unquote(mode))
+      end
+
+      # Wrong: the second reading of `began` not compared. Nothing was in flight at the
+      # note, and `finished` has not moved.
+      test "an install that begins after the note and is still in flight (#{mode})" do
+        w = with_j(unquote(mode))
+        {worker, install} = install_after_note(w)
+        {_, began, finished} = BaseFile.activity()
+        assert began == finished + 1
+        go(worker, 5)
+        kept!(w, done(w), "base")
+        assert requests() == []
+        installed(install)
+        assert to_a?(w)
+        assert Process.alive?(w.vm_a)
+        asked!(w, unquote(mode))
       end
 
       # Wrong: step 5 passes when nothing is in flight at each of the two reads.
       test "an install that begins after the note and ends before the second read (#{mode})" do
         w = with_j(unquote(mode))
-        test = self()
-
-        before = fn ->
-          send(test, {:asks, self()})
-          receive(do: (:go -> :ok))
-        end
-
-        deploy(w, before: before, ops: [at: gate(5)])
-        assert_receive {:asks, deploy}, 5_000
-        install = install(w)
-        drop_j(w)
-        send(deploy, :go)
-        worker = at(5)
+        {worker, install} = install_after_note(w)
         installed(install)
         assert to_a?(w)
         go(worker, 5)
         kept!(w, done(w), "base")
         assert requests() == []
+        asked!(w, unquote(mode))
       end
 
       test "in flight at the note, and ended by the second read (#{mode})" do
@@ -893,8 +980,34 @@ defmodule Mjolnir.Gateway.StopDeployTest do
         go(worker, 5)
         kept!(w, done(w), "base")
         assert requests() == []
+        asked!(w, unquote(mode))
       end
     end
+
+    # A deploy whose worker waits before step 5, and an install that read the file with
+    # J after the note. J was gone again before the publication was asked for.
+    defp install_after_note(w) do
+      test = self()
+      # Nothing is in flight at the note, also after a holder that was killed elsewhere.
+      BaseFile.transact(fn -> :ok end)
+      assert {_, idle, idle} = BaseFile.activity()
+
+      before = fn ->
+        send(test, {:asks, self()})
+        receive(do: (:go -> :ok))
+      end
+
+      deploy(w, before: before, ops: [at: gate(5)])
+      assert_receive {:asks, deploy}, 5_000
+      install = install(w)
+      drop_j(w)
+      send(deploy, :go)
+      {at(5), install}
+    end
+
+    # The gateway was asked by the publication and the veto, or never.
+    defp asked!(w, :socket), do: assert(asked(w) != [])
+    defp asked!(w, _), do: assert(asked(w) == [])
 
     # M13. Wrong: the note taken after the publication.
     test "an edit that begins and ends while the publication is asked for" do
@@ -991,17 +1104,23 @@ defmodule Mjolnir.Gateway.StopDeployTest do
         assert asked(w) == []
       end
 
-      test "a base file edited in the meantime (#{mode})" do
-        w = with_j(unquote(mode))
-        install = install(w)
-        drop_j(w)
-        kept!(w, run(w), "base")
-        installed(install)
-        assert asked(w) == []
-
-        w = world(unquote(mode))
-        kept!(w, run(w, later: fn -> BaseFile.transact(fn -> :ok end) end), "base")
-        assert asked(w) == []
+      # The rest of TB2: how A ends or does not, once a request is on its way.
+      for {kind, word} <- [
+            {:kept, "expired"},
+            {:kept, "not_running"},
+            {:unknown, "gone"},
+            {:unknown, "ending"},
+            {:unknown, "abnormal"},
+            {:unknown, "died"}
+          ] do
+        test "a request and its end: #{kind}, #{word} (#{mode})" do
+          w = world(unquote(mode))
+          result = run(w, row(unquote(kind), unquote(word), w))
+          unquote(:"#{kind}!")(w, result, unquote(word))
+          # Lost after its announcement and before it was sent.
+          assert length(requests()) == unquote(if word == "died", do: 0, else: 1)
+          assert asked(w) == []
+        end
       end
     end
   end

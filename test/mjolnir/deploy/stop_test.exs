@@ -46,6 +46,7 @@ defmodule Mjolnir.Deploy.StopTest do
   alias Mjolnir.Deploy.StopTest.Reads
   alias Mjolnir.Deploy.VmLock
   alias Mjolnir.Gateway.BaseFile
+  alias Mjolnir.Test.LockWait
   alias Mjolnir.Test.StandInVm
 
   @settings [
@@ -92,7 +93,7 @@ defmodule Mjolnir.Deploy.StopTest do
     pid
   end
 
-  defp input(ctx, changes \\ []) do
+  defp input(ctx, changes) do
     Map.merge(
       %{
         vm_id: ctx.a,
@@ -141,6 +142,23 @@ defmodule Mjolnir.Deploy.StopTest do
     # Nothing of the decision stays with the deploy, and nothing else is taken.
     assert {left, taken} == {[], []}
     result
+  end
+
+  # An edit of the base file that is held inside its pass.
+  defp edit do
+    test = self()
+
+    {pid, mon} =
+      spawn_monitor(fn ->
+        BaseFile.transact(fn ->
+          send(test, {:editing, self()})
+          receive(do: (:go -> :ok))
+        end)
+      end)
+
+    on_exit(fn -> Process.exit(pid, :kill) end)
+    assert_receive {:editing, ^pid}
+    {pid, mon}
   end
 
   # What the function given to the lock knows: the worker's input, the reference of
@@ -235,8 +253,21 @@ defmodule Mjolnir.Deploy.StopTest do
     end
   end
 
+  # What a worker has announced to its deploy.
+  defp announced(deploy, worker) do
+    {:messages, messages} = Process.info(deploy, :messages)
+    for {_, ^worker, {:announced, expiry}} <- messages, do: expiry
+  end
+
   defp request_queued(vm),
     do: eventually(fn -> queued?(vm, &match?({:"$gen_call", _, {:stop_by, _}}, &1)) end)
+
+  # A request that lies in the mailbox of A and that A would still accept.
+  defp live?(vm) do
+    {:messages, messages} = Process.info(vm, :messages)
+    expiries = for {:"$gen_call", _, {:stop_by, expiry}} <- messages, do: expiry
+    match?([_], expiries) and Reads.now() < hd(expiries)
+  end
 
   defp block(vm), do: send(vm, :block)
   defp release(vm), do: send(vm, :release)
@@ -489,12 +520,21 @@ defmodule Mjolnir.Deploy.StopTest do
       edits = fn _ -> BaseFile.transact(fn -> true end) end
       assert traced(ctx, veto: edits) |> elem(0) == {:kept, "base"}
 
+      # One that begins after the note and is in flight at step 5: only `began` moved.
+      note = BaseFile.activity()
+      assert {^ref, idle, idle} = note
+      {holder, down} = edit()
+      assert BaseFile.activity() == {ref, idle + 1, idle}
+      kept!(ctx, "base", note: note)
+      send(holder, :go)
+      assert_receive {:DOWN, ^down, :process, _, :normal}
+
       # A sample that cannot be, and other counters with the same numbers.
       assert traced(ctx, note: :unknown) == {{:kept, "base"}, up_to(:base)}
-      :atomics.put(other, 1, n + 1)
-      :atomics.put(other, 2, n + 1)
       {^ref, now, now} = BaseFile.activity()
-      assert now == n + 1
+      assert now == n + 2
+      :atomics.put(other, 1, now)
+      :atomics.put(other, 2, now)
       kept!(ctx, "base", note: {other, now, now})
 
       # Busy at the note, and the same busy numbers now.
@@ -508,6 +548,17 @@ defmodule Mjolnir.Deploy.StopTest do
       # No count: no sample at either end.
       :persistent_term.erase({BaseFile, :activity})
       kept!(ctx, "base", note: BaseFile.activity())
+    end
+
+    # Steer 44. Wrong: its pass is not counted, and both samples are the new idle one.
+    test "step 5: an edit from before the start of the application, still in flight", ctx do
+      {ref, _, _} = BaseFile.activity()
+      on_exit(fn -> :persistent_term.put({BaseFile, :activity}, ref) end)
+      :persistent_term.erase({BaseFile, :activity})
+      {holder, _} = edit()
+      assert {:error, {:already_started, _}} = Mjolnir.Application.start(:normal, [])
+      kept!(ctx, "base", note: BaseFile.activity())
+      assert Process.alive?(holder)
     end
 
     test "step 6, M8: the count, the epoch, and a read that fails", ctx do
@@ -603,11 +654,17 @@ defmodule Mjolnir.Deploy.StopTest do
       test = self()
       note = &send(test, {:step, &1})
 
-      assert decide(ctx,
-               at: note,
-               veto: fn _ -> note.(:veto) && true end,
-               generation: fn _ -> note.(:count) && Reads.generation(nil) end
-             ) == :stopped
+      veto = fn _ ->
+        note.(:veto)
+        true
+      end
+
+      count = fn id ->
+        note.(:count)
+        Reads.generation(id)
+      end
+
+      assert decide(ctx, at: note, veto: veto, generation: count) == :stopped
 
       steps = for {:step, step} <- left(), do: step
       assert steps == [4, :veto, 5, 6, :count, 7, 8, 9, :announced]
@@ -617,9 +674,18 @@ defmodule Mjolnir.Deploy.StopTest do
   describe "TB1: the lock and the process" do
     test "M1, M2: A is not read before its lock is held", ctx do
       a = ctx.a
+      test = self()
       holder = hold_lock(a)
-      deploy(ctx)
-      refute_receive {:state_read, ^a}, 100
+
+      lock = fn id, fun ->
+        send(test, {:locks, self()})
+        receive(do: (:lock -> VmLock.transact(id, fun)))
+      end
+
+      deploy(ctx, lock: lock)
+      assert_receive {:locks, worker}
+      LockWait.refused_to!(a, worker, fn -> send(worker, :lock) end)
+      refute_received {:state_read, ^a}
       send(holder, :go)
       assert result(10_000) == :stopped
       assert_received {:state_read, ^a}
@@ -743,7 +809,7 @@ defmodule Mjolnir.Deploy.StopTest do
       assert Reads.now() < expiry
     end
 
-    test "ended without an answer, normally or not: gone, before the expiry", ctx do
+    test "ended without an answer, normally or not: gone, before the expiry" do
       for reason <- [:normal, :boom] do
         a = Mjolnir.VmId.generate()
         vm = vm!(a, on_stop_by: fn _ -> exit(reason) end)
@@ -805,22 +871,25 @@ defmodule Mjolnir.Deploy.StopTest do
       registry_get: &Registry.get(name, &1),
       registry_put: &Registry.put(name, &1, &2),
       vm_get: fn id ->
-        send(test, :adoption_reads)
-        Mjolnir.VM.get(id)
+        n = Process.get(:reads, 0) + 1
+        Process.put(:reads, n)
+        send(test, {:adoption_asks, n})
+        answer = Mjolnir.VM.get(id)
+        send(test, {:adoption_read, n, elem(answer, 0)})
+        answer
       end,
       reconcile: fn -> :ok end
     }
 
-    pid =
-      spawn(fn ->
-        send(test, {:adopted, Adopt.adopt("y", ctx.a, 3000, release_snapshot: "s", ops: ops)})
-      end)
+    # It has asked for A's lock and was refused.
+    LockWait.refused!(ctx.a, fn ->
+      send(test, {:adopted, Adopt.adopt("y", ctx.a, 3000, release_snapshot: "s", ops: ops)})
+    end)
 
-    on_exit(fn -> Process.exit(pid, :kill) end)
-    # Its first read, before the lock.
-    assert_receive :adoption_reads
-    named = fn -> for(%{service_vm_id: id} <- Registry.list(name), do: id) end
-    named
+    # Its first read, before the lock, was answered; the second has not begun.
+    assert_received {:adoption_read, 1, :ok}
+    refute_received {:adoption_asks, 2}
+    fn -> for(%{service_vm_id: id} <- Registry.list(name), do: id) end
   end
 
   # The decision up to a request in the mailbox of a VM that is held, with an
@@ -833,9 +902,6 @@ defmodule Mjolnir.Deploy.StopTest do
     # first read, and hold it again before the request.
     release(vm)
     named = adoption(ctx)
-    eventually(fn -> Process.info(vm, :message_queue_len) == {:message_queue_len, 0} end)
-    # The adoption comes to its lock.
-    Process.sleep(50)
     block(vm)
     go(worker, 4)
     request_queued(vm)
@@ -847,13 +913,17 @@ defmodule Mjolnir.Deploy.StopTest do
     test "M15: it waits, and fails once A has accepted", ctx do
       set(stop_accept_ms: 4_000, vm_stop_timeout_ms: 300)
       {_, _, named} = adopted_while_live(ctx, [])
-      Process.sleep(1_500)
+      # Past the time-out of a call that would be given `:vm_stop_timeout_ms`.
+      Process.sleep(700)
       refute lock_free?(ctx.a)
-      refute_received :adoption_reads
+      refute_received {:adoption_asks, 2}
       assert named.() == []
+      # All of that while A could still accept.
+      assert live?(ctx.vm)
       release(ctx.vm)
       assert result() == :stopped
-      assert_receive {:adopted, {:error, :vm_not_found}}, 12_000
+      assert_receive {:adoption_read, 2, :error}, 12_000
+      assert_receive {:adopted, {:error, :vm_not_found}}
       assert named.() == []
     end
 
@@ -864,11 +934,13 @@ defmodule Mjolnir.Deploy.StopTest do
       Process.sleep(500)
       assert Process.alive?(worker)
       refute lock_free?(ctx.a)
-      refute_received :adoption_reads
+      refute_received {:adoption_asks, 2}
+      assert live?(ctx.vm)
       mon = Process.monitor(ctx.vm)
       release(ctx.vm)
       assert_receive {:DOWN, ^mon, :process, _, :normal}
-      assert_receive {:adopted, {:error, :vm_not_found}}, 12_000
+      assert_receive {:adoption_read, 2, :error}, 12_000
+      assert_receive {:adopted, {:error, :vm_not_found}}
       assert named.() == []
     end
 
@@ -877,7 +949,8 @@ defmodule Mjolnir.Deploy.StopTest do
       {_, _, named} = adopted_while_live(ctx, [])
       assert result(3_000) == {:unknown, "no_answer"}
       release(ctx.vm)
-      assert_receive {:adopted, {:ok, _}}, 12_000
+      assert_receive {:adoption_read, 2, :ok}, 12_000
+      assert_receive {:adopted, {:ok, _}}
       assert named.() == [ctx.a]
       assert [_] = requests(ctx.a)
       assert Process.alive?(ctx.vm)
@@ -1023,11 +1096,23 @@ defmodule Mjolnir.Deploy.StopTest do
     # Wrong: a DOWN after an announcement called kept; the request before the
     # announcement, on either side of the gate.
     test "M14: killed after it announced and before it sent: unknown, died, at once", ctx do
-      deploy(ctx, at: gate(:announced))
-      Process.exit(at(:announced), :kill)
+      pid = deploy(ctx, at: gate(:announced))
+      worker = at(:announced)
+      assert [_] = announced(pid, worker)
+      Process.exit(worker, :kill)
       assert result() == {:unknown, "died"}
       runs_untouched!(ctx)
       assert Process.info(ctx.vm, :messages) == {:messages, []}
+    end
+
+    test "what is announced is the expiry of the one request", ctx do
+      pid = deploy(ctx, at: gate(:announced))
+      worker = at(:announced)
+      assert [expiry] = announced(pid, worker)
+      assert requests(ctx.a) == []
+      go(worker, :announced)
+      assert result() == :stopped
+      assert requests(ctx.a) == [expiry]
     end
 
     test "killed with the request in A's mailbox: unknown, and A decides by the expiry", ctx do
@@ -1038,7 +1123,12 @@ defmodule Mjolnir.Deploy.StopTest do
         ctx = %{ctx | a: a, vm: vm}
         busy!(ctx)
         test = self()
-        lock = fn id, fun -> send(test, {:worker, self()}) && VmLock.transact(id, fun) end
+
+        lock = fn id, fun ->
+          send(test, {:worker, self()})
+          VmLock.transact(id, fun)
+        end
+
         deploy(ctx, now: read(cell), lock: lock)
         assert_receive {:worker, worker}
         request_queued(vm)
@@ -1099,6 +1189,7 @@ defmodule Mjolnir.Deploy.StopTest do
         {:unknown, "unproven"},
         {:unknown, "expired"},
         {:other, "veto"},
+        {:other, "gone"},
         {:kept, "veto", 1},
         {:kept},
         :kept,
@@ -1139,18 +1230,81 @@ defmodule Mjolnir.Deploy.StopTest do
       runs_untouched!(ctx)
     end
 
-    test "an announcement of another process is none", ctx do
+    # Each differs from an announcement of this worker in one thing.
+    test "an announcement of another process or decision, or no announcement, is none", ctx do
       test = self()
 
-      lock = fn _, fun ->
-        %{ref: ref, deploy: deploy} = insides(fun)
-        send(deploy, {ref, test, {:announced, 1}})
+      for other <- [
+            fn ref, _ -> {ref, test, {:announced, 1}} end,
+            fn _, worker -> {make_ref(), worker, {:announced, 1}} end,
+            fn ref, worker -> {ref, worker, {:announces, 1}} end
+          ] do
+        lock = fn _, fun ->
+          %{ref: ref, deploy: deploy} = insides(fun)
+          send(deploy, other.(ref, self()))
+        end
+
+        assert previous(ctx, lock: lock) == {:kept, "died"}
       end
 
-      kept!(ctx, "died", lock: lock)
+      runs_untouched!(ctx)
+    end
+
+    # The same of a report, before the wake-up and at the look: the worker sends it,
+    # and neither reports nor ends.
+    test "M14: a message that is a report but for one thing is none, at the look either", ctx do
+      set(stop_decide_ms: 0, stop_accept_ms: 0, vm_stop_timeout_ms: 0, stop_cleanup_ms: 100)
+      test = self()
+
+      for {what, other} <- [
+            decision: fn _, worker -> {make_ref(), worker, {:report, :stopped}} end,
+            process: fn ref, _ -> {ref, test, {:report, :stopped}} end,
+            tag: fn ref, worker -> {ref, worker, {:reports, :stopped}} end
+          ] do
+        lock = fn _, fun ->
+          Process.flag(:trap_exit, true)
+          %{ref: ref, deploy: deploy} = insides(fun)
+          send(deploy, other.(ref, self()))
+          Process.sleep(:infinity)
+        end
+
+        result = previous(ctx, now: read(clock(Reads.now() - 1_900)), lock: lock)
+        assert {what, result} == {what, {:unknown, "unproven"}}
+      end
+
+      runs_untouched!(ctx)
+    end
+
+    test "a message that is the wake-up but for one thing ends no wait", ctx do
+      for other <- [
+            fn _ -> {make_ref(), :clock, :wake_up} end,
+            fn ref -> {ref, :timer, :wake_up} end,
+            fn ref -> {ref, :clock, :tick} end
+          ] do
+        a = Mjolnir.VmId.generate()
+        ctx = %{ctx | a: a, vm: vm!(a)}
+
+        lock = fn id, fun ->
+          %{ref: ref, deploy: deploy} = insides(fun)
+          send(deploy, other.(ref))
+          VmLock.transact(id, fun)
+        end
+
+        assert previous(ctx, lock: lock, at: fn _ -> Process.sleep(5) end) == :stopped
+      end
+    end
+
+    # In a process of its own, whose mailbox is not looked at afterwards.
+    defp previous(ctx, changes) do
+      input = input(ctx, changes)
+      Task.await(Task.async(fn -> Stop.previous(input) end))
     end
 
     test "an answer the VM does not have: unknown", ctx do
+      for answer <- [:ok, {:refused, :else}, {:refused, nil}, :expired], do: odd!(ctx, answer)
+    end
+
+    defp odd!(ctx, answer) do
       ExUnit.CaptureLog.capture_log(fn ->
         a = Mjolnir.VmId.generate()
         test = self()
@@ -1161,7 +1315,7 @@ defmodule Mjolnir.Deploy.StopTest do
             send(test, :up)
             state = %{state: :running, net_config: %{guest_ip: @ip}}
             receive(do: ({:"$gen_call", from, :get_state} -> GenServer.reply(from, state)))
-            receive(do: ({:"$gen_call", from, {:stop_by, _}} -> GenServer.reply(from, :ok)))
+            receive(do: ({:"$gen_call", from, {:stop_by, _}} -> GenServer.reply(from, answer)))
             Process.sleep(:infinity)
           end)
 
@@ -1206,9 +1360,12 @@ defmodule Mjolnir.Deploy.StopTest do
     end
 
     # The deploy does not run from before the cutoff until its wake-up is queued.
-    # Since OTP 29 a timer for a suspended process waits for its resumption (OTP
-    # 27: it fires), so the message is put there when the runtime held it back.
-    # That the timer itself fires is the test above.
+    # Before OTP 29 that is the message of the real timer, and nothing else is sent.
+    # Since OTP 29 a timer for a suspended process waits for its resumption, so there
+    # the message is put into the queue here, and what follows is of the order of the
+    # messages alone. The timer itself is that of "the timers and the waits" below, on
+    # every release.
+    @real_timer :erlang.system_info(:otp_release) |> List.to_integer() < 29
     defp suspended(ctx, changes) do
       set(stop_cleanup_ms: 100)
       test = self()
@@ -1226,7 +1383,7 @@ defmodule Mjolnir.Deploy.StopTest do
       {pid,
        fn cutoff ->
          Process.sleep(max(cutoff - Reads.now(), 0) + 20)
-         unless queued?(pid, &(&1 == wake_up)), do: send(pid, wake_up)
+         unless @real_timer, do: send(pid, wake_up)
          eventually(fn -> queued?(pid, &(&1 == wake_up)) end)
        end}
     end
@@ -1261,6 +1418,38 @@ defmodule Mjolnir.Deploy.StopTest do
       report = &match?({_, ^worker, {:report, :stopped}}, &1)
       eventually(fn -> queued?(pid, report) end)
       assert resumed(pid) == :stopped
+    end
+
+    # Code review 1 point 3. Wrong: the kill only when nothing was found.
+    test "a report found at the look, of a worker that hangs in the release: both", ctx do
+      set(stop_decide_ms: 1, stop_accept_ms: 0, vm_stop_timeout_ms: 1_000)
+      start = Reads.now() - 2_600
+      cell = clock(start)
+      StandInVm.set(ctx.vm, now: read(cell))
+      test = self()
+
+      hangs = fn id, fun ->
+        Process.flag(:trap_exit, true)
+
+        VmLock.transact(id, fn ->
+          fun.()
+          send(test, :reported)
+          Process.sleep(:infinity)
+        end)
+      end
+
+      {pid, wake_up} = suspended(ctx, now: read(cell), lock: hangs, at: gate(9))
+      worker = at(9)
+      :erlang.suspend_process(pid)
+      wake_up.(start + 1 + 3_000 + 100)
+      go(worker, 9)
+      assert_receive :reported
+      assert Process.alive?(worker)
+      refute lock_free?(ctx.a)
+      mon = Process.monitor(worker)
+      assert resumed(pid) == :stopped
+      assert_receive {:DOWN, ^mon, :process, _, :killed}
+      eventually(fn -> lock_free?(ctx.a) end)
     end
 
     test "no report and the DOWN: kept or unknown by the announcement", ctx do
@@ -1338,7 +1527,10 @@ defmodule Mjolnir.Deploy.StopTest do
   test "after a return nothing more comes to the deploy, not the wake-up either", ctx do
     set(stop_cleanup_ms: 0)
     StandInVm.set(ctx.vm, on_state: nil, on_stop_by: nil)
+    # It does not answer the state read.
+    block(ctx.vm)
     assert decide(ctx, now: ending_in(200), at: fn _ -> :ok end) == {:kept, "state"}
+    release(ctx.vm)
     Process.sleep(300)
     assert left() == []
   end
@@ -1375,14 +1567,18 @@ defmodule Mjolnir.Deploy.StopTest do
       ]
 
       for {key, name} <- names,
-          {given, used} <- [
-            {-1, 0},
-            {0, 0},
-            {7, 7},
-            {3_600_000, 3_600_000},
-            {3_600_001, 3_600_000},
-            {5_000_000_000, 3_600_000}
-          ] do
+          {given, used} <-
+            [
+              {-1, 0},
+              {0, 0},
+              {7, 7},
+              {3_600_000, 3_600_000},
+              {3_600_001, 3_600_000},
+              {5_000_000_000, 3_600_000}
+              # Steer 45: no integer, so the default, and no rounding.
+            ] ++ for(given <- [1.5, 1.0, -0.5, nil, :infinity, "20", []], do: {given, :default}) do
+        Application.delete_env(:mjolnir, key)
+        used = if used == :default, do: Stop.settings()[name], else: used
         set([{key, given}])
         assert {key, given, Stop.settings()[name]} == {key, given, used}
         times = Stop.times(1_000, Stop.settings())
@@ -1391,6 +1587,7 @@ defmodule Mjolnir.Deploy.StopTest do
         assert times.cutoff >= times.end
       end
 
+      for key <- @settings, do: set([{key, 5_000_000_000}])
       assert Stop.times(5, Stop.settings()).cutoff == 14_402_005
       # Below the longest wait of a receive.
       assert 14_402_000 < 4_294_967_295
@@ -1400,14 +1597,115 @@ defmodule Mjolnir.Deploy.StopTest do
 
     test "one snapshot: a setting that changes after the start changes nothing", ctx do
       cell = clock()
-      StandInVm.set(ctx.vm, now: read(cell))
+      slow = fn -> Process.sleep(50) end
+      StandInVm.set(ctx.vm, now: read(cell), on_state: slow, on_terminate: slow)
 
-      at = fn step ->
-        if step == 4, do: set(stop_accept_ms: 60_000, stop_evidence_ms: 0, stop_decide_ms: 0)
+      # Before the first read of the worker. A wait of zero for the state or for the
+      # end would be over before A is.
+      lock = fn id, fun ->
+        for key <- @settings, do: set([{key, 0}])
+        set(stop_accept_ms: 60_000)
+        VmLock.transact(id, fun)
       end
 
-      assert decide(ctx, now: read(cell), at: at) == :stopped
+      assert decide(ctx, now: read(cell), lock: lock) == :stopped
       assert requests(ctx.a) == [read(cell).() + 2_000]
+    end
+
+    # What is armed and what is waited for, as the calls that do it, in their order.
+    test "the timers and the waits: whose, for what time, how many", ctx do
+      set(
+        stop_decide_ms: 11_000,
+        stop_evidence_ms: 4_000,
+        stop_accept_ms: 1_700,
+        vm_stop_timeout_ms: 7_000,
+        stop_cleanup_ms: 900
+      )
+
+      cell = clock()
+      t0 = read(cell).()
+      StandInVm.set(ctx.vm, now: read(cell))
+      # Time passes: the expiry is counted from the reading of step 8.
+      at = fn step -> if step == 8, do: advance(cell, 300) end
+      seen = calls(ctx, now: read(cell), at: at)
+      %{a: a, vm: vm} = ctx
+      finish = t0 + 11_000 + 1_700 + 1_000 + 7_000 + 1_000
+
+      assert [
+               {:erlang, :send_after, [cutoff, deploy, {ref, :clock, :wake_up}, [abs: true]]},
+               {:spawn, keeper},
+               {:spawn, worker}
+             ] = seen[seen.deploy]
+
+      assert deploy == seen.deploy and is_reference(ref)
+      assert cutoff == finish + 900
+
+      assert [{:erlang, :send_after, [^finish, ^keeper, own, [abs: true]]}] = seen[keeper]
+      assert is_reference(own)
+
+      # V1: the state is asked of the process that was looked up, and nothing is looked
+      # up in between. The monitor is there before the request.
+      expiry = t0 + 300 + 1_700
+      lookup = {Elixir.Registry, :lookup, [Mjolnir.VMRegistry, a]}
+
+      assert [
+               ^lookup,
+               {GenServer, :call, [^vm, :get_state, 7_000]},
+               ^lookup,
+               ^lookup,
+               {:erlang, :monitor, [:process, ^vm]},
+               {:gen_server, :send_request, [^vm, {:stop_by, ^expiry}]},
+               {:gen_server, :wait_response, [_, 2_700]}
+             ] = seen[worker]
+    end
+
+    @seen [
+      {:erlang, :send_after, 3},
+      {:erlang, :send_after, 4},
+      {:erlang, :start_timer, 3},
+      {:erlang, :start_timer, 4},
+      {:erlang, :monitor, 2},
+      {Elixir.Registry, :lookup, 2},
+      {GenServer, :call, 2},
+      {GenServer, :call, 3},
+      {:gen_server, :send_request, 2},
+      {:gen_server, :wait_response, 2}
+    ]
+
+    # These calls of a deploy and of every process it starts, and the starts, by process.
+    defp calls(ctx, changes) do
+      test = self()
+      input = input(ctx, changes)
+
+      pid =
+        spawn(fn ->
+          receive(do: (:start -> :ok))
+          send(test, {:was, Stop.previous(input)})
+        end)
+
+      for {m, _, _} <- @seen, do: Code.ensure_loaded!(m)
+      for call <- @seen, do: :erlang.trace_pattern(call, true, [:global])
+      :erlang.trace(pid, true, [:call, :procs, :set_on_spawn])
+      send(pid, :start)
+      assert_receive {:was, :stopped}, 2_000
+      for call <- @seen, do: :erlang.trace_pattern(call, false, [:global])
+      ref = :erlang.trace_delivered(:all)
+      assert_receive {:trace_delivered, :all, ^ref}
+
+      heard()
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+      |> Map.put(:deploy, pid)
+    end
+
+    defp heard do
+      receive do
+        {:trace, pid, :call, call} -> [{pid, call} | heard()]
+        {:trace, pid, :spawn, child, _} -> [{pid, {:spawn, child}} | heard()]
+        {:trace, _, _, _} -> heard()
+        {:trace, _, _, _, _} -> heard()
+      after
+        0 -> []
+      end
     end
   end
 

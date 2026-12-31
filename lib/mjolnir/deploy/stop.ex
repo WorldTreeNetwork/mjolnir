@@ -115,16 +115,20 @@ defmodule Mjolnir.Deploy.Stop do
     end
   end
 
-  # What is here now counts, whenever it came. What comes later does not.
+  # What is here now counts, whenever it came. What comes later does not. A worker
+  # that the keeper did not end is killed then, also one that has reported and hangs
+  # in the release of the lock, and its end is not waited for.
   defp look(%{ref: ref, worker: worker, monitor: monitor} = decision) do
-    receive do
-      {^ref, ^worker, {:report, result}} when is_result(result) -> result
-      {:DOWN, ^monitor, :process, _, _} -> lost(decision)
-    after
-      0 ->
-        Process.exit(worker, :kill)
-        {:unknown, "unproven"}
-    end
+    result =
+      receive do
+        {^ref, ^worker, {:report, result}} when is_result(result) -> result
+        {:DOWN, ^monitor, :process, _, _} -> lost(decision)
+      after
+        0 -> {:unknown, "unproven"}
+      end
+
+    Process.exit(worker, :kill)
+    result
   end
 
   # The worker ended without a report. It announces a request before it sends it.
@@ -187,7 +191,10 @@ defmodule Mjolnir.Deploy.Stop do
     }
   end
 
-  @doc "The five settings in milliseconds, each from zero to one hour."
+  @doc """
+  The five settings in milliseconds, each from zero to one hour. A value that is not
+  an integer is not used: the setting then has its default.
+  """
   @spec settings() :: map()
   def settings do
     %{
@@ -200,7 +207,10 @@ defmodule Mjolnir.Deploy.Stop do
   end
 
   defp setting(name, default) do
-    :mjolnir |> Application.get_env(name, default) |> max(0) |> min(@longest_ms)
+    case Application.get_env(:mjolnir, name, default) do
+      ms when is_integer(ms) -> ms |> max(0) |> min(@longest_ms)
+      _ -> default
+    end
   end
 
   defp clock, do: System.monotonic_time(:millisecond)
@@ -208,7 +218,9 @@ defmodule Mjolnir.Deploy.Stop do
   # ── The keeper ─────────────────────────────────────────────────────────────
 
   # The worker is linked and does not trap exits, so it ends with this process. The
-  # keeper does not watch the deploy: a worker that outlives it finishes.
+  # keeper does not watch the deploy: a worker that outlives it finishes. A worker that
+  # ends normally before the exits are trapped is not seen here, and the keeper then
+  # stays, without a lock, until its timer.
   defp keep(ending) do
     Process.flag(:trap_exit, true)
     ref = make_ref()
