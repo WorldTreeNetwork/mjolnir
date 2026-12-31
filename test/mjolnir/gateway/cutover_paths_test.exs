@@ -347,7 +347,7 @@ defmodule Mjolnir.Gateway.CutoverPathsTest do
     if label == "the reply is later than the caller waits", do: Process.sleep(200)
     Supervisor.restart_child(Mjolnir.Supervisor, Mjolnir.VMRegistry)
     Application.delete_env(:mjolnir, :gateway_extra_domains)
-    assert Cutover.lock_freed?(ctx.a)
+    assert Cutover.lock_free_after?(ctx, run)
 
     events = Sim.events(ctx.sim)
 

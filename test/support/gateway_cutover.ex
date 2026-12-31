@@ -2,8 +2,11 @@ defmodule Mjolnir.Test.StandInVm do
   @moduledoc """
   A process that `Mjolnir.VM.get/1` and `Mjolnir.Deploy.Stop` take for a VM.
 
-  `on_state` runs inside the state read, so between that read and the decision.
-  Like a real VM it outlives `Mjolnir.VMRegistry`.
+  `on_state` runs inside the state read, so between that read and the decision. One
+  without an argument runs once, and not for the health monitor of the application,
+  which reads every registered VM twice a minute. One with an argument runs in every
+  read and gets the process that reads. Like a real VM a stand-in outlives
+  `Mjolnir.VMRegistry`.
 
   A stop request is answered by the clause of `Mjolnir.VM` itself. `now` is the
   clock it is judged by, when it is not the node's. `on_stop_by` runs before the
@@ -31,12 +34,10 @@ defmodule Mjolnir.Test.StandInVm do
   defp register(id), do: Registry.register(Mjolnir.VMRegistry, id, nil)
 
   @impl true
-  def handle_call(:get_state, _from, vm) do
-    # Once: the deploy reads the state of the previous VM one time.
-    if vm.on_state, do: vm.on_state.()
+  def handle_call(:get_state, {reader, _}, vm) do
+    vm = read(vm.on_state, reader, vm)
     net = if vm.ip, do: %{guest_ip: vm.ip}
-    state = vm[:whole] || %{state: vm.state, net_config: net}
-    {:reply, state, %{vm | on_state: nil}}
+    {:reply, vm[:whole] || %{state: vm.state, net_config: net}, vm}
   end
 
   def handle_call({:stop_by, expiry}, from, vm) do
@@ -55,6 +56,23 @@ defmodule Mjolnir.Test.StandInVm do
 
   def handle_call(:unregister, _from, vm) do
     {:reply, Registry.unregister(Mjolnir.VMRegistry, vm.id), vm}
+  end
+
+  defp read(nil, _reader, vm), do: vm
+
+  defp read(on_state, reader, vm) when is_function(on_state, 1) do
+    on_state.(reader)
+    vm
+  end
+
+  # Once: the deploy reads the state of the previous VM one time.
+  defp read(on_state, reader, vm) do
+    if reader == Process.whereis(Mjolnir.Health.Monitor) do
+      vm
+    else
+      on_state.()
+      %{vm | on_state: nil}
+    end
   end
 
   # An expiry that the node's clock judges as `now` judges the one given.
@@ -258,6 +276,36 @@ defmodule Mjolnir.Test.GatewayCutover do
       end
 
     %{result: result, reply: reply, a: if(Process.alive?(ctx.vm_a), do: :kept, else: :stopped)}
+  end
+
+  @doc "Whether `pid` is `root`, or was started by it or on its behalf, at any remove."
+  def of?(pid, root) do
+    case Process.info(pid, [:parent, :dictionary]) do
+      _ when pid == root ->
+        true
+
+      [parent: parent, dictionary: dictionary] ->
+        root in Keyword.get(dictionary, :"$callers", []) or
+          (is_pid(parent) and of?(parent, root))
+
+      nil ->
+        false
+    end
+  end
+
+  # The words of a deploy that kept the previous VM before it asked for a decision.
+  @before ~w(route omitted target served named)
+
+  @doc """
+  The lock on A after a `redeploy/2`: free at once when nobody took it for a decision,
+  and otherwise free or coming free.
+  """
+  def lock_free_after?(ctx, run) do
+    word = with {:ok, result} <- run.result, do: Map.get(result, :previous_vm_reason)
+
+    if run.a == :stopped or (is_binary(word) and word not in @before),
+      do: lock_freed?(ctx.a),
+      else: lock_free?(ctx.a)
   end
 
   @doc """

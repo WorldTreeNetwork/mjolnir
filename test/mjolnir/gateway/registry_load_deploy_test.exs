@@ -23,6 +23,8 @@ defmodule Mjolnir.Gateway.RegistryLoadDeployTest do
     {:ok, ctx: Cutover.start!(base: Sim.domain("example.com")) |> Cutover.on_a!()}
   end
 
+  def somebody_reads(id, test), do: send(test, {:somebody_read, Mjolnir.VM.get(id)})
+
   # The registry process alone, on the files as they are.
   defp restart!(ctx, opts \\ []) do
     _ = stop_supervised(ctx.registry)
@@ -39,7 +41,13 @@ defmodule Mjolnir.Gateway.RegistryLoadDeployTest do
   # A redeploy of H that tells which reads the decision made, in order.
   defp redeploy(ctx, opts \\ []) do
     test = self()
-    StandInVm.set(ctx.vm_a, on_state: fn -> send(test, {:step, :state}) end)
+
+    # The deploy runs in this process. Of the reads of A, those made by it and by the
+    # processes it starts are steps of the decision. A running node has other readers:
+    # the health monitor asks every registered VM twice a minute.
+    StandInVm.set(ctx.vm_a,
+      on_state: fn reader -> if Cutover.of?(reader, test), do: send(test, {:step, :state}) end
+    )
 
     read = fn id ->
       answer = Registry.generation(ctx.registry, id)
@@ -57,7 +65,7 @@ defmodule Mjolnir.Gateway.RegistryLoadDeployTest do
     assert_received {:run, run}
     # The publication was confirmed, whatever became of A.
     assert {:ok, :confirmed, _, [], _} = run.reply
-    assert Cutover.lock_freed?(ctx.a)
+    assert Cutover.lock_free_after?(ctx, run)
     Map.merge(run, %{steps: steps(), log: log})
   end
 
@@ -139,6 +147,21 @@ defmodule Mjolnir.Gateway.RegistryLoadDeployTest do
     test "J's record loaded: A is kept because J names it, before any read", %{ctx: ctx} do
       refute restart!(ctx) =~ "load incomplete"
       run = redeploy(ctx)
+      kept!(ctx, run, "named")
+      assert run.steps == []
+    end
+
+    test "a read of A by somebody else is no step of the deploy", %{ctx: ctx} do
+      refute restart!(ctx) =~ "load incomplete"
+      test = self()
+
+      # Started by the timer server, and its answer is awaited inside the deploy.
+      read = fn ->
+        {:ok, _} = :timer.apply_after(1, __MODULE__, :somebody_reads, [ctx.a, test])
+        assert_receive {:somebody_read, {:ok, %{state: :running}}}, 5_000
+      end
+
+      run = redeploy(ctx, after_publish: read)
       kept!(ctx, run, "named")
       assert run.steps == []
     end

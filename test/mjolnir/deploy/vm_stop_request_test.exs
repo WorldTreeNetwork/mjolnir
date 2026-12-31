@@ -19,37 +19,83 @@ defmodule Mjolnir.Deploy.VmStopRequestTest do
     tag = make_ref()
     vm = %VM{id: "vm", state: state}
     returned = VM.handle_call({:stop_by, expiry}, {self(), tag}, vm)
+    {returned, answers(tag), vm}
+  end
 
-    answer =
-      receive do
-        {^tag, answer} -> answer
-      after
-        0 -> nil
-      end
+  # Everything that was sent to the caller, in order.
+  defp answers(tag) do
+    receive do
+      {^tag, answer} -> [answer | answers(tag)]
+    after
+      0 -> []
+    end
+  end
 
-    {returned, answer, vm}
+  # The same in a process that is traced: the clock the clause read, and what it
+  # compared. The clause has no seam for its clock, so the calls themselves are seen.
+  @traced [{System, :monotonic_time, 1}, {VM, :in_time?, 2}]
+  defp judged(expiry_of) do
+    test = self()
+
+    pid =
+      spawn_link(fn ->
+        receive(do: (:start -> :ok))
+        expiry = expiry_of.()
+        {returned, answers, _} = take(:running, expiry)
+        send(test, {:took, expiry, returned, answers})
+      end)
+
+    for {m, _, _} = call <- @traced do
+      Code.ensure_loaded!(m)
+      1 = :erlang.trace_pattern(call, [{:_, [], [{:return_trace}]}], [:local])
+    end
+
+    1 = :erlang.trace(pid, true, [:call])
+    send(pid, :start)
+    assert_receive {:took, expiry, returned, answers}
+    for call <- @traced, do: :erlang.trace_pattern(call, false, [:local])
+    ref = :erlang.trace_delivered(:all)
+    assert_receive {:trace_delivered, :all, ^ref}
+
+    assert [
+             {:call, {System, :monotonic_time, [:millisecond]}},
+             {:return_from, {System, :monotonic_time, 1}, now},
+             {:call, {VM, :in_time?, compared}},
+             {:return_from, {VM, :in_time?, 2}, in_time}
+           ] = traces(pid)
+
+    %{now: now, compared: compared, in_time: in_time, expiry: expiry, took: {returned, answers}}
+  end
+
+  defp traces(pid) do
+    receive do
+      {:trace, ^pid, kind, what} -> [{kind, what} | traces(pid)]
+      {:trace, ^pid, kind, what, value} -> [{kind, what, value} | traces(pid)]
+    after
+      0 -> []
+    end
   end
 
   describe "the clause" do
     test "V9, V11: accepted by a reply, and then a normal stop that carries none" do
-      assert {returned, :accepted, vm} = take(:running, soon())
+      assert {returned, [:accepted], vm} = take(:running, soon())
       assert returned == {:stop, :normal, vm}
     end
 
     test "V7, V12: past its expiry it is refused and the process goes on as it was" do
-      assert {returned, nil, vm} = take(:running, past())
+      assert {returned, [], vm} = take(:running, past())
       assert returned == {:reply, {:refused, :expired}, vm}
     end
 
     test "V8, V12: a VM that is not running refuses and goes on as it was" do
       for state <- [:booting, :stopping, :paused, nil] do
-        assert {returned, nil, vm} = take(state, soon())
+        assert {returned, [], vm} = take(state, soon())
         assert returned == {:reply, {:refused, :not_running}, vm}
       end
     end
 
     test "V8: the clock is compared before the state" do
-      assert {{:reply, {:refused, :expired}, _}, nil, _} = take(:booting, past())
+      assert {{:reply, {:refused, :expired}, _}, [], _} = take(:booting, past())
     end
 
     test "V7: at the expiry in time, one millisecond later not" do
@@ -57,6 +103,22 @@ defmodule Mjolnir.Deploy.VmStopRequestTest do
       assert VM.in_time?(-5, -5)
       refute VM.in_time?(-4, -5)
     end
+  end
+
+  # The reading of the node's clock goes to the comparison as it is, and so does the
+  # expiry. Repeated until the clause has judged at the very millisecond of the expiry.
+  test "V7: the clause compares its own clock with the expiry, equality included" do
+    assert Enum.any?(1..200, fn _ ->
+             judged = judged(fn -> :erlang.monotonic_time(:millisecond) end)
+             assert judged.compared == [judged.now, judged.expiry]
+             assert judged.in_time == judged.now <= judged.expiry
+
+             if judged.in_time,
+               do: assert({{:stop, :normal, _}, [:accepted]} = judged.took),
+               else: assert({{:reply, {:refused, :expired}, _}, []} = judged.took)
+
+             judged.now == judged.expiry
+           end)
   end
 
   describe "in a process" do

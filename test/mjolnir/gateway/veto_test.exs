@@ -13,6 +13,8 @@ defmodule Mjolnir.Gateway.VetoTest do
 
   use ExUnit.Case, async: false
 
+  import ExUnit.CaptureLog, only: [with_log: 1]
+
   alias Mjolnir.Deploy.Registry
   alias Mjolnir.Deploy.Runtime
   alias Mjolnir.Test.GatewayCutover, as: Cutover
@@ -231,21 +233,19 @@ defmodule Mjolnir.Gateway.VetoTest do
 
   test "a clean table stops the previous VM and a live route keeps it" do
     assert stops_of(favorable()) == ["vm-a"]
-    assert stops_of(rival("other.worldtree.network", "10.0.0.1", 9)) == []
+    vetoed!(rival("other.worldtree.network", "10.0.0.1", 9))
   end
 
   test "a timeout, a crash, a heap kill and a bad answer keep the VM and free the lock" do
     for serving <- [sleepy(), crashing(), heap(), bad_frame()] do
-      ops = prepare(serving)
-      assert {:ok, %{route: "pending"}} = start_app(ops)
-      assert stops(ops) == []
+      vetoed!(serving)
       assert Cutover.lock_freed?("vm-a")
     end
   end
 
   test "a VM the veto kept is not stopped by a later replay" do
     ops = prepare(rival("other.worldtree.network", "10.0.0.1", 80))
-    assert {:ok, %{route: "pending"}} = start_app(ops)
+    vm = vetoed!(ops)
 
     # The first deploy has registered the new VM. Put the previous one back so
     # the same question is asked again, and assert it is still not stopped.
@@ -257,69 +257,41 @@ defmodule Mjolnir.Gateway.VetoTest do
                custom_domain: @domain
              })
 
-    assert {:ok, %{route: "pending"}} = start_app(ops)
-    assert stops(ops) == []
+    assert vetoed!(ops) == vm
     assert Cutover.lock_freed?("vm-a")
   end
 
   test "port zero and a scoped address count as pointing at the previous VM" do
-    assert stops_of(rival("other.worldtree.network", "10.0.0.1", 0)) == []
+    vetoed!(rival("other.worldtree.network", "10.0.0.1", 0))
 
     scoped =
       host("other.worldtree.network", "10.9.9.9", 80, true)
       |> put_in(["tcp", "scope"], 1)
 
-    assert stops_of(frame(answer(hosts: [ours(), scoped]))) == []
+    vetoed!(frame(answer(hosts: [ours(), scoped])))
   end
 
   test "busy, refused, another instance, a lower generation and another digest keep the VM" do
-    assert stops_of(
-             frame(
-               answer(
-                 reload: %{"started" => 5, "finished" => 4, "rejected" => nil},
-                 generation: 4
-               )
-             )
-           ) ==
-             []
+    busy = %{"started" => 5, "finished" => 4, "rejected" => nil}
+    rejected = %{"attempt" => 5, "kind" => "parse"}
+    refused = %{"started" => 5, "finished" => 5, "rejected" => rejected}
 
-    assert stops_of(
-             frame(
-               answer(
-                 reload: %{
-                   "started" => 5,
-                   "finished" => 5,
-                   "rejected" => %{"attempt" => 5, "kind" => "parse"}
-                 },
-                 generation: 4
-               )
-             )
-           ) == []
-
-    assert stops_of(frame(answer() |> Map.put("instance", String.duplicate("ef", 16)))) == []
-    assert stops_of(frame(answer(generation: 1))) == []
-
-    assert stops_of(frame(put_in(answer(), ["applied", "digest"], String.duplicate("ef", 32)))) ==
-             []
+    vetoed!(frame(answer(reload: busy, generation: 4)))
+    vetoed!(frame(answer(reload: refused, generation: 4)))
+    vetoed!(frame(answer() |> Map.put("instance", String.duplicate("ef", 16))))
+    vetoed!(frame(answer(generation: 1)))
+    vetoed!(frame(put_in(answer(), ["applied", "digest"], String.duplicate("ef", 32))))
   end
 
   test "no entry, a refusal, a foreign peer and a broken answer keep the VM" do
-    assert stops_of(fn :lstat -> :absent end) == []
+    vetoed!(fn :lstat -> :absent end)
 
-    assert stops_of(fn
-             :lstat -> :socket
-             {:request, _} -> {:error, :econnrefused}
-           end) == []
-
-    assert stops_of(fn
-             :lstat -> :socket
-             {:request, _} -> {:ok, "{\n", 9}
-           end) == []
-
-    assert stops_of(fn
-             :lstat -> :socket
-             {:request, _} -> {:ok, "{]\n", @peer}
-           end) == []
+    for reply <- [{:error, :econnrefused}, {:ok, "{\n", 9}, {:ok, "{]\n", @peer}] do
+      vetoed!(fn
+        :lstat -> :socket
+        {:request, _} -> reply
+      end)
+    end
   end
 
   test "under off the veto is not asked and the deployed decision stops the VM" do
@@ -335,11 +307,27 @@ defmodule Mjolnir.Gateway.VetoTest do
   test "an unchanged confirmation asks the veto the same way" do
     assert stops_of(favorable(), {:unchanged, @instance, 2, @digest}) == ["vm-a"]
 
-    assert stops_of(
-             rival("other.worldtree.network", "10.0.0.1", 80),
-             {:unchanged, @instance, 2, @digest}
-           ) ==
-             []
+    vetoed!(
+      rival("other.worldtree.network", "10.0.0.1", 80),
+      {:unchanged, @instance, 2, @digest}
+    )
+  end
+
+  # It was the veto that kept the VM, and no fault on the way to it: the word is of the
+  # step, and the process that was asked about runs on. Returns that process.
+  defp vetoed!(serving, evidence \\ {:socket, @instance, 2, @digest})
+
+  defp vetoed!(serving, evidence) when is_function(serving),
+    do: vetoed!(prepare(serving, evidence), evidence)
+
+  defp vetoed!(ops, _evidence) do
+    {result, log} = with_log(fn -> start_app(ops) end)
+    assert {:ok, %{route: "pending", previous_vm: "kept", previous_vm_reason: "veto"}} = result
+    assert log =~ "veto kept the previous VM ("
+    assert stops(ops) == []
+    vm = Mjolnir.VM.registered_process("vm-a")
+    assert is_pid(vm) and Process.alive?(vm)
+    vm
   end
 
   defp stops_of(serving, evidence \\ {:socket, @instance, 2, @digest}) do

@@ -2523,10 +2523,6 @@ defmodule Mjolnir.Gateway.CutoverTest do
 
   defp digest, do: String.duplicate("ab", 32)
 
-  defp self_holder! do
-    Process.get(:cutover_holder) || self()
-  end
-
   defp adopt_live(name, app, vm) do
     assert {:ok, _} =
              Mjolnir.API.Adopt.adopt(app, vm, 3000,
