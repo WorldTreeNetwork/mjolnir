@@ -10,6 +10,8 @@
 
 > **Sixth text (2026-12-31), after advise round 5 and steer 16; not yet reviewed again.** The fork is decided (hunk P4 as written). One mutant and its test changed (design D3, the writer on `put`'s path); nothing in this file changed otherwise. No fork is open.
 
+> **Seventh text (2026-12-31), after advise round 6 and steer 17; not yet reviewed again.** Design D6 and the rollout tasks are rewritten: the rollout's rules are those of `add-registry-complete-load`, design D6, by reference. In this file only the "Order" line changed. No fork is open.
+
 **Rigor:** architecture (registry writes, authorisation of a write)
 **Capability:** app-domain-edit (new)
 **Node:** `mjolnir-08hs.28`
@@ -45,7 +47,7 @@ Checked in the code at `d9698991`. Paths are under `lib/mjolnir/`. Advise round 
 - Code: `lib/mjolnir/deploy/registry.ex` (the operation, and one start option for tests), `lib/mjolnir/api/domains.ex`, `lib/mjolnir/api/router.ex` (two calls).
 - Tests (fifth text, 2026-12-31; steer 14): `test/mjolnir/gateway/veto_test.exs` loses the entry of `api/domains.ex` in its byte comparison, on the condition of steer 2, and gains two router hunks. `deploy/registry.ex` stays compared with `87eec25f`, outside this change's permitted hunks and those of `add-registry-complete-load` (design D3). The earlier texts had both files leave the comparison.
 - Not edited: `lib/mjolnir/deploy/runtime.ex`, `lib/mjolnir/vm.ex`, `lib/mjolnir/deploy/vm_lock.ex`, `lib/mjolnir/api/adopt.ex`, everything under `lib/mjolnir/gateway/`, the gateway, the deploy scripts.
-- Order: deployed after A3 of `remove-elixir-gateway-parser` and before `add-serialised-vm-stop`, whose argument about a later publication relies on design D1 here. Deployed only under the precondition of design D6 (steer 7).
+- Order: deployed after A3 of `remove-elixir-gateway-parser`, not before `add-registry-complete-load` (after it or in the same controller deploy), and before `add-serialised-vm-stop`, whose argument about a later publication relies on design D1 here. Deployed only under the rollout rules of `add-registry-complete-load`, design D6, which bind here by reference (seventh text, 2026-12-31; steer 7, steer 17; design D6).
 
 ## User journey & surfaces
 
