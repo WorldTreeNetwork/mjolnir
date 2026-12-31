@@ -113,6 +113,24 @@ defmodule Mjolnir.Deploy.Registry do
   end
 
   @doc """
+  Set (`:set_domain`) or clear (`:remove_domain`, with `nil`) the domain of an
+  app, on its row as it is when the registry makes the change and only if
+  `actor` may do that to it then. Every other field but `updated_at` stays.
+
+  `{:error, :not_found}` is a missing row and an actor whom `Mjolnir.Policy.App`
+  refuses. `{:error, :row_identity}`: the stored record that would be replaced
+  is absent, not readable, or another app's. `{:error, :invalid_edit}`: the
+  action and the domain are not one of the two pairs above. After an error of
+  this function nothing was changed.
+  """
+  @spec set_domain(GenServer.server(), String.t(), String.t() | nil, atom(), map() | nil) ::
+          {:ok, Entry.t()} | {:error, term()}
+  def set_domain(server \\ __MODULE__, app_name, domain, action, actor)
+      when is_binary(app_name) do
+    GenServer.call(server, {:set_domain, app_name, domain, action, actor})
+  end
+
+  @doc """
   In-memory write count for `vm_id` and this process's epoch.
 
   The count rises on every successful write whose stored row names that VM.
@@ -140,7 +158,14 @@ defmodule Mjolnir.Deploy.Registry do
     :ok = ensure_dir(dir)
     load_from_disk(dir, table)
 
-    {:ok, %{dir: dir, table: table, counts: %{}, epoch: make_ref()}}
+    {:ok,
+     %{
+       dir: dir,
+       table: table,
+       counts: %{},
+       epoch: make_ref(),
+       rename: Keyword.get(opts, :rename, &File.rename/2)
+     }}
   end
 
   @impl true
@@ -160,6 +185,48 @@ defmodule Mjolnir.Deploy.Registry do
         Logger.error("Deploy.Registry put failed for #{app_name}: #{inspect(err)}")
         {:reply, err, state}
     end
+  end
+
+  # The order is the rule: the row, the policy, whose record is stored, the
+  # file, and only then the table and the count.
+  def handle_call({:set_domain, app_name, domain, action, actor}, _from, state)
+      when (action == :set_domain and is_binary(domain) and domain != "") or
+             (action == :remove_domain and is_nil(domain)) do
+    %{dir: dir, table: table, rename: rename} = state
+
+    with {:row, %Entry{} = current} <- {:row, lookup(table, app_name)},
+         {:policy, :ok} <- {:policy, Mjolnir.Policy.App.authorize(action, actor, current)},
+         {:record, {:ok, %Entry{app_name: ^app_name}}} <- {:record, read_record(dir, app_name)},
+         entry = %{current | custom_domain: domain, updated_at: System.os_time(:second)},
+         :ok <- write_atomic(entry, dir, rename) do
+      :ets.insert(table, {app_name, entry})
+      {:reply, {:ok, entry}, bump(state, entry.service_vm_id)}
+    else
+      {:row, nil} ->
+        {:reply, {:error, :not_found}, state}
+
+      {:policy, :error} ->
+        {:reply, {:error, :not_found}, state}
+
+      {:record, found} ->
+        problem =
+          case found do
+            {:ok, %Entry{app_name: other}} -> "the stored record is of #{inspect(other)}"
+            {:error, reason} -> "the stored record: #{record_problem(reason)}"
+          end
+
+        Logger.error("Deploy.Registry row_identity for #{inspect(app_name)}: #{problem}")
+        {:reply, {:error, :row_identity}, state}
+
+      {:error, _} = err ->
+        {:reply, err, state}
+    end
+  end
+
+  # Answered, because a call without a clause would end the registry and with it
+  # every count.
+  def handle_call({:set_domain, _app_name, _domain, _action, _actor}, _from, state) do
+    {:reply, {:error, :invalid_edit}, state}
   end
 
   def handle_call({:get, app_name}, _from, %{table: table} = state) do
@@ -318,6 +385,11 @@ defmodule Mjolnir.Deploy.Registry do
   defp tmp_path(dir, app_name), do: Path.join(dir, safe_slug(app_name) <> ".json.tmp")
 
   defp write_atomic(%Entry{app_name: app_name} = entry, dir) do
+    _ = app_name
+    write_atomic(entry, dir, &File.rename/2)
+  end
+
+  defp write_atomic(%Entry{app_name: app_name} = entry, dir, rename) do
     json = entry_to_json(entry)
     tmp = tmp_path(dir, app_name)
     final = record_path(dir, app_name)
@@ -326,12 +398,20 @@ defmodule Mjolnir.Deploy.Registry do
          :ok <- :file.write(io, json),
          :ok <- :file.sync(io),
          :ok <- :file.close(io),
-         :ok <- File.rename(tmp, final) do
+         :ok <- rename.(tmp, final) do
       :ok
     else
       error ->
         _ = File.rm(tmp)
         {:error, error}
+    end
+  end
+
+  # The record a write for `app_name` would replace, read as a start reads it.
+  defp read_record(dir, app_name) do
+    with {:ok, bin} <- File.read(record_path(dir, app_name)),
+         {:ok, map} <- Jason.decode(bin) do
+      entry_from_map(map)
     end
   end
 

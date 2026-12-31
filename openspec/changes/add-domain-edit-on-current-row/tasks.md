@@ -6,11 +6,11 @@ Every commit obeys the invariant of D4. Its inventories are a start, not a limit
 
 ## Before the build
 
-- [ ] P1 The contract is accepted by a review.
+- [x] P1 The contract is accepted by a review.
 
 ## The build
 
-- [ ] A1 `Registry.set_domain/4`, the six steps of D1, and the start option `:rename` of D5, inside the hunks P1 to P5 of D3 (fifth text, 2026-12-31). Commit 1 of D4. (Second text, 2026-12-31: step 4 and the option.)
+- [x] A1 `Registry.set_domain/4`, the six steps of D1, and the start option `:rename` of D5, inside the hunks P1 to P5 of D3 (fifth text, 2026-12-31). Commit 1 of D4. (Second text, 2026-12-31: step 4 and the option.)
 - [ ] A2 `Domains.set_domain/3` and `Domains.remove_domain/2` take `:actor` and call A1; their `ops` seam offers `registry_set_domain` in place of `registry_put` and merges the process-local key of D5; the router passes the actor it authorised (D1). Commit 2 of D4.
 - [ ] A3 The comparison of D3. (Fifth text, 2026-12-31; steer 14: the part on `deploy/registry.ex` is rewritten; the fourth text had the file lifted, R1 to R14 all owed, and the mutants of `add-registry-complete-load` confirmed here.) In commit 1, `deploy/registry.ex` stays compared with `87eec25f`: the comparison gains the hunks P1 to P5 of D3, beside the hunks of `add-registry-complete-load` when that change is first, or is built with them when this change is first; the test holds the altered files D3 names, one of them an alteration outside the hunks. The same commit holds one test and one caught mutant for each condition that binds in D3's division, and the order test. Nothing is owed for a condition held by the comparison, nor for L1 to L4 of the other change. If the operation needs a function outside the hunks, the escape of D3 applies and is reported. In commit 2, `api/domains.ex` leaves the list with the tests of N1 to N10, and the router comparison gains the two hunks of A2 in the order D3 gives, with the four altered routers that must not pass. The builder's report has one row per mutant: the mutant, the test (an existing one by file and line, or the new one), the failing line. The builder chooses how each is observed (D3, steer 12; third text, 2026-12-31). The mutants:
   - (Fifth text, 2026-12-31.) Of R1 to R14, those that bind: the lists of D3, "The division": R1 for the operation, R6, R7 for the operation and for the writer, R12, and what the operation writes and leaves. (Sixth text, 2026-12-31.) The writer's mutant on `put`'s path is the wrapper discarding a failed result of `/3`; its test is the last line of TA1. Held, with no mutant owed: R1 and R7 for `put`, R2 to R5, R8 to R11, R13, R14.
@@ -30,7 +30,7 @@ Every commit obeys the invariant of D4. Its inventories are a start, not a limit
 
 D5 suggests how each thing is observed; what binds is the mutants (D3, steer 12; third text, 2026-12-31). (Fifth text, 2026-12-31.) Each condition that binds has its test and its caught mutant in the commit that adds its hunk; no test is owed for what the comparison holds. The registry of TA1 and TA4 is one started for the test with the `:rename` option.
 
-- [ ] TA1 *The operation by itself.* (Second text, 2026-12-31: the observations of D5, "What is observed at the write", apply to every line. Third text, 2026-12-31: that part of D5 is now "A suggested way to observe the write", and it suggests.) For both actions, on a row seeded with the time of update `1`:
+- [x] TA1 *The operation by itself.* (Second text, 2026-12-31: the observations of D5, "What is observed at the write", apply to every line. Third text, 2026-12-31: that part of D5 is now "A suggested way to observe the write", and it suggests.) For both actions, on a row seeded with the time of update `1`:
   - the row read back after a set and then a remove has its VM id, owner, port, stateful flag, release, URL and four guest fields as before, a later time of update, and the count of the VM it names was raised once per edit; the file decodes to that row after each;
   - one call reaches the registry per edit;
   - no row: `not_found`, also for the operator; no file is created and the rename is not called;
