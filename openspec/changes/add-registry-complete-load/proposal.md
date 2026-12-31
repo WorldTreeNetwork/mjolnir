@@ -1,6 +1,6 @@
 # add-registry-complete-load
 
-> **PENDING**
+> **ACTIVE BUILD**
 
 > **Contract, second text (2026-12-31), after advise round 1 (send-back, seven points) and steer 8 to 12; not yet reviewed again.** Split out of `add-serialised-vm-stop` (node `mjolnir-08hs.9`) by point 15 of that change's `steer.md`; it ships first. The first text is commit `41aa736e`. The code is that of `0bf37fbb`. Amended places carry "(second text, 2026-12-31)". No fork is open.
 

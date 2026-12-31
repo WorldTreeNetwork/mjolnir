@@ -1,6 +1,6 @@
 # add-domain-edit-on-current-row
 
-> **PENDING**
+> **ACTIVE BUILD**
 
 > **Contract, second text of this change (2026-12-31), after advise round 1 (send-back, eight points) and steer 7 to 9; not yet reviewed again.** Split out of `add-serialised-vm-stop` by steer 1. The first text of this change is commit `ce2140bc`. No fork is open; one `decision` is reported with this text (design D6). Written against `main` at `d9698991`, whose code is that of `0bf37fbb`. Amended places carry "(second text, 2026-12-31)".
 
