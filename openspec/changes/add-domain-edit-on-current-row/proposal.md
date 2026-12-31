@@ -6,6 +6,8 @@
 
 > **Third text (2026-12-31), after advise round 2 (send-back, seven points) and steer 10 to 13; not yet reviewed again.** A small amendment of `design.md`, `tasks.md` and the spec delta, marked "(third text, 2026-12-31)"; nothing else in this file changed. No fork is open and no `decision` is reported with it.
 
+> **Fifth text (2026-12-31), after advise rounds 3 and 4 and steer 14 and 15; not yet reviewed again.** `deploy/registry.ex` stays compared with `87eec25f` by permitted hunks (design D3). In this file only the "Tests" line of the impact changed. One fork is reported with this text (design D3, hunk P4).
+
 **Rigor:** architecture (registry writes, authorisation of a write)
 **Capability:** app-domain-edit (new)
 **Node:** `mjolnir-08hs.28`
@@ -39,7 +41,7 @@ Checked in the code at `d9698991`. Paths are under `lib/mjolnir/`. Advise round 
 
 - Capabilities: ADDED `app-domain-edit`.
 - Code: `lib/mjolnir/deploy/registry.ex` (the operation, and one start option for tests), `lib/mjolnir/api/domains.ex`, `lib/mjolnir/api/router.ex` (two calls).
-- Tests: `test/mjolnir/gateway/veto_test.exs` loses two entries of its byte comparison and gains two router hunks, on the condition of steer 2 (design D3). (Fourth text, 2026-12-31: with `add-registry-complete-load` landed first, the one for `deploy/registry.ex` is by then a comparison with permitted hunks; design D3.)
+- Tests (fifth text, 2026-12-31; steer 14): `test/mjolnir/gateway/veto_test.exs` loses the entry of `api/domains.ex` in its byte comparison, on the condition of steer 2, and gains two router hunks. `deploy/registry.ex` stays compared with `87eec25f`, outside this change's permitted hunks and those of `add-registry-complete-load` (design D3). The earlier texts had both files leave the comparison.
 - Not edited: `lib/mjolnir/deploy/runtime.ex`, `lib/mjolnir/vm.ex`, `lib/mjolnir/deploy/vm_lock.ex`, `lib/mjolnir/api/adopt.ex`, everything under `lib/mjolnir/gateway/`, the gateway, the deploy scripts.
 - Order: deployed after A3 of `remove-elixir-gateway-parser` and before `add-serialised-vm-stop`, whose argument about a later publication relies on design D1 here. Deployed only under the precondition of design D6 (steer 7).
 
