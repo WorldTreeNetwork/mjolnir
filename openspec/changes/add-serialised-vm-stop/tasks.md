@@ -6,7 +6,7 @@ Every commit obeys the invariant of D10. Its inventories are a start, not a limi
 
 ## Before the build
 
-- [ ] P1 The contract is accepted by a review.
+- [x] P1 The contract is accepted by a review.
 - [x] P2 `DE` and `RL` have landed on `main` (D2; third text, 2026-12-31). The build starts from there.
 - [x] P3 The builder reads the points of the design's "Unverified" that are still open and reports any that does not hold before B2.
 
@@ -79,8 +79,8 @@ How things are observed, and the seams, are in D11.
 ## Gates
 
 - [x] G1 Mac: gateway, deploy and API suites over at least four seeds at every commit of D10; the warning set compared with `warnings-4acf8ce9.txt`.
-- [ ] G2 Linux, OTP 27, in the campaign's test VM (`. /srv/rehearsal/bin/env.sh`; tree `/srv/mj`), hooked binary required: the three suites at each commit, the full tree once at the head. `MJOLNIR_API_PORT` set per run. Failures of the full tree that belong to the families failing on the base commit in that VM are listed apart and count neither for nor against the gate.
-- [ ] G3 Code review before the rehearsal, with the mutant rows of B5 in hand.
+- [x] G2 Linux, OTP 27, in the campaign's test VM (`. /srv/rehearsal/bin/env.sh`; tree `/srv/mj`), hooked binary required: the three suites at each commit, the full tree once at the head. `MJOLNIR_API_PORT` set per run. Failures of the full tree that belong to the families failing on the base commit in that VM are listed apart and count neither for nor against the gate.
+- [x] G3 Code review before the rehearsal, with the mutant rows of B5 in hand.
 
 ## Rehearsal, in the test VM
 
