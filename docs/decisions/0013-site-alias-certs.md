@@ -61,3 +61,10 @@ A site-only `[[cert]]` does not change classification. The follow-on test is tha
 ## Residual
 
 App first issue appends a `[[domain]]` only for the longest apex that already covers the host, taken from `:gateway_apexes` or from a suffix already in `gateway.toml`. It does not invent the last two labels. A suffix that is not already in the file, and that would cover some other live site alias, is not added. The certificate block is still written. Fixed in `mjolnir-5ckn`.
+
+**Amended 2026-12-31 (fold of `remove-elixir-gateway-parser`).** The Elixir
+mirror of `gateway.toml` in rule 3 is gone. The class of a host now comes from
+`mjolnir-gateway config classify`. A controller without a gateway answers
+`503 gateway_config_unreadable` and does not issue. The rule itself (refuse
+`Local` and `Iroh`) is unchanged. Living spec:
+[`gateway-certs`](../../openspec/specs/gateway-certs/spec.md).

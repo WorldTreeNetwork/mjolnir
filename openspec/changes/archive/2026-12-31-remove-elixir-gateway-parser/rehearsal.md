@@ -31,7 +31,7 @@
 
 The deploy's result carries the same sentence with `route: "pending"`. The text is from `3b78e7a5` and covers every reason to keep a VM; TR2 shows it for the drop-in too. While an earlier gateway is installed, every redeploy of an app with a domain gives it, and only the `untyped` line in the journal says why. The caller of the deploy does not see that line. The VM to stop by hand is named, which is what rollout line A4 needs. A sentence in the runbook (O1) would do.
 
-**F2.** Finding F5 of [the store rehearsal](../add-one-certificate-store/rehearsal.md), seen again at both switches between the two controllers: `Connection attempt from node … rejected. Invalid challenge reply`. systemd then stops the node.
+**F2.** Finding F5 of [the store rehearsal](../../add-one-certificate-store/rehearsal.md), seen again at both switches between the two controllers: `Connection attempt from node … rejected. Invalid challenge reply`. systemd then stops the node.
 
 **F3.** `Health.Monitor: VM … DEAD (unreachable over vsock AND TCP), not auto-healing`, and twice `Reconcile: VM … rootfs is gone … Retired after 10 failed attempts`. The first is said of processes without a guest, the second of kept stand-ins that were not started again after a controller restart. Neither touched a line above.
 

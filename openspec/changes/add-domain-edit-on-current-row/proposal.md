@@ -38,7 +38,7 @@ Checked in the code at `d9698991`. Paths are under `lib/mjolnir/`. Advise round 
 6. The app policy is one pure function of the action, the actor and the row: `policy/app.ex:51–80`. The operator on the unix socket is allowed first, a Sites token is refused, a row without an owner is closed to users.
 7. An operator's forced adoption can give an app another owner: `api/adopt.ex:57–66`.
 8. `test/mjolnir/gateway/veto_test.exs:21–30` holds `deploy/registry.ex` and `api/domains.ex` byte-equal to `87eec25f`; `:68–106` holds the router equal outside the hunks of the certificate store.
-9. The controller half of `remove-elixir-gateway-parser` is on `main` and not yet deployed (`../remove-elixir-gateway-parser/rollout.md`, A2).
+9. The controller half of `remove-elixir-gateway-parser` is on `main` and not yet deployed (`../archive/2026-12-31-remove-elixir-gateway-parser/rollout.md`, A2).
 10. (Second text, 2026-12-31.) The registry's table is keyed by the exact app name and its files by the name in lower case with other characters replaced (`registry.ex:147–155`, `311–318`), and `Shop` and `shop` both pass the validation of an app name (`api/validation.ex:22–36`). Two such apps are two rows and one file.
 
 ## Impact

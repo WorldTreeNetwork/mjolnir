@@ -136,3 +136,7 @@ Hard-won facts from folded changes. One dated line each.
 - **2026-12-31 / add-gateway-serving-query:** The controller's 64 MiB heap cap refuses an answer from the gateway socket long before the 8 MiB frame does: from about 15,000 routes of ordinary length (2.3 MiB). The word in the log is `heap`, and the remedy is `MJOLNIR_GATEWAY_SERVING_QUERY=off`. Test a size limit with entries of ordinary length as well as with padded ones.
 
 - **2026-12-31 / add-gateway-serving-query:** On Linux, `fstat` on a listening unix socket's descriptor describes a sockfs object, not the name in the directory. Comparing it with `lstat` of the path never matches, so the shutdown cleanup left its own socket behind. Save the path's device and inode after the bind. In Elixir, `File.lstat` reports a socket as type `:other`.
+
+- **2026-12-31 / remove-elixir-gateway-parser:** `cargo build` and `cargo test --no-run` write the same `target/debug/mjolnir-gateway`, and only the second has the test hooks. A binary that is fresh by its date can still be the wrong one for the tagged tests. The test helper asks the binary itself whether it has the hooks. Build it with `cargo test --no-run`.
+
+- **2026-12-31 / remove-elixir-gateway-parser:** A test that forces a write error with a directory of mode `0555` passes on a Mac and fails as root on Linux, because root ignores the mode. Force the error with something root cannot pass either, such as a directory at the path of the file to be written.

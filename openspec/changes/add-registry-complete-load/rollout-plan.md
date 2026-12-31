@@ -20,7 +20,7 @@ Words. **The candidate** is the release being deployed. **The retained release**
 
 ## Order
 
-After A3 of `RP` is done and recorded (`../remove-elixir-gateway-parser/rollout.md`, A2; its `tasks.md`, A3), never in its place. **The permitted groupings** (plan round 2 point 2; steer 26) are three, and no other deploy is made under this plan:
+After A3 of `RP` is done and recorded (`../archive/2026-12-31-remove-elixir-gateway-parser/rollout.md`, A2; its `tasks.md`, A3), never in its place. **The permitted groupings** (plan round 2 point 2; steer 26) are three, and no other deploy is made under this plan:
 
 - `RL` alone;
 - `RL` and `DE` in one deploy, or `DE` alone after `RL` is live and recorded. `DE` is never live before `RL`;

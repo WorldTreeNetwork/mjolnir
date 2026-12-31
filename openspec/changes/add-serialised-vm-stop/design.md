@@ -341,7 +341,7 @@ On an uncertain dispatch the deploy does not send again and does not kill by id 
 - **S2** (second text, 2026-12-31): "the route is confirmed; previous VM `<id>` was not stopped (`<word>`) and may still be running. Check that no route or app still uses it before mj kill `<id>`. Until then both versions can run, including scheduled jobs against a shared database."
 - **S3** (second text, 2026-12-31): "the route is confirmed; a stop may have been sent to previous VM `<id>`, and it was not seen to end cleanly (`<word>`). It may have ended, may be ending or may still be running: see mj info `<id>`. Check that no route or app still uses it before mj kill `<id>`."
 
-This corrects finding F1 of the `RP` rehearsal (`../remove-elixir-gateway-parser/rehearsal.md`): a VM kept after a confirmed route is no longer reported as "the route is not confirmed".
+This corrects finding F1 of the `RP` rehearsal (`../archive/2026-12-31-remove-elixir-gateway-parser/rehearsal.md`): a VM kept after a confirmed route is no longer reported as "the route is not confirmed".
 
 *Not chosen: also `route: "confirmed"` for a VM kept after a confirmed route.* It changes the meaning of an absent `route` field and on the order of a hundred assertions (steer 6).
 *Not chosen: journal words only.* The deployer would still read "the route is not confirmed" for a confirmed route.
@@ -502,7 +502,7 @@ The cases of the earlier controller's keeps (`SQ` spec, "Every keep of the earli
 
 ## D10. Order of commits
 
-One invariant binds, not a list (steer 8): **every commit compiles with no warning that is not in `openspec/changes/remove-elixir-gateway-parser/logs/warnings-4acf8ce9.txt`, and passes the gateway, deploy and API suites on its own. A test, a fixture or a caller is changed in the commit that breaks it.** A missing entry in the inventories below is a should-change of the review.
+One invariant binds, not a list (steer 8): **every commit compiles with no warning that is not in `openspec/changes/archive/2026-12-31-remove-elixir-gateway-parser/logs/warnings-4acf8ce9.txt`, and passes the gateway, deploy and API suites on its own. A test, a fixture or a caller is changed in the commit that breaks it.** A missing entry in the inventories below is a should-change of the review.
 
 The base is `main` with `DE` and `RL` landed. (Second text, 2026-12-31: the inventories of commits 2 and 4 are longer. Third text, 2026-12-31: commit 0 of the second text, the load rule, is `RL`'s one commit; the numbers 1 to 4 are kept. Fourth text, 2026-12-31; steer 17: commits 2 to 4 say which hunks of D8 each brings, and the tests of V1 to V6 and V10 start in commit 3, with the worker.)
 

@@ -1,6 +1,8 @@
 # remove-elixir-gateway-parser
 
-> **ACTIVE BUILD**
+> **ACTIVE BUILD, FOLDED 2026-12-31** into living specs [`gateway-certs`](../../../specs/gateway-certs/spec.md) and [`gateway-serving-query`](../../../specs/gateway-serving-query/spec.md); archived here.
+>
+> Fold reconciliation. The text below is the original proposal. Live on production since 2026-12-31: the gateway from `4d4d4068` at 01:25 UTC, the controller at 14:42 UTC inside `a39be848`. `GET /api/certs` was not checked after the deploy. `add-one-certificate-store`, named below as folded first, is still open; no requirement here rests on its delta.
 
 Contract only. Node `mjolnir-08hs.4` (retire-elixir-gateway-parser) of the campaign `mjolnir-08hs` (restructure-gateway-boundaries). Second text (second text, 2026-12-30): the six forks are decided ([`steer.md`](steer.md)), and advise round 1 sent the first text back with five points, answered in [`design.md`](design.md), last section. Third text (third text, 2026-12-30): advise round 2 sent the second text back with six points; steer points 9 to 11 govern the answers, which are in `design.md`, last section. The build does not start before a review has accepted the contract.
 

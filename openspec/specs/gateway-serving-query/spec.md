@@ -6,7 +6,13 @@ on 2026-12-31 (node `mjolnir-08hs.1`). Decisions: ADR
 [`0025`](../../../docs/decisions/0025-controller-asks-running-gateway.md). Design:
 archived [`design.md`](../../changes/archive/2026-12-31-add-gateway-serving-query/design.md).
 "This change" in a requirement means
-`add-gateway-serving-query`. The rule that a replaced VM is stopped only
+`add-gateway-serving-query`, except in "A stop needs every condition the
+earlier controller needed". That requirement was rewritten on 2026-12-31 by
+[`remove-elixir-gateway-parser`](../../changes/archive/2026-12-31-remove-elixir-gateway-parser/proposal.md)
+(node `mjolnir-08hs.4`), and "this change" and "design D4, D5, D6" in its
+text mean that change and its
+[`design.md`](../../changes/archive/2026-12-31-remove-elixir-gateway-parser/design.md).
+The rule that a replaced VM is stopped only
 after the gateway has applied the new route:
 [`gateway-certs`](../gateway-certs/spec.md).
 
@@ -362,7 +368,7 @@ The controller SHALL read a reply under one time limit that covers connecting, r
 - AND from the fourth the caller receives the head of the answer and the answers to its questions, and nothing else
 
 ### Requirement: A stop needs every condition the earlier controller needed
-The controller SHALL decide the stop of a deploy's previous VM where the controller of commit `87eec25f` decides it, in the deploy's process and under the same lock, and SHALL evaluate every condition of that controller with the same code on the same input: the body of the publication's `config check`, the registry count and epoch read last, and the registered process compared immediately before the stop is sent. A stop SHALL NOT be sent unless every one of those conditions holds. Two things SHALL differ from that controller and nothing else: the evidence on which a publication counts as applied by the gateway, and one added condition before the stop. With the setting `off`, and whenever a publication is confirmed by inference, nothing SHALL differ.
+The controller SHALL decide the stop of a deploy's previous VM where the controller of commit `87eec25f` decides it, in the deploy's process and under the same lock, and SHALL evaluate every condition of that controller on the same input: the body of the publication's `config check`, the registry count and epoch read last, and the registered process compared immediately before the stop is sent. Where supplied, the endpoint of a route in that body SHALL be the one the gateway's loader parsed, compared as design D4 and D5 say; a route without one is judged by design D4. A stop SHALL NOT be sent unless every one of those conditions holds. For a check whose routes all carry an endpoint, three things SHALL differ from that controller and nothing else: the evidence on which a publication counts as applied by the gateway, one added condition before the stop, and a route whose address is written with the scope id zero, which is compared as the address it is; and with the setting `off`, and whenever a publication is confirmed by inference, only the third SHALL differ. For a check whose routes carry no endpoint, which is the check of a gateway binary older than this change, the previous VM of an app with a routed domain SHALL be kept, however the publication was confirmed and under every value of the setting (design D6).
 
 Excluded. This requirement and the next do not promise that no sequence of events can stop a VM that is still routed. They do not cover: any change of the gateway's table after the instant that the answer to the question before the stop describes; a later publication of the controller that changes what is served while a stop is decided; a domain edit that read the app's row before the deploy and writes afterwards, and its authorisation; a certificate install that writes an older base file back; a stop that was sent and not seen to finish, which may take effect later (all owned by bead `mjolnir-08hs.9`); a VM that an operator adopts before the deploy that created it has committed (bead `mjolnir-k9rm`); a kept VM, which nothing stops later (bead `mjolnir-migo`); who wrote `applied-config` when a publication is confirmed by inference (node `mjolnir-08hs.7`); a listener inherited from a process that has died; an app without a domain, whose previous VM is stopped at once as before; the health of the new VM, connections opened under an earlier table, and the reuse of an address.
 
@@ -387,6 +393,18 @@ Excluded. This requirement and the next do not promise that no sequence of event
 - WHEN a redeploy publishes its route and the gateway answers
 - THEN the publication is confirmed and the previous VM is stopped
 - AND with the setting `off` the same case keeps the previous VM
+
+#### Scenario: A scope id written as zero
+- GIVEN a gateway configuration that holds a route of another name to `[fe80::1%0]:80`
+- WHEN an app is redeployed and its publication is confirmed
+- THEN the previous VM is stopped when every other condition holds
+- AND with a scope id that is not zero in that route the previous VM keeps running
+
+#### Scenario: An earlier gateway binary, under every setting
+- GIVEN a gateway binary whose check prints no endpoint, and a deploy whose every condition would hold with the controller of `87eec25f`
+- WHEN the app is redeployed with the setting unset, and again with the setting `off`
+- THEN the publication is confirmed in both
+- AND the previous VM keeps running in both
 
 ### Requirement: One more look before the stop can only keep the VM
 When a publication was confirmed by the gateway, the deploy SHALL ask the gateway once more after every earlier condition has held and before it reads the registry count. It SHALL send the stop only when that answer passes every check; comes from the instance that confirmed the publication, with a generation not lower; shows the gateway at rest with its most recent reload applied; shows the app's domain served at the new VM's address and port alone; and shows no route declaration that points to the previous VM's address. In every other case, which includes no entry at the socket path, no answer in time and a reload in flight, the deploy SHALL keep the previous VM and SHALL report it by name as possibly still running, with the result it gives today for a route that is not confirmed. This condition SHALL NOT replace or relax any other condition, and SHALL NOT be asked when the publication was confirmed by inference. It does not exclude a change of the gateway's table after the instant that the answer describes; that is under "Excluded" in the requirement before this one.

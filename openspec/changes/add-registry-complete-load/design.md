@@ -92,7 +92,7 @@ Mutants that must be caught:
 
 ## D5. Order of commits
 
-*Decided* (steer 4). One invariant binds, not a list: **every commit compiles with no warning that is not in `openspec/changes/remove-elixir-gateway-parser/logs/warnings-4acf8ce9.txt`, and passes the gateway, deploy and API suites on its own. A test, a fixture or a caller is changed in the commit that breaks it.** A missing entry in the inventory below is a should-change of a review.
+*Decided* (steer 4). One invariant binds, not a list: **every commit compiles with no warning that is not in `openspec/changes/archive/2026-12-31-remove-elixir-gateway-parser/logs/warnings-4acf8ce9.txt`, and passes the gateway, deploy and API suites on its own. A test, a fixture or a caller is changed in the commit that breaks it.** A missing entry in the inventory below is a should-change of a review.
 
 One commit is expected: the rule in `deploy/registry.ex`, the comparison of D3, and the tests of D4 with their mutants shown. *Breaks:* the entry `lib/mjolnir/deploy/registry.ex` of `veto_test.exs:22–27`, which D3 replaces. Nothing else is expected to break.
 

@@ -558,13 +558,20 @@ serves what it has at startup and issues in the background, so a name
 that cannot be issued does not affect the others. The gateway is the
 only judge of its configuration: the controller reads apexes from
 `mjolnir-gateway config check` and validates generated routes with it
-before publishing them. A deploy that replaces a VM behind a custom
+before publishing them. The controller has no parser of that
+configuration: the class of a hostname, and each route's address, port or
+socket path, are what the gateway parsed and printed. (Two readers of its
+text remain: the publication id comment, and the editor that installs
+`[[cert]]` blocks.) When the gateway
+gives no answer there is no class, and the operation is refused. A deploy
+that replaces a VM behind a custom
 domain stops the previous VM only after the gateway reports that it
 applied the new route. Otherwise both VMs keep
 running and the deploy names the previous one. See
 [`docs/decisions/0024-gateway-apex-certs.md`](decisions/0024-gateway-apex-certs.md);
 living spec [`gateway-certs`](../openspec/specs/gateway-certs/spec.md)
-(`add-gateway-apex-certs` folded 2026-12-29).
+(`add-gateway-apex-certs` folded 2026-12-29,
+`remove-elixir-gateway-parser` folded 2026-12-31).
 
 The gateway reports over a read-only unix socket,
 `/run/mjolnir-gateway/serving.sock`. It answers what it serves and which
