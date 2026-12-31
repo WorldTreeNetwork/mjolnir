@@ -595,6 +595,14 @@ stops its previous VM. Living spec
 [`registry-complete-load`](../openspec/specs/registry-complete-load/spec.md)
 (`add-registry-complete-load` folded 2026-12-31).
 
+An edit of an app's domain is one operation inside the registry process. It
+takes the row as it is at that moment, applies the app policy to it, checks
+that the stored file is that app's, and changes only the domain and the time
+of update. An edit that overlaps a deploy therefore cannot put the replaced
+VM back into the row. Living spec
+[`app-domain-edit`](../openspec/specs/app-domain-edit/spec.md)
+(`add-domain-edit-on-current-row` folded 2026-12-31).
+
 ---
 
 ## Technical Choices and Their Benefits

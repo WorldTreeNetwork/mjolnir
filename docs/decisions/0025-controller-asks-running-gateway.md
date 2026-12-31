@@ -146,3 +146,10 @@ missing was made on 2026-12-31: `identikey-website`, confirmed by `socket`,
 previous VM stopped. A VM kept because a reload was made to fail has not been
 tried on production. Living spec:
 [`gateway-serving-query`](../../openspec/specs/gateway-serving-query/spec.md).
+
+**Amended 2026-12-31 (fold of `add-domain-edit-on-current-row`).** In the table
+under "What is claimed", the domain edit that writes back what it read before
+the deploy is closed: the edit now changes the row as it is at the write, for
+whoever may change it then. The certificate install in the same line is not
+closed by that change. Living spec:
+[`app-domain-edit`](../../openspec/specs/app-domain-edit/spec.md).

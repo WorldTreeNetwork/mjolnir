@@ -38,7 +38,7 @@ Checked in the code at `d9698991`. Paths are under `lib/mjolnir/`. Advise round 
 6. The app policy is one pure function of the action, the actor and the row: `policy/app.ex:51–80`. The operator on the unix socket is allowed first, a Sites token is refused, a row without an owner is closed to users.
 7. An operator's forced adoption can give an app another owner: `api/adopt.ex:57–66`.
 8. `test/mjolnir/gateway/veto_test.exs:21–30` holds `deploy/registry.ex` and `api/domains.ex` byte-equal to `87eec25f`; `:68–106` holds the router equal outside the hunks of the certificate store.
-9. The controller half of `remove-elixir-gateway-parser` is on `main` and not yet deployed (`../archive/2026-12-31-remove-elixir-gateway-parser/rollout.md`, A2).
+9. The controller half of `remove-elixir-gateway-parser` is on `main` and not yet deployed (`../2026-12-31-remove-elixir-gateway-parser/rollout.md`, A2).
 10. (Second text, 2026-12-31.) The registry's table is keyed by the exact app name and its files by the name in lower case with other characters replaced (`registry.ex:147–155`, `311–318`), and `Shop` and `shop` both pass the validation of an app name (`api/validation.ex:22–36`). Two such apps are two rows and one file.
 
 ## Impact
@@ -47,7 +47,7 @@ Checked in the code at `d9698991`. Paths are under `lib/mjolnir/`. Advise round 
 - Code: `lib/mjolnir/deploy/registry.ex` (the operation, and one start option for tests), `lib/mjolnir/api/domains.ex`, `lib/mjolnir/api/router.ex` (two calls).
 - Tests (fifth text, 2026-12-31; steer 14): `test/mjolnir/gateway/veto_test.exs` loses the entry of `api/domains.ex` in its byte comparison, on the condition of steer 2, and gains two router hunks. `deploy/registry.ex` stays compared with `87eec25f`, outside this change's permitted hunks and those of `add-registry-complete-load` (design D3). The earlier texts had both files leave the comparison.
 - Not edited: `lib/mjolnir/deploy/runtime.ex`, `lib/mjolnir/vm.ex`, `lib/mjolnir/deploy/vm_lock.ex`, `lib/mjolnir/api/adopt.ex`, everything under `lib/mjolnir/gateway/`, the gateway, the deploy scripts.
-- Order: deployed after A3 of `remove-elixir-gateway-parser`, not before `add-registry-complete-load` (after it or in the same controller deploy), and before `add-serialised-vm-stop`, whose argument about a later publication relies on design D1 here. Deployed only under the rules of `../archive/2026-12-31-add-registry-complete-load/rollout-plan.md`, which bind here by reference, and not before that plan is accepted (seventh text, 2026-12-31; steer 7, steer 17; design D6).
+- Order: deployed after A3 of `remove-elixir-gateway-parser`, not before `add-registry-complete-load` (after it or in the same controller deploy), and before `add-serialised-vm-stop`, whose argument about a later publication relies on design D1 here. Deployed only under the rules of `../2026-12-31-add-registry-complete-load/rollout-plan.md`, which bind here by reference, and not before that plan is accepted (seventh text, 2026-12-31; steer 7, steer 17; design D6).
 
 ## User journey & surfaces
 

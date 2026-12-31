@@ -1,6 +1,6 @@
 # Rehearsal of `add-domain-edit-on-current-row`
 
-2026-12-31, 06:56 to 07:05 by the guest's clock (UTC), in the Mjolnir VM `W3VjvTTEWVYuyUiaNuHXVE` from the snapshot `gateway-restructure-test-vm-2026-12-30`: Ubuntu 24.04, systemd, 2 cores, 8 GB. Code under test: `a39be848`, which holds this change and `add-registry-complete-load`; both were rehearsed in one run, and [the other record](../archive/2026-12-31-add-registry-complete-load/rehearsal.md) has that change's lines. No product code was changed. On the host only files under that VM's directory were written.
+2026-12-31, 06:56 to 07:05 by the guest's clock (UTC), in the Mjolnir VM `W3VjvTTEWVYuyUiaNuHXVE` from the snapshot `gateway-restructure-test-vm-2026-12-30`: Ubuntu 24.04, systemd, 2 cores, 8 GB. Code under test: `a39be848`, which holds this change and `add-registry-complete-load`; both were rehearsed in one run, and [the other record](../2026-12-31-add-registry-complete-load/rehearsal.md) has that change's lines. No product code was changed. On the host only files under that VM's directory were written.
 
 | Line | Result | In one line |
 |---|---|---|
@@ -46,7 +46,7 @@
 
 **The edits** are HTTP requests. A user's go to `127.0.0.1:4000` with a bearer token of a stand-in issuer on the VM's loopback, checked by the release against that issuer's key set; the operator's go to `/run/mjolnir/operator.sock`. Each edit begins in a later clock second than the write before it, and is compared with the row's file as read immediately before it. "Memory equals file" compares `Registry.get/1` with that file, field by field.
 
-**The stand-in** is the one of [the parser change's rehearsal](../archive/2026-12-31-remove-elixir-gateway-parser/rehearsal.md): a process in `Mjolnir.VMRegistry` with a `StateStore` record `running`, which a normal stop ends and removes. The redeploy is `Mjolnir.Deploy.Runtime.start/4` in the running release with `spawn`, `get_ticket` and `exec` replaced and the `:guest` option given, which selects the microkernel path. After each start of the controller every record of intent `running` got its stand-in again.
+**The stand-in** is the one of [the parser change's rehearsal](../2026-12-31-remove-elixir-gateway-parser/rehearsal.md): a process in `Mjolnir.VMRegistry` with a `StateStore` record `running`, which a normal stop ends and removes. The redeploy is `Mjolnir.Deploy.Runtime.start/4` in the running release with `spawn`, `get_ticket` and `exec` replaced and the `:guest` option given, which selects the microkernel path. After each start of the controller every record of intent `running` got its stand-in again.
 
 **The certificate-store precondition** was read before each restart of the controller. Before the first start no controller ran, so it was read just after. Every time: `value: :dormant, state: :dormant, requested: [], claimed: [], allow_list: [], durability: :ok`, no allow-list line in `env`, no requests file.
 

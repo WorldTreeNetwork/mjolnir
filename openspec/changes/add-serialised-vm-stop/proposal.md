@@ -2,7 +2,7 @@
 
 > **ACTIVE BUILD**
 
-> **Contract, second text after its review (2026-12-31): advise round 1 (send-back, eleven points) and steer 9 to 14 are written in; not yet reviewed again.** The text the review read is commit `ce2140bc`. The registry rule for a domain edit is in [`add-domain-edit-on-current-row`](../add-domain-edit-on-current-row/proposal.md) (node `mjolnir-08hs.28`), which ships first. Written against `main` at `57d0f93d`, whose code is that of `0bf37fbb`. Amended places carry "(second text, 2026-12-31)". One fork is reported with this text (whether the registry's load rule ships as its own change).
+> **Contract, second text after its review (2026-12-31): advise round 1 (send-back, eleven points) and steer 9 to 14 are written in; not yet reviewed again.** The text the review read is commit `ce2140bc`. The registry rule for a domain edit is in [`add-domain-edit-on-current-row`](../archive/2026-12-31-add-domain-edit-on-current-row/proposal.md) (node `mjolnir-08hs.28`), which ships first. Written against `main` at `57d0f93d`, whose code is that of `0bf37fbb`. Amended places carry "(second text, 2026-12-31)". One fork is reported with this text (whether the registry's load rule ships as its own change).
 
 > **Third text (2026-12-31): the split of steer 15; not yet reviewed again.** The fork is decided: the load rule is [`add-registry-complete-load`](../archive/2026-12-31-add-registry-complete-load/proposal.md) (node `mjolnir-08hs.31`), which ships first. This change relies on it (design D2) and no longer edits `deploy/registry.ex`. Amended places carry "(third text, 2026-12-31)". No fork is open here.
 

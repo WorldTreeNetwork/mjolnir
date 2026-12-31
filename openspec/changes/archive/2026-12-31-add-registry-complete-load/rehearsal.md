@@ -1,6 +1,6 @@
 # Rehearsal of `add-registry-complete-load`
 
-2026-12-31, 06:56 to 07:23 by the guest's clock (UTC), in the Mjolnir VM `W3VjvTTEWVYuyUiaNuHXVE` from the snapshot `gateway-restructure-test-vm-2026-12-30`: Ubuntu 24.04, systemd, 2 cores, 8 GB. Code under test: `a39be848`, which holds this change and `add-domain-edit-on-current-row`; both were rehearsed in one run, and [the other record](../../add-domain-edit-on-current-row/rehearsal.md) has that change's lines. No product code was changed. On the host only files under that VM's directory were written; production was no target of anything.
+2026-12-31, 06:56 to 07:23 by the guest's clock (UTC), in the Mjolnir VM `W3VjvTTEWVYuyUiaNuHXVE` from the snapshot `gateway-restructure-test-vm-2026-12-30`: Ubuntu 24.04, systemd, 2 cores, 8 GB. Code under test: `a39be848`, which holds this change and `add-domain-edit-on-current-row`; both were rehearsed in one run, and [the other record](../2026-12-31-add-domain-edit-on-current-row/rehearsal.md) has that change's lines. No product code was changed. On the host only files under that VM's directory were written; production was no target of anything.
 
 | Line | Result | In one line |
 |---|---|---|

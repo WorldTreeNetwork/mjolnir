@@ -4,7 +4,7 @@ Second text of this change, 2026-12-31, after advise round 1 (`reviews/2026-12-3
 
 Third text, 2026-12-31, after advise round 2 (`reviews/2026-12-31-advise-2.md`, send-back, seven points) and steer 10 to 13. A small amendment: only what the seven points and the three should-change items need was changed. `lib/`, `test/` and `scripts/` are still those of `0bf37fbb`. Places amended now carry "(third text, 2026-12-31)"; the section at the end answers round 2.
 
-Fourth text, 2026-12-31, after advise round 3 (`reviews/2026-12-31-advise-3.md`, send-back, three points and three should-change items, no repeat) and point 2 of `../archive/2026-12-31-add-registry-complete-load/steer.md`. Seven edits, each marked "(fourth text, 2026-12-31)"; nothing else was re-worded. `RL` is [`add-registry-complete-load`](../archive/2026-12-31-add-registry-complete-load/design.md).
+Fourth text, 2026-12-31, after advise round 3 (`reviews/2026-12-31-advise-3.md`, send-back, three points and three should-change items, no repeat) and point 2 of `../2026-12-31-add-registry-complete-load/steer.md`. Seven edits, each marked "(fourth text, 2026-12-31)"; nothing else was re-worded. `RL` is [`add-registry-complete-load`](../2026-12-31-add-registry-complete-load/design.md).
 
 Fifth text, 2026-12-31, after advise round 4 (`reviews/2026-12-31-advise-4.md`, send-back, two points, both on R11) and steer 14 and 15. Steer 14 supersedes steer 2 for `deploy/registry.ex`: the file stays compared with `87eec25f` by permitted hunks, and the conditions R1 to R14 are divided into those whose mutants bind and those the comparison holds (D3). Places amended now carry "(fifth text, 2026-12-31)"; the last section answers round 4. One fork is reported with this text (D3, hunk P4).
 
@@ -20,7 +20,7 @@ Words. **A** is the previous VM of a deploy, **B** the new one. **Fact n** is a 
 
 ## D1. A domain edit changes the row as it is, for whoever may change it then
 
-The rule was found sound in review 3 of `add-gateway-serving-query` (`../archive/2026-12-31-add-gateway-serving-query/reviews/2026-12-29-advise-3.md`, "Checked and sound", fourth point), with four conditions. They are steps 1, 2, 3 and 6 below. Advise round 1 of this change confirms that the rule closes the stale edit for one unambiguous app key; step 4 is for the key that is not (steer 8).
+The rule was found sound in review 3 of `add-gateway-serving-query` (`../2026-12-31-add-gateway-serving-query/reviews/2026-12-29-advise-3.md`, "Checked and sound", fourth point), with four conditions. They are steps 1, 2, 3 and 6 below. Advise round 1 of this change confirms that the rule closes the stale edit for one unambiguous app key; step 4 is for the key that is not (steer 8).
 
 **The race on `main` (reachable).** A domain edit runs in the API request's process. It reads the app's row (`api/domains.ex:86`, `130`), and later writes a complete row built from seven fields of what it read, the VM id among them (`domains.ex:88–89`, `131–132`, `260–271`), through `Registry.put/2`. It takes no lock. The router authorises against a row it read still earlier and discards (`api/authz.ex:117–135`, `api/router.ex:1722–1725`, `1770–1771`).
 
@@ -81,7 +81,7 @@ So a domain edit never writes a VM id it read earlier, never changes a row its c
 1. It does not touch the stop of a previous VM: `deploy/runtime.ex`, `vm.ex` and `deploy/vm_lock.ex` are not edited, and their comparison with `87eec25f` stays (D3). The stop itself is `add-serialised-vm-stop`.
 2. It does not change the other two writers of rows. A deploy still writes a full row for the VM it just started (`runtime.ex:501`), and an adoption still writes a full row under the VM's lock (`api/adopt.ex:48–71`). An adoption gives no guest attribute, so it still erases the four (`api/adopt.ex:57–64`, `registry.ex:226–229`). That is tracked as bead `mjolnir-08hs.29` (second text, 2026-12-31; steer 6 and 9) and is not built here.
 3. It does not repair two names that share a file for a deploy or an adoption (bead `mjolnir-08hs.30`; D1, "Why step 4").
-4. A VM that an operator adopts before the deploy that created it has committed stays open (bead `mjolnir-k9rm`; `../add-serialised-vm-stop/steer.md`, point 4).
+4. A VM that an operator adopts before the deploy that created it has committed stays open (bead `mjolnir-k9rm`; `../../add-serialised-vm-stop/steer.md`, point 4).
 5. `Registry.put/2`, `generation/1`, the displacement and the file format are unchanged. A row written by `set_domain/4` has the fields a row has today. The one addition beside the operation is the test seam of D5 in the registry's start options.
 
 ## D3. The comparison with `87eec25f`
@@ -270,7 +270,7 @@ A rule that guards a registry write has a test that fails when the rule is broke
 
 *(Seventh text, 2026-12-31; steer 17: rewritten. The earlier texts stated the certificate-store precondition, the second read and the checks of a rollback here; round 6 found two of them behind what `RL` had since decided.)*
 
-**The rules of the rollout are the plan's.** "The plan" below is [`../archive/2026-12-31-add-registry-complete-load/rollout-plan.md`](../archive/2026-12-31-add-registry-complete-load/rollout-plan.md), in the text accepted there (steer 17; steer 21 of that directory moved them out of that change's D6, which this paragraph named before). Nothing is deployed before the plan is accepted. This rollout takes from it, by reference and without restating:
+**The rules of the rollout are the plan's.** "The plan" below is [`../2026-12-31-add-registry-complete-load/rollout-plan.md`](../2026-12-31-add-registry-complete-load/rollout-plan.md), in the text accepted there (steer 17; steer 21 of that directory moved them out of that change's D6, which this paragraph named before). Nothing is deployed before the plan is accepted. This rollout takes from it, by reference and without restating:
 
 - the certificate-store precondition, with its second read made while the deploy driver is stopped and under a time limit, and the read before a restart that has no build;
 - the registry precondition, that is the base line check, and what a finding does;
@@ -281,7 +281,7 @@ A rule that guards a registry write has a test that fails when the rule is broke
 
 Where the plan says R0 to R4, the lines of this change's tasks with those names are meant. Where it names the test redeploy of its R3, this change's test edit stands in: it is the one registry write the hold allows, it runs only in the table's row for a clean verified candidate, it ends as the plan's "The end of a test step" says, and the base line advances only by what it wrote. In a returned release it would be the earlier code's edit, which proves nothing and erases the guest fields (Fact 3).
 
-**Order** (steer 1, steer 17). After A3 of `RP` is done and recorded (`../archive/2026-12-31-remove-elixir-gateway-parser/rollout.md`, A2; its `tasks.md`, A3), never in its place. `RL` is deployed before this change, or in the same controller deploy; this change is not deployed first. `ST` comes after both. In one deploy with `RL`, the lines of both rollouts are read together: one hold, one activation, and the two exceptions to the hold, `RL`'s test redeploy and this change's test edit, each recorded.
+**Order** (steer 1, steer 17). After A3 of `RP` is done and recorded (`../2026-12-31-remove-elixir-gateway-parser/rollout.md`, A2; its `tasks.md`, A3), never in its place. `RL` is deployed before this change, or in the same controller deploy; this change is not deployed first. `ST` comes after both. In one deploy with `RL`, the lines of both rollouts are read together: one hold, one activation, and the two exceptions to the hold, `RL`'s test redeploy and this change's test edit, each recorded.
 
 **The test edit, and what it records.** On the owner's test app the domain is set to the value it has. The row is recorded before and after: only the time of update differs. The publication that follows is confirmed.
 
@@ -289,7 +289,7 @@ Where the plan says R0 to R4, the lines of this change's tasks with those names 
 
 **Edits after a rollback** (second text, 2026-12-31). The release before this change erases the four guest fields at every domain edit (Fact 3) and has the race of D1. The hold keeps domain edits out until the rollback's checks are done. After it, a domain edit of a microkernel app is followed by a redeploy of that app.
 
-**The rehearsal.** The gateway is not deployed by this change. The previous VM of the rehearsal is a stand-in process, as in the `RP` rehearsal: the test VM has no KVM. (Third text, 2026-12-31; round 2 point 5.) So a deploy of the rehearsal is no HTTP deploy, which cannot be given a stand-in spawn (`api/router.ex:2973–2980`). It is `Mjolnir.Deploy.Runtime.start/4` called in the running release with `spawn`, `get_ticket` and `exec` replaced, as `../archive/2026-12-31-remove-elixir-gateway-parser/rehearsal.md:56` records, and on the microkernel path, whose write carries the four guest fields (`deploy/runtime.ex:252–296`); the Linux path gives none of them and so clears them (`409–466`). The guest metadata given to it equals the seeded. The domain edits of the rehearsal are HTTP requests. A redeploy changes A to B and may change the release and the URL, so each edit is compared with its own row of just before, and B with what the deploy was given. (Fourth text, 2026-12-31.) B's URL is not given to the start: it is `https://` and the stored domain (`deploy/registry.ex:236–247`), and is compared with that and with the URL the deploy returned. The lines are in the tasks.
+**The rehearsal.** The gateway is not deployed by this change. The previous VM of the rehearsal is a stand-in process, as in the `RP` rehearsal: the test VM has no KVM. (Third text, 2026-12-31; round 2 point 5.) So a deploy of the rehearsal is no HTTP deploy, which cannot be given a stand-in spawn (`api/router.ex:2973–2980`). It is `Mjolnir.Deploy.Runtime.start/4` called in the running release with `spawn`, `get_ticket` and `exec` replaced, as `../2026-12-31-remove-elixir-gateway-parser/rehearsal.md:56` records, and on the microkernel path, whose write carries the four guest fields (`deploy/runtime.ex:252–296`); the Linux path gives none of them and so clears them (`409–466`). The guest metadata given to it equals the seeded. The domain edits of the rehearsal are HTTP requests. A redeploy changes A to B and may change the release and the URL, so each edit is compared with its own row of just before, and B with what the deploy was given. (Fourth text, 2026-12-31.) B's URL is not given to the start: it is `https://` and the stored domain (`deploy/registry.ex:236–247`), and is compared with that and with the URL the deploy returned. The lines are in the tasks.
 
 ## Unverified
 
@@ -340,7 +340,7 @@ Stated once, in D1, "Exclusion, time and what a lost caller knows": the one call
 2. *Taken.* (Fifth text, 2026-12-31: R13 and R14 are held by the comparison now, steer 14; N9 binds.) R13 and R14 with their mutants, the case with two distinct owners, domains, ports and VMs, and N9 with the same associations. `registry_test.exs:114–121` is named as no test of R14. Read: `registry.ex:165–178`; `api/authz.ex:149–168`; `gateway/publisher.ex:688–699`; `gateway/routes.ex:91–102`; `api/certs.ex:145–154`; `api/router.ex:1797–1803`, `1906–1922`.
 3. *Taken (steer 13).* D5, "Two seams": the rename option forces the failure deterministically; the boundary of the key is that nothing in production writes it or maps data to it, that no other process can set it, and that the supervisor gives no rename option. The claims of a fresh process and of no request data in a dictionary are withdrawn. Read: `registry.ex:320–336`; `api/router.ex:2962–2968`; `deploy/supervisor.ex:24–29`.
 4. *Taken (steer 13).* The Sites actor gets `:not_found` in a direct registry call, and the scope denial of HTTP stays (TA1, the spec scenario). D1, "The order of the refusals", D5, "The gate", TA5 and the last name-check scenario put the transfer or the deletion after the router's authorisation and before the read of `Domains`, gated before the real read. Read: `sites/token.ex:74`; `api/authz.ex:15–28`, `117–135`; `api/router.ex:1716`, `1767`; `api/domains.ex:84–88`, `113–114`, `130`.
-5. *Taken (steer 13).* D6 and RH2: HTTP for the two edits; `Runtime.start/4` in the release, on the microkernel path, with a stand-in spawn and matching guest metadata for the deploy between; each edit compared with its own row of just before; B checked against the deploy's inputs. "The other fields are as seeded throughout" is gone. Read: `api/router.ex:2973–2980`; `deploy/runtime.ex:252–296`, `409–466`; `../archive/2026-12-31-remove-elixir-gateway-parser/rehearsal.md:56`.
+5. *Taken (steer 13).* D6 and RH2: HTTP for the two edits; `Runtime.start/4` in the release, on the microkernel path, with a stand-in spawn and matching guest metadata for the deploy between; each edit compared with its own row of just before; B checked against the deploy's inputs. "The other fields are as seeded throughout" is gone. Read: `api/router.ex:2973–2980`; `deploy/runtime.ex:252–296`, `409–466`; `../2026-12-31-remove-elixir-gateway-parser/rehearsal.md:56`.
 6. *Taken (steer 13).* D1, "Exclusion, time and what a lost caller knows": the exit unwinds `Domains`, the outcome is unknown, a retry is a fresh authorised write only if still intended, only a successful retry triggers the reconciliation, and "nothing was changed" holds only for an explicit error of that registry operation. The review's note on stale output is there too, with the triggers by name. Read: `registry.ex:93–95`; `gateway/route_reconciler.ex:36–39`, `119–156`.
 7. *Taken (steer 13).* O1 tells absence, a failed read or decode, and a mismatch of the exact name apart; only the last means another name at that path.
 
@@ -400,11 +400,11 @@ The note on stale output is in D1. The notes on N5 and N9 are in D3. The other n
 
 - *The wrapper's head: taken.* D3, hunk P4: `_ = app_name`, and today's body reused as it stands.
 - *TA4's invalid record: taken.* Valid JSON with the exact name and a string where the time of update belongs; D3's list for R12 has the mutant it tells apart.
-- *The other change's order instructions: already corrected.* The review read `../archive/2026-12-31-add-registry-complete-load/design.md` at `3b4a5d6c`. Its second text (`fa989d9f`) replaced those lines with "Beside `DE`": both changes keep the file compared, their hunks side by side. No further commit there was needed.
+- *The other change's order instructions: already corrected.* The review read `../2026-12-31-add-registry-complete-load/design.md` at `3b4a5d6c`. Its second text (`fa989d9f`) replaced those lines with "Beside `DE`": both changes keep the file compared, their hunks side by side. No further commit there was needed.
 
 ## Answers to advise round 6
 
-(Seventh text, 2026-12-31.) `reviews/2026-12-31-advise-6.md`; steer 17. Read before the answers: `../archive/2026-12-31-add-registry-complete-load/design.md`, D6, at `77646df8`.
+(Seventh text, 2026-12-31.) `reviews/2026-12-31-advise-6.md`; steer 17. Read before the answers: `../2026-12-31-add-registry-complete-load/design.md`, D6, at `77646df8`.
 
 **Must change**
 
