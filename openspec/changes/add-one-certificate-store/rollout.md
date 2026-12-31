@@ -80,8 +80,17 @@ A number is not used twice; the trial ends at sixteen. A row stays until the nam
 
 | No. | Name | Binding (app or site) | Owner (a person) | Issued | Review date | State |
 |---|---|---|---|---|---|---|
-| 1 | `store.ishadai.org` | site `ishadai-store` of IdentiKey `5N6QezYt2LhQyrNDywUvsYoaVJEC2xWDV7QTnfGRH6rw` (placeholder page, `sites/ishadai-store/`) | Duke Jones | | 2027-01-30 | row made 2026-12-31, before admission; chosen by the owner |
+| 1 | `store.ishadai.org` | site `ishadai-store` of IdentiKey `5N6QezYt2LhQyrNDywUvsYoaVJEC2xWDV7QTnfGRH6rw` (placeholder page, `sites/ishadai-store/`) | Duke Jones | 2026-12-31 16:47:28 UTC | 2027-01-30 | requested, served |
+
+## A3, the proof (2026-12-31)
+
+- Before: `status/0` `dormant`, no claims; neither old-path directory for the name; `gateway.toml` SHA-256 `1093f3bc…83fdc`; no one-shot running. Saved: `/var/lib/mjolnir/rollback/cert-store-proof-2026-12-31/` (the env file before the edit, the digest, the names directory listing).
+- Binding: site `ishadai-store` published 16:26 UTC with the park IdentiKey, alias `store.ishadai.org` set; the name answered 200 over HTTP before any certificate.
+- 16:46:48 `MJOLNIR_CERT_STORE_NAMES=store.ishadai.org` appended to `/etc/mjolnir/env`, `systemctl restart mjolnir`. Journal: `Gateway.CertRequests: active, MJOLNIR_CERT_STORE_NAMES holds [store.ishadai.org]`. `status/0`: `resolved`, `active`, `acknowledged {:yes, 16:47:01}`. 25 guests re-attached; call page 200.
+- 16:47:21 `mj cert issue store.ishadai.org` answered at 16:47:28: `{"status":"installed","fqdn":"store.ishadai.org","not_after":"2027-03-31T15:48:53Z"}`.
+- After: handshake for the name returns issuer `Let's Encrypt, CN=YE1`, SAN `DNS:store.ishadai.org`, expiry 2027-03-31 15:48:53, SHA-256 fingerprint `77:D5:F4:88:D3:25:4A:8A:9B:D9:EC:16:13:25:17:0C:E2:8A:CB:1A:D5:8B:E8:5C:CB:3A:7B:1A:46:D0:8A:63`; `https://store.ishadai.org/` verifies and serves the placeholder. `status/0`: `requested ["store.ishadai.org"]`, `claimed [{"store.ishadai.org", :requested}]`, `acknowledged {:yes, 16:47:28}`, nothing outranked, withdrawing or held. `gateway.toml` digest unchanged. `cert authority show`: record `request`, declaration `http-01 (declared by request)`. `acme/names/store.ishadai.org/` holds `authority`, `bundle.pem`, `provenance.json`. Neither old-path directory exists. Five other hosts looked at served their own certificates as before; the 33 fingerprints of `fingerprints.txt` were not compared.
+- **From now on:** one claim. No saved gateway or controller release is installed before the name is withdrawn; `gateway.toml` is not edited by hand.
 
 ## Not done
 
-A3 (proof with a real Let's Encrypt order), A4, A5: the owner's, and A3 no longer waits on `mjolnir-08hs.18`; it waits on the runbook (A6), which must give the working `rpc` form and say that a renewal run's lines are in the journal of `mjolnir.service`.
+A4 (renewal on production, about sixty days after A3: around 2027-03-01) and A5 (a withdrawal to `complete`): the owner's.

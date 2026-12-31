@@ -695,9 +695,10 @@ The gateway can obtain a certificate by HTTP-01 for a name the controller asks
 for, and keep it in its own store. Decision record:
 `docs/decisions/0026-one-certificate-store.md`. Contract:
 `openspec/changes/add-one-certificate-store/`. It is a trial for at most 16
-*proof names* in all. It is live since 2026-12-30 with an **empty allow-list**,
-so today every certificate takes the old path: a one-shot, a `[[cert]]` block,
-the nightly timer.
+*proof names* in all. It is live since 2026-12-30. Since 2026-12-31 the allow-list holds one name,
+`store.ishadai.org`, which the gateway obtained and serves. Every other
+certificate still takes the old path: a one-shot, a `[[cert]]` block, the
+nightly timer.
 
 Three rules before anything else:
 
@@ -712,12 +713,12 @@ Three rules before anything else:
 | Path or setting | What it is |
 |---|---|
 | `MJOLNIR_CERT_STORE_NAMES` in `/etc/mjolnir/env` | The allow-list. Read when the controller starts |
-| `/etc/mjolnir/cert-requests.json` | Requested names and names being withdrawn. `root:mjolnir 0640`. Absent today |
+| `/etc/mjolnir/cert-requests.json` | Requested names and names being withdrawn. `root:mjolnir 0640`. Present since 2026-12-31 16:47 UTC |
 | `/var/lib/mjolnir-gateway/acme/names/<name>/` | One directory per name: `bundle.pem`, `authority`, `provenance.json`, and `attempt.json` while an attempt is incomplete |
 | `/etc/mjolnir/certs/<slug>/`, `/var/lib/mjolnir-gateway/issued/<slug>/` | The two directories of the old path |
 | `mjolnir-cert-renew.timer`, `.service` | The nightly renewal of `[[cert]]` blocks. It never renews a requested name |
 
-`<proof-name>` below stands for a name the owner has chosen. None is chosen yet.
+`<proof-name>` below stands for a name the owner has chosen. The first, chosen 2026-12-31, is `store.ishadai.org`.
 
 Commands marked † come from the code or are standard tools, and no record shows
 them run on a host in this form. For the others the call itself is in the rollout
@@ -813,7 +814,7 @@ compare the rollout record with `claimed`.
 
 ### Issue and withdraw a proof name (A3 to A5: the owner's steps)
 
-A3 to A5 are not done, and each needs the owner's go-ahead. A3 is a real order
+A3 was done on 2026-12-31 with `store.ishadai.org` (record below). A4 and A5 are not done, and each needs the owner's go-ahead. A3 is a real order
 with Let's Encrypt production and counts against its limits.
 
 **While any name is requested, withdrawing or held, the base file is frozen.** No
@@ -1382,7 +1383,7 @@ withdrawal is complete **and** its directory is removed, also when it has left
 the allow-list. A number is not used twice, and the trial ends at sixteen. Until
 the change is folded the rows are kept in
 `openspec/changes/add-one-certificate-store/rollout.md`; then they move here.
-There is none yet. The columns:
+The first row was made on 2026-12-31. The columns:
 
 | No. | Name | Binding (app or site) | Owner (a person) | Issued | Review date | State |
 |---|---|---|---|---|---|---|
@@ -1407,7 +1408,8 @@ Then set the next date, or withdraw the name.
 | A2 | Controller from `b88df5b2`, release `/opt/mjolnir-releases/b88df5b24f54-20261230T173831Z-39313` | 17:53:17 |
 | A2, renewal fix | Controller from `d0e5289b`, release `/opt/mjolnir-releases/d0e5289b62df-20261230T191515Z-45687` | 19:19:40 |
 | Amendment 8, a requests file that goes away | Controller from `b66808ae`, release `/opt/mjolnir-releases/b66808ae612f-20261230T212742Z-85737` | 21:31:56 |
-| A3 to A5 | **Not done. The owner's** | |
+| A3 | Proof name 1, `store.ishadai.org`, site `ishadai-store`: allow-list set and controller restarted 16:46:48; `mj cert issue` answered `installed` in 7 s; Let's Encrypt production, expiry 2027-03-31; `gateway.toml` digest unchanged | 2026-12-31 16:47:28 |
+| A4, A5 | **Not done. The owner's** | |
 
 After each step the six pinned names were unchanged, all 33 fingerprints equal
 `fingerprints.txt`, and `gateway.toml` had its digest. `status/0` says `dormant`,
