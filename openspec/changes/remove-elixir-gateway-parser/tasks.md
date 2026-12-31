@@ -43,12 +43,12 @@ Tests:
 
 In a Mjolnir VM from the snapshot `gateway-restructure-test-vm-2026-12-30`, with `mjolnir-gateway.service` and the controller release under systemd, a copy of the production configuration and a test app with a custom domain. A confirmation that has to write is forced with a route difference, as in rehearsal R2a of the serving contract; an `unchanged` pass is a pass with no difference. Before each restart of the controller in these lines, the restart preflight of D9 (third text, 2026-12-30).
 
-- [ ] TR0 Save, in the VM, the originals the later lines roll back to: the gateway binary before G1 with its sha256, its unit, and the controller release that is live on production (its commit recorded). Save one copy of the configuration files, the generated file with its publication comment included, and of `cert-requests.json` or the fact that there is none (fourth text, 2026-12-30), as the frozen input of TR5.
-- [ ] TR1 The gateway of G1 under the controller saved in TR0: a publication is confirmed, a redeploy stops its previous VM.
-- [ ] TR2 Gateway and controller of this change: a forced publication is confirmed as `socket`; a second pass with nothing changed is `unchanged`; a redeploy stops its previous VM; with a drop-in that routes another name to the previous VM's address, a redeploy keeps it. Remove that drop-in and reload before TR3.
-- [ ] TR3 The gateway rolled back alone to the binary of TR0, controller of this change: a forced publication is confirmed and logs `untyped`; a redeploy goes live and keeps its previous VM, with the setting unset and again with `off` (D6). Then the gateway of G1 again: the next redeploy stops its previous VM.
-- [ ] TR4 The controller rolled back alone to the release of TR0, gateway of G1: as TR1.
-- [ ] TR5 (third text, 2026-12-30) Both binaries, the one of TR0 and the one of G1, are run on the same frozen input of TR0, the requests file or its absence included (fourth text, 2026-12-30). The output of the second through `jq 'del(.hosts[].tcp, .hosts[].unix)'`, both through `jq -S`, are byte-equal.
+- [x] TR0 Save, in the VM, the originals the later lines roll back to: the gateway binary before G1 with its sha256, its unit, and the controller release that is live on production (its commit recorded). Save one copy of the configuration files, the generated file with its publication comment included, and of `cert-requests.json` or the fact that there is none (fourth text, 2026-12-30), as the frozen input of TR5.
+- [x] TR1 The gateway of G1 under the controller saved in TR0: a publication is confirmed, a redeploy stops its previous VM.
+- [x] TR2 Gateway and controller of this change: a forced publication is confirmed as `socket`; a second pass with nothing changed is `unchanged`; a redeploy stops its previous VM; with a drop-in that routes another name to the previous VM's address, a redeploy keeps it. Remove that drop-in and reload before TR3.
+- [x] TR3 The gateway rolled back alone to the binary of TR0, controller of this change: a forced publication is confirmed and logs `untyped`; a redeploy goes live and keeps its previous VM, with the setting unset and again with `off` (D6). Then the gateway of G1 again: the next redeploy stops its previous VM.
+- [x] TR4 The controller rolled back alone to the release of TR0, gateway of G1: as TR1.
+- [x] TR5 (third text, 2026-12-30) Both binaries, the one of TR0 and the one of G1, are run on the same frozen input of TR0, the requests file or its absence included (fourth text, 2026-12-30). The output of the second through `jq 'del(.hosts[].tcp, .hosts[].unix)'`, both through `jq -S`, are byte-equal.
 
 ## Rollout
 
