@@ -8,6 +8,8 @@ Fourth text, 2026-12-31, after advise round 3 (`reviews/2026-12-31-advise-3.md`,
 
 Fifth text, 2026-12-31, after advise round 4 (`reviews/2026-12-31-advise-4.md`, send-back, two points, both on R11) and steer 14 and 15. Steer 14 supersedes steer 2 for `deploy/registry.ex`: the file stays compared with `87eec25f` by permitted hunks, and the conditions R1 to R14 are divided into those whose mutants bind and those the comparison holds (D3). Places amended now carry "(fifth text, 2026-12-31)"; the last section answers round 4. One fork is reported with this text (D3, hunk P4).
 
+Sixth text, 2026-12-31, after advise round 5 (`reviews/2026-12-31-advise-5.md`, send-back, one point and three should-change items; round 4 answered in full, P1 to P5 and the division confirmed) and steer 16. Four edits, each marked "(sixth text, 2026-12-31)": the mutant on `put`'s path, the wrapper's head, TA4's invalid record, and the answers. Nothing else was re-worded.
+
 **Steer n** means point n of [`steer.md`](steer.md) in this directory (second text, 2026-12-31: the first text cited the steer of `add-serialised-vm-stop`, before this directory had one). Every rule is stated here once (steer 5); [`proposal.md`](proposal.md), [`tasks.md`](tasks.md) and the [spec delta](specs/app-domain-edit/spec.md) cite decisions by number.
 
 **Numbering.** D1 here is D2 of the first text of `add-serialised-vm-stop`; D3 is the part of its D8 about `registry.ex`, `domains.ex` and the router, D4 Part A of its D10, D5 the part of its D11 about these tests, D6 the part of its D12 about this deploy. D2 is this change's own. The tasks A1 to A3, TA1 to TA3, RH2 and RH3 keep the names they had there.
@@ -99,7 +101,7 @@ So a domain edit never writes a VM id it read earlier, never changes a row its c
 | P1 | The public function `set_domain/4`, with its doc and spec | in "Public API", after `delete/2` (`registry.ex:109–113`) | added |
 | P2 | `init/1`: the state gains the rename function, read from the start options, by default `File.rename/2` | the last line of `init/1` (`:143`) | changed, one line |
 | P3 | The `handle_call` clause of the operation: the six steps of D1 | among the clauses, after that of `put` (`:147–163`) | added |
-| P4 | `write_atomic`: `write_atomic/2` keeps its head and calls `write_atomic/3` with `File.rename/2`; `write_atomic/3` has today's body with the rename of `:329` made by the function it is given | `:320–336` | changed |
+| P4 | `write_atomic`: `write_atomic/2` keeps its head and calls `write_atomic/3` with `File.rename/2`; `write_atomic/3` has today's body with the rename of `:329` made by the function it is given. (Sixth text, 2026-12-31.) The head of `:320` stays letter for letter and its body says `_ = app_name`, so that the name it binds raises no new warning; the body of today is reused as it stands around `:329`. The wrapper returns what `/3` returns | `:320–336` | changed |
 | P5 | A private function that reads and decodes the stored record for step 4, without putting it into the table | in "Internals" | added |
 
 Not touched, and so pinned: the rest of `init/1` with the load (`:131–141`); the clauses of `put`, `get`, `list`, `delete` and `generation` (`:147–186`), so that `put` goes on calling `write_atomic/2` and renames by `File.rename/2`; `build_entry/3` and `stored_url/2` (`:211–247`); `bump/2`, `displacement/3`, `names_vm?/2` and the extras (`:249–303`); `canonical/1`, `safe_slug/1`, `record_path/2` (`:305–317`); `entry_to_json/1` and `entry_from_map/1` (`:338–381`); `load_from_disk/2` and `load_one/2` (`:383–411`). `load_one/2` is not changed to share P5.
@@ -110,7 +112,7 @@ The comparison test holds altered files that must not pass, as the router's does
 
 *The escape, stated once* (steer 14). If the builder cannot write the operation without changing a function listed above as not touched, that function's conditions return with their mutants, as the fourth text had them, and the builder reports it before going on.
 
-*Hunk P4 is the one place where the division is not clean, and is reported as a fork.* `put` writes through `write_atomic/2`, whose body P4 changes. Written here: the writer is changed code, so its conditions bind (R7 below), tested through the operation and by one mutant of `put`'s path; the handler of `put` is not touched. *Not chosen: a second writer for the operation alone, with `write_atomic/2` byte-equal.* The division would be clean and twelve lines would exist twice. *Not chosen: `put`'s handler passing the state's function.* It widens the hunks to the handler of `put`.
+*Hunk P4 is the one place where the division is not clean, and is reported as a fork.* `put` writes through `write_atomic/2`, whose body P4 changes. Written here: the writer is changed code, so its conditions bind (R7 below), tested through the operation and by one mutant of `put`'s path; the handler of `put` is not touched. (Sixth text, 2026-12-31; steer 16; round 5 point 1.) The comparison holds only what the handler does with the writer's answer (`:151–161`). What the wrapper answers is inside P4 and binds. *Not chosen: a second writer for the operation alone, with `write_atomic/2` byte-equal.* The division would be clean and twelve lines would exist twice. *Not chosen: `put`'s handler passing the state's function.* It widens the hunks to the handler of `put`.
 
 **The division of R1 to R14** (fifth text, 2026-12-31; steer 14). "Binds": the condition describes the new operation or code a hunk changes, and each of its mutants fails a test in commit 1. "Held": no permitted hunk touches the code that implements it, the comparison holds it, and no test is owed; a test the builder adds is welcome. The table of conditions below is kept as it was; this table says which of its rows still ask for anything.
 
@@ -134,8 +136,8 @@ Mutants that must be caught, in commit 1, for the conditions that bind:
 - R1, the operation: `set_domain/4` without the count; the count raised under the id as given and not through `bump/2`, on a row whose VM id is in the other spelling.
 - R6: a fixed epoch; a start that does not begin with empty counts. Candidate: `cutover_test.exs:494`.
 - R7, the operation: the table changed before the rename in `set_domain/4`; the rest is the list of "The order test".
-- R7, the writer: the sync omitted; a failed rename leaving the temporary file; `write_atomic/2` not renaming by `File.rename/2`, so that a `put` leaves no file in place. The first two are seen through the operation; for the third an existing test of `put` may serve (`test/mjolnir/deploy/registry_test.exs:147–150`).
-- R12: step 4 removed; step 4 comparing the file's name without regard to case; the operation looking its row up without regard to case, on the case of TA4.
+- R7, the writer: the sync omitted; a failed rename leaving the temporary file; and, on `put`'s path, the wrapper `write_atomic/2` discarding a failed result of `/3` (sixth text, 2026-12-31; round 5 point 1: this replaces "`write_atomic/2` not renaming by `File.rename/2`", which a successful `put` could not tell from the mutant that matters). The first two are seen through the operation. For the third: an app is stored on A; `<app>.json.tmp` is made a directory; `put` writes B. The call returns the error it returns today, and the file's bytes, the row read back and the counts of A and of B are those of before. The existing test of a successful rename by `put` stays (`test/mjolnir/deploy/registry_test.exs:147–150`).
+- R12: step 4 removed; step 4 comparing the file's name without regard to case; the operation looking its row up without regard to case, on the case of TA4; step 4 comparing the name in the file without decoding the file by the start's reader, on TA4's invalid record (sixth text, 2026-12-31).
 - *What the operation writes and what it leaves* (D1, step 5): the row built anew from the domain, so that the four guest fields are lost; the URL changed; the VM id, the owner, the port, the release or the stateful flag changed; the time of update left; a set that stores no domain; a removal that leaves the domain.
 - The action guard, the order inside the callback and the failed rename: the list of "The order test".
 
@@ -388,3 +390,17 @@ The note on stale output is in D1. The notes on N5 and N9 are in D3. The other n
 - *The rehearsal's base line: taken.* D6, "What the way back goes back to"; RH0 and R0.
 
 **Steer 14, beyond the review.** D3 has the hunks P1 to P5 by function, what is not touched, the altered files, the two changes' hunks in either order, the division of R1 to R14 with the lists of those that bind, and the escape. D4's commit 1, A3 and the proposal follow. One fork is reported: hunk P4.
+
+## Answers to advise round 5
+
+(Sixth text, 2026-12-31.) `reviews/2026-12-31-advise-5.md`; steer 16. Read before the answers: `deploy/registry.ex:147–163`, `317–336`.
+
+**Must change**
+
+1. *Taken as stated.* D3: the third mutant of "R7, the writer" is the wrapper discarding a failed result of `/3`, with its test on `put`'s path; the successful-rename test stays; under hunk P4, only the handler's reaction is held and the wrapper's answer binds. Tasks A3 and TA1.
+
+**Should change**
+
+- *The wrapper's head: taken.* D3, hunk P4: `_ = app_name`, and today's body reused as it stands.
+- *TA4's invalid record: taken.* Valid JSON with the exact name and a string where the time of update belongs; D3's list for R12 has the mutant it tells apart.
+- *The other change's order instructions: already corrected.* The review read `../add-registry-complete-load/design.md` at `3b4a5d6c`. Its second text (`fa989d9f`) replaced those lines with "Beside `DE`": both changes keep the file compared, their hunks side by side. No further commit there was needed.

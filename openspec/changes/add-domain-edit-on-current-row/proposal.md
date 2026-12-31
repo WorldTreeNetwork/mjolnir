@@ -8,6 +8,8 @@
 
 > **Fifth text (2026-12-31), after advise rounds 3 and 4 and steer 14 and 15; not yet reviewed again.** `deploy/registry.ex` stays compared with `87eec25f` by permitted hunks (design D3). In this file only the "Tests" line of the impact changed. One fork is reported with this text (design D3, hunk P4).
 
+> **Sixth text (2026-12-31), after advise round 5 and steer 16; not yet reviewed again.** The fork is decided (hunk P4 as written). One mutant and its test changed (design D3, the writer on `put`'s path); nothing in this file changed otherwise. No fork is open.
+
 **Rigor:** architecture (registry writes, authorisation of a write)
 **Capability:** app-domain-edit (new)
 **Node:** `mjolnir-08hs.28`
