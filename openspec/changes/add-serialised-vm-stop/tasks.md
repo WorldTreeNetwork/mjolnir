@@ -100,9 +100,9 @@ Snapshot `gateway-restructure-test-vm-2026-12-30`, `--memory 8192`. No KVM there
 
 (Fifth text, 2026-12-31; steer 29, 30: rewritten.) By the plan, `../add-registry-complete-load/rollout-plan.md`, steps R0 to R4, and not before the plan is accepted nor before the deploys of `DE` and `RL` are done and recorded (D12). This change adds:
 
-- [ ] R0 Recorded before the hold: that the owner's test app has a running VM nothing else names. The rollback set is `/var/lib/mjolnir/rollback/serialised-stop-<date>/`. The campaign's test VM is killed.
-- [ ] R1 As the plan.
-- [ ] R2 As the plan.
+- [x] R0 Recorded before the hold: that the owner's test app has a running VM nothing else names. The rollback set is `/var/lib/mjolnir/rollback/serialised-stop-<date>/`. The campaign's test VM is killed.
+- [x] R1 As the plan.
+- [x] R2 As the plan.
 - [ ] R3 **This change's test step** (D12): a routed redeploy of the owner's test app. Its assertions: no `route` field, the journal line `previous VM <id> stopped`, and that VM gone from `mj list`. Recorded: the test app's row. Then the plan's "The end of a test step".
 - [ ] R4 **Way back**, by the plan, with D12's two additions: the settings read and the quiet interval kept before the restart; after it, the displacement records since this change went live read and each displaced VM looked at, before any `mj kill`.
 - [ ] R5 **One day after.** The displacement records of the day are read (D12), and for each the decision line beside it, when there is one. Every displaced VM whose line is not `stopped`, or is missing, is looked at itself and reported to the orchestrator with its lines. `base` is expected beside any pass through the base-file lock. Nothing is counted.

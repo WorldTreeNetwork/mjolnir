@@ -44,9 +44,9 @@ Snapshot `gateway-restructure-test-vm-2026-12-30`, `--memory 8192`. No KVM: a pr
 
 (Fourth text, 2026-12-31; steer 21.) By the plan, steps R0 to R4, and not before the plan is accepted. In one deploy with `DE`, the only change this one may share a deploy with (the plan, "The permitted groupings"; third text of the plan), that change's lines are read beside these. This change adds:
 
-- [ ] R0 (Fourth text of the plan; steer 28.) Nothing of this change's own is recorded before the hold: no test app is chosen. If RH4 was not made against the live release, it is repeated now, before the guests of the base line are recorded. The rollback set is `/var/lib/mjolnir/rollback/registry-load-<date>/`.
-- [ ] R1 As the plan.
-- [ ] R2 As the plan.
+- [x] R0 (Fourth text of the plan; steer 28.) Nothing of this change's own is recorded before the hold: no test app is chosen. If RH4 was not made against the live release, it is repeated now, before the guests of the base line are recorded. The rollback set is `/var/lib/mjolnir/rollback/registry-load-<date>/`.
+- [x] R1 As the plan.
+- [x] R2 As the plan.
 - [ ] R3 **First use** (not a step of the rollout; the plan, "First use"). The first routed redeploy seen after the hold: whether its result has a `route` field and whether its previous VM is gone from `mj list`, recorded in this change's `rollout.md`.
 - [ ] R4 As the plan.
 
