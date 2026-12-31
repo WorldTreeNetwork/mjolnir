@@ -1,6 +1,6 @@
 # app-domain-edit (delta)
 
-Second text of this change, 2026-12-31, after advise round 1. The rule, its order and its reasons are in [`design.md`](../../design.md), D1; the requirement names the decision and does not restate it. Third text, 2026-12-31, after advise round 2: two scenarios put at the right layer and one added.
+Second text of this change, 2026-12-31, after advise round 1. The rule, its order and its reasons are in [`design.md`](../../design.md), D1; the requirement names the decision and does not restate it. Third text, 2026-12-31, after advise round 2: two scenarios put at the right layer and one added. Fourth text, 2026-12-31, after advise round 3: the scenario of the three actors uses two apps.
 
 **Rebased at the fold.** The pending requirement "A stop needs every condition the earlier controller needed" of `gateway-serving-query` lists, under "Excluded", "a domain edit that read the app's row before the deploy and writes afterwards, and its authorisation". This change closes that item; it is struck there when either change is folded.
 
@@ -41,8 +41,9 @@ Setting or removing an app's domain SHALL change only the domain and the time of
 - THEN each fails with the complete answer of an app that does not exist, and the new row is unchanged
 
 #### Scenario: The operator, the two spellings of an owner, and a Sites actor
-- GIVEN the operator on the unix socket, an owner whose stored id is spelled in the other of its two forms, and a Sites actor whose id equals the stored owner string
-- WHEN each sets the domain of that app, the Sites actor by a direct call of the registry operation (third text, 2026-12-31)
+- GIVEN (fourth text, 2026-12-31) one app, with the operator on the unix socket and an owner whose stored id is spelled in the other of its two forms
+- AND a second app whose stored owner is exactly the id of a Sites actor
+- WHEN the operator and the owner each set the domain of the first app, and the Sites actor sets the domain of the second by a direct call of the registry operation (third text, 2026-12-31)
 - THEN the operator and the owner succeed
 - AND the Sites actor is refused as not found
 - AND an HTTP request with a Sites token is refused before that, for its scope, as today

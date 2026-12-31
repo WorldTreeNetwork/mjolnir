@@ -39,7 +39,7 @@ Checked in the code at `d9698991`. Paths are under `lib/mjolnir/`. Advise round 
 
 - Capabilities: ADDED `app-domain-edit`.
 - Code: `lib/mjolnir/deploy/registry.ex` (the operation, and one start option for tests), `lib/mjolnir/api/domains.ex`, `lib/mjolnir/api/router.ex` (two calls).
-- Tests: `test/mjolnir/gateway/veto_test.exs` loses two entries of its byte comparison and gains two router hunks, on the condition of steer 2 (design D3).
+- Tests: `test/mjolnir/gateway/veto_test.exs` loses two entries of its byte comparison and gains two router hunks, on the condition of steer 2 (design D3). (Fourth text, 2026-12-31: with `add-registry-complete-load` landed first, the one for `deploy/registry.ex` is by then a comparison with permitted hunks; design D3.)
 - Not edited: `lib/mjolnir/deploy/runtime.ex`, `lib/mjolnir/vm.ex`, `lib/mjolnir/deploy/vm_lock.ex`, `lib/mjolnir/api/adopt.ex`, everything under `lib/mjolnir/gateway/`, the gateway, the deploy scripts.
 - Order: deployed after A3 of `remove-elixir-gateway-parser` and before `add-serialised-vm-stop`, whose argument about a later publication relies on design D1 here. Deployed only under the precondition of design D6 (steer 7).
 

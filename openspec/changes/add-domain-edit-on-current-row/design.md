@@ -4,6 +4,8 @@ Second text of this change, 2026-12-31, after advise round 1 (`reviews/2026-12-3
 
 Third text, 2026-12-31, after advise round 2 (`reviews/2026-12-31-advise-2.md`, send-back, seven points) and steer 10 to 13. A small amendment: only what the seven points and the three should-change items need was changed. `lib/`, `test/` and `scripts/` are still those of `0bf37fbb`. Places amended now carry "(third text, 2026-12-31)"; the section at the end answers round 2.
 
+Fourth text, 2026-12-31, after advise round 3 (`reviews/2026-12-31-advise-3.md`, send-back, three points and three should-change items, no repeat) and point 2 of `../add-registry-complete-load/steer.md`. Seven edits, each marked "(fourth text, 2026-12-31)"; nothing else was re-worded. `RL` is [`add-registry-complete-load`](../add-registry-complete-load/design.md).
+
 **Steer n** means point n of [`steer.md`](steer.md) in this directory (second text, 2026-12-31: the first text cited the steer of `add-serialised-vm-stop`, before this directory had one). Every rule is stated here once (steer 5); [`proposal.md`](proposal.md), [`tasks.md`](tasks.md) and the [spec delta](specs/app-domain-edit/spec.md) cite decisions by number.
 
 **Numbering.** D1 here is D2 of the first text of `add-serialised-vm-stop`; D3 is the part of its D8 about `registry.ex`, `domains.ex` and the router, D4 Part A of its D10, D5 the part of its D11 about these tests, D6 the part of its D12 about this deploy. D2 is this change's own. The tasks A1 to A3, TA1 to TA3, RH2 and RH3 keep the names they had there.
@@ -83,6 +85,8 @@ So a domain edit never writes a VM id it read earlier, never changes a row its c
 *Decided (steer 2).* The comparison ends for the files this change edits, on the steer's condition.
 
 - `deploy/registry.ex` leaves the list in the commit that adds D1's operation, `api/domains.ex` in the commit that makes it call the operation (D4).
+- (Fourth text, 2026-12-31; `RL` steer 2.) **`RL` lands first, and this change then finds another comparison for `deploy/registry.ex`.** `RL` takes the file out of the byte list and compares it with `87eec25f` outside its own permitted hunks, built as the router's comparison is (`RL` D3). So what this change lifts in the commit that adds D1's operation is that comparison with permitted hunks, not a byte entry; "leaves the list" and "the entry" mean it wherever this text and the tasks say them of `registry.ex`. The rules L1 to L4 of `RL` D4 are then among the conditions the file guards. They are not restated here: `RL`'s tests and mutants cover them, and in the lifting commit the builder confirms that each of `RL`'s mutants still fails its test (task A3). Every line number of `registry.ex` in this text is that of `main` today, the code of `0bf37fbb`, and moves by `RL`'s hunks; this is said once, here.
+- (Fourth text, 2026-12-31.) *If this change lands first instead.* It finds the byte entry of `main`, and D3 and D4 hold as written. `RL` then finds `registry.ex` compared with nothing, builds no comparison with permitted hunks, and adds its rule under the condition of steer 2 here: its tests and caught mutants in the commit that adds the rule (`RL` D3). Which case holds is read from `veto_test.exs` when the build starts, and the builder's report says which.
 - The router stays compared. Its scope check, its early authorisation, its mapping of errors and the certificate store's filters remain pinned (second text, 2026-12-31). The comparison gains two permitted hunks, the two calls that pass the actor, and nothing else. The hunk of the `PUT` is applied **after** the certificate store's hunk that has the old call as its context (`veto_test.exs:519–532`), so that hunk still finds its place in the text of `87eec25f`; the new hunk's context is the text that hunk leaves. The test's list of altered routers that must not pass (`veto_test.exs:74–98`) gains, for each of the two calls, the call with the operator `%{user_id: "localhost"}` in place of the actor and the call without the actor.
 - `vm.ex`, `deploy/vm_lock.ex` and `deploy/runtime.ex` stay compared exactly as they are.
 
@@ -111,11 +115,25 @@ So a domain edit never writes a VM id it read earlier, never changes a row its c
 
 *R5 and the by-name extra* (second text, 2026-12-31; round 1 point 3). An extra that names an app resolves to a VM only through a row of that app (`registry.ex:297–301`). For it to resolve to the displaced VM, a row must still name that VM, and then R4 is already true. So resolving an extra by app name can never change `named`, and a mutant that drops it cannot be caught: none is asked for. The example `cutover_test.exs:337–349` stays, as an example of R4. R5 is shown with extras that give the VM id directly, where no remaining row names the VM, so that the extra alone decides.
 
+*R11, what a start admits* (fourth text, 2026-12-31; round 3 point 2). R11 is about the fields of a committed record. Which files and records become rows at a start is a condition of its own, and it guards a route and an authorisation: a row with a domain, a port and a VM is routed (`gateway/routes.ex:90–102`), and a row's owner may edit it (`policy/app.ex:61–76`). R11 therefore also holds these three:
+
+- only a file whose name ends in `.json` is loaded (`registry.ex:387`). A write that was cut after its sync and before its rename leaves a complete `<app>.json.tmp` (`registry.ex:318`, `325–329`), and that is no row;
+- a record without one of the required fields, the app name, `release_snapshot` or the time of update, is no row, whatever else it holds (`registry.ex:356–358`, `378–380`);
+- a valid record without an owner key loads with no owner (`registry.ex:370`), so that it is closed to users.
+
+Mutants that must be caught, in commit 1:
+
+- R11: a loader that accepts a `.json.tmp` file; a loader that accepts a record missing a required field, with a domain, a port and a VM in it; a loader that gives a missing owner key the id of a user.
+
+Candidates, as far as reading shows. `test/mjolnir/deploy/registry_test.exs:240–256` gives a record without `release_snapshot` and expects no row: it fails on the second mutant when the field dropped from the requirement is that one, and not for the other two fields, and its record has no domain, port or VM. `:213–238` is about a file that is not JSON and fails on none of the three. `:357–377` loads an old record without an owner key and asserts nothing about the owner: it does not fail on the third. Nothing in that file starts a registry beside a `.json.tmp` file (`:147–150` looks only for its absence after a write): the first has no candidate.
+
+*Where this meets `RL`.* This change only pins what a start admits as a row; what a start does about a file it did not admit is `RL`'s rule (a skipped `.json` file makes the load incomplete, a `.json.tmp` file is not looked at and does not), and the two say the same of every file.
+
 *R13 and R14, the registry's reads* (third text, 2026-12-31; round 2 point 2). These two guard an authorisation and a route. The deploy's authorisation reads the row by `get` (`api/authz.ex:149–168`): a `get` that lowercased its key would answer one owner's `Shop` with another owner's `shop`. The publication and the lookup of a certificate's app read `list` (`gateway/publisher.ex:688–699`, `gateway/routes.ex:91–102`, `api/certs.ex:145–154`): a dropped row removes a route, and two swapped domains give a certificate to the wrong owner, while `get` and a restart stay right. The case of R14 has two rows with two distinct owners, domains, ports and VMs, and the whole list is compared as a set, whatever its order.
 
 Mutants that must be caught:
 
-- R13: the public `get` lowercasing its key, where `Shop` is stored and `shop` is not, and `shop` is asked for.
+- R13: the public `get` lowercasing its key, where only `shop` is stored and the missing `Shop` is asked for (fourth text, 2026-12-31: the third text had the two the other way round, and lowercasing `shop` changes nothing).
 - R14: `list` dropping one row; `list` giving two rows each other's domain.
 
 Why R8 matters to a stop: a redeploy gives no domain, and a `put` that did not inherit it would leave the row without one, so the deploy would take the immediate stop of Fact 2 instead of asking (`runtime.ex:501–513`, `541–543`).
@@ -145,6 +163,7 @@ Mutants that must be caught:
 
 Mutants that must be caught:
 
+- (fourth text, 2026-12-31; round 3 point 1) the registry accepting `:list`, or any action outside the two, with a nonempty domain. The policy allows the collection action `:list` to every user with a binary id, whoever owns the row (`policy/app.ex:54–59`), so a registry without step 1 lets a non-owner write. The case is TA1's: a non-owner with a binary user id, an existing app, a matching file;
 - the policy applied before the row is looked up, so that the operator creates or passes a missing row;
 - the policy and the identity check swapped (steps 3 and 4);
 - the file written before the policy refuses;
@@ -166,7 +185,7 @@ The order of the stop's own conditions is not this change's to assert: the files
 
 One invariant binds, not a list (steer 5): **every commit compiles with no warning that is not in `openspec/changes/remove-elixir-gateway-parser/logs/warnings-4acf8ce9.txt`, and passes the gateway, deploy and API suites on its own. A test, a fixture or a caller is changed in the commit that breaks it.** A missing entry in the inventories below is a should-change of the review.
 
-1. `Registry.set_domain/4` and the start option of D5; TA1 and TA4 at the registry; the tests of R1 to R12 and the order test (D3). No caller yet. *Breaks:* the entry `deploy/registry.ex` in `veto_test.exs:22–30`.
+1. `Registry.set_domain/4` and the start option of D5; TA1 and TA4 at the registry; the tests of R1 to R14 (fourth text, 2026-12-31: it said R1 to R12) and the order test (D3). No caller yet. *Breaks:* the entry `deploy/registry.ex` in `veto_test.exs:22–30`.
 2. `Domains` and the router call it and pass the actor; the override of D5; TA2, TA3, TA4 through the API, and the tests of N1 to N10. *Breaks* (second text, 2026-12-31: the direct callers are named, and told apart from the rest):
    - the entry `api/domains.ex` in `veto_test.exs:22–30`, and the router comparison, which gains the two hunks in the order D3 gives;
    - **direct callers of `Domains` that give it a `registry_put` or no actor**, which are migrated: `test/mjolnir/api/domains_test.exs:28–117` (its fake registry and the set and remove tests), `test/mjolnir/gateway/controller_certs_test.exs:335–344`, `test/mjolnir/gateway/cutover_test.exs:1855–1865`;
@@ -222,7 +241,7 @@ Under `unreadable` or `lost` there is no restart, no deploy and no rollback; "Wi
 
 **Deploy command.** `MJOLNIR_CALL_ARTIFACT=/var/lib/mjolnir/call-artifacts/<build_id> MJOLNIR_CALL_ARTIFACT_SHA256=<sha256> MJOLNIR_REQUIRE_CALL_PAGE=1 ./scripts/deploy.sh root@45.76.77.97 --app-only`, with build and digest from `clients/call-crypto/logs/artifacts/`. The gateway is not deployed by this change. The campaign's test VM is killed before it (`mjolnir-08hs.20`).
 
-The lines themselves are in the tasks. The previous VM of the rehearsal is a stand-in process, as in the `RP` rehearsal: the test VM has no KVM. (Third text, 2026-12-31; round 2 point 5.) So a deploy of the rehearsal is no HTTP deploy, which cannot be given a stand-in spawn (`api/router.ex:2973–2980`). It is `Mjolnir.Deploy.Runtime.start/4` called in the running release with `spawn`, `get_ticket` and `exec` replaced, as `../remove-elixir-gateway-parser/rehearsal.md:56` records, and on the microkernel path, whose write carries the four guest fields (`deploy/runtime.ex:252–296`); the Linux path gives none of them and so clears them (`409–466`). The guest metadata given to it equals the seeded. The domain edits of the rehearsal are HTTP requests. A redeploy changes A to B and may change the release and the URL, so each edit is compared with its own row of just before, and B with what the deploy was given.
+The lines themselves are in the tasks. The previous VM of the rehearsal is a stand-in process, as in the `RP` rehearsal: the test VM has no KVM. (Third text, 2026-12-31; round 2 point 5.) So a deploy of the rehearsal is no HTTP deploy, which cannot be given a stand-in spawn (`api/router.ex:2973–2980`). It is `Mjolnir.Deploy.Runtime.start/4` called in the running release with `spawn`, `get_ticket` and `exec` replaced, as `../remove-elixir-gateway-parser/rehearsal.md:56` records, and on the microkernel path, whose write carries the four guest fields (`deploy/runtime.ex:252–296`); the Linux path gives none of them and so clears them (`409–466`). The guest metadata given to it equals the seeded. The domain edits of the rehearsal are HTTP requests. A redeploy changes A to B and may change the release and the URL, so each edit is compared with its own row of just before, and B with what the deploy was given. (Fourth text, 2026-12-31.) B's URL is not given to the start: it is `https://` and the stored domain (`deploy/registry.ex:236–247`), and is compared with that and with the URL the deploy returned.
 
 ## Unverified
 
@@ -285,3 +304,21 @@ Stated once, in D1, "Exclusion, time and what a lost caller knows": the one call
 **Notes**
 
 The note on stale output is in D1. The notes on N5 and N9 are in D3. The other notes confirm D1 and D6 and change nothing.
+
+## Answers to advise round 3
+
+(Fourth text, 2026-12-31.) `reviews/2026-12-31-advise-3.md`; no new steer point: the three are taken as the review states them. Each cited place was read in the code before the answer was written.
+
+**Must change**
+
+1. *Taken.* D3, the first mutant of the order test's list; TA1's outside action. The mismatched pairs stay. Read: `policy/app.ex:51–80`.
+2. *Taken.* D3, "R11, what a start admits", with its three mutants, the candidates and where it meets `RL`; A3's line for R11. Read: `deploy/registry.ex:317–329`, `356–381`, `383–411`; `test/mjolnir/deploy/registry_test.exs:147–150`, `212–257`, `357–380`. The review's "release" is the field `release_snapshot`.
+3. *Taken.* The spec scenario and TA1 use two apps. Read: `api/auth.ex:140–153`; `deploy/owner.ex:113–118`, `155–177`; `policy/app.ex:51–76`.
+
+**Should change**
+
+- *R13's fixture: taken.* D3.
+- *D4's inventory: taken.* R1 to R14.
+- *RH2: taken.* B's URL is compared with `https://<stored-domain>` and with the URL the deploy returned. Read: `deploy/registry.ex:233–247`.
+
+**Besides the review** (`RL` steer 2): D3 says what this change finds when `RL` has landed first, and when it has not; A3 confirms `RL`'s mutants.
