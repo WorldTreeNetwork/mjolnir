@@ -30,6 +30,11 @@ form of `deploy.sh` that builds the controller, which is all but `--gateway` and
 `--relay` without `--full`, and to `scripts/cutover-release.sh`. When `status/0`
 does not answer, read `CertRequests.unresolved()` in the same way.
 
+Two more things before every controller restart: 31 seconds without an app deploy
+("[Times, and a restart after a deploy](#times-and-a-restart-after-a-deploy)"),
+and no `load incomplete` in the journal
+("[`Deploy.Registry: load incomplete`](#deployregistry-load-incomplete)").
+
 A controller restart briefly interrupts its API and tenant PostgreSQL connections; guest
 hypervisors stay in independent systemd scopes. Active database transactions
 must quiesce before activation, and clients must tolerate reconnecting.
@@ -100,6 +105,197 @@ before deployment. No release or backup is automatically deleted.
 Default full deployments apply host sidecar installations after controller
 verification; failures there report a failed command with the controller already
 updated. `--app-only` provides the isolated controller maintenance path.
+
+## Deploys, domain edits and the previous VM
+
+Live since 2026-12-31: the registry load and the domain edit with `a39be848`
+(14:42 UTC), the stop of the previous VM with `4b91a66f` (14:49 UTC). Record:
+`openspec/changes/add-registry-complete-load/rollout.md`. No app deploy and no
+domain edit had run on these releases when that record was written.
+
+"Routed" below means an app with a stored custom domain, on a controller with
+routes enabled. For any other app a redeploy stops the previous VM at once, and
+the three results, the write count and `named` do not apply (`mjolnir-08hs.32`).
+
+### What became of the previous VM
+
+A routed redeploy first publishes the new route. Then it decides about the VM it
+displaced. There are three results:
+
+| Result | Meaning | Journal line |
+|---|---|---|
+| `stopped` | The VM accepted the stop and its process ended normally | `Deploy.Runtime: <app> previous VM <id> stopped` |
+| `kept` | This deploy sent no stop, or the VM refused it. The VM may still be running | `Deploy.Runtime: <app> previous VM <id> kept (<word>)` |
+| `unknown` | A stop may have been sent, and no clean end was seen. The VM may have ended, may be ending or may still be running | `Deploy.Runtime: <app> previous VM <id> unknown (<word>)` |
+
+After `stopped` the deploy's answer has no `route` field. After the other two,
+the last line of the API's answer has `route: "pending"`, `route_detail` (a
+sentence, also sent as a progress line), `previous_vm` (`kept` or `unknown`),
+`previous_vm_id` and `previous_vm_reason` (the word).
+
+**`route: "pending"` means that the cutover is not complete.** It does not say
+that the route failed. `route_detail` says which part is missing:
+
+- "the route is not confirmed": the publication was not confirmed.
+- "the publication is confirmed, but `<domain>` is not verified at the new VM".
+- "the route is confirmed; previous VM `<id>` was not stopped (`<word>`)".
+- "the route is confirmed; a stop may have been sent to previous VM `<id>`".
+
+A first deploy, or a redeploy onto the same VM, can also answer `pending`. It
+then has no `previous_vm` fields and no line of the table.
+
+The words of `kept`:
+
+| Word | What failed |
+|---|---|
+| `route` | The publication was not confirmed |
+| `omitted` | The publication left the domain out |
+| `target` | The address of the new VM is not known |
+| `served` | The domain is not served at the new VM alone, in the publication's check |
+| `named` | Another app or a configured extra domain names the previous VM |
+| `process` | The previous VM has no registered process, or it changed during the decision |
+| `state` | Its state could not be read, is not `running`, or has no usable address |
+| `untyped` | The publication's check gives no typed endpoint |
+| `points` | A route in the check may point to the previous VM |
+| `veto` | The running gateway did not confirm. Its own word is in the line `veto kept the previous VM (<word>)`; see [the table](#count-confirmations-and-kept-vms) |
+| `base` | A pass through the lock of `gateway.toml` overlapped the deploy, for example a certificate install or renewal |
+| `registry` | The registry's load was incomplete; see [below](#deployregistry-load-incomplete) |
+| `count` | The registry wrote a row naming this VM since the displacement, or restarted, or the count could not be read |
+| `deadline` | The decision took too long |
+| `stale` | Too much time passed between the question to the gateway and the last check |
+| `expired` | The stop request reached the VM too late, and the VM refused it |
+| `not_running` | The VM refused because it was not `running` |
+| `died` | The process that decides ended before it announced a stop |
+
+The words of `unknown`: `abnormal` (accepted, ended with an error), `ending`
+(accepted, end not seen in time), `gone` (ended without an answer), `no_answer`,
+`died` and `deadline` (the deciding process ended after it announced a stop),
+`unproven` (no result by the cutoff).
+
+What to do after `kept` or `unknown`: nothing stops that VM later
+(`mjolnir-migo`), and the deploy does not try again. Until it is gone, both
+versions can run, scheduled jobs against a shared database included. Look at
+`mj info <id>`, check that no app row and no route uses the VM, then
+`mj kill <id>`.
+
+```sh
+mjolnir-gateway serving | jq .     # the routes; none may point to the VM's address
+# The rows that name it. mjrpc: "Call the running controller"
+mjrpc 'Mjolnir.Deploy.Registry.list() |> Enum.map(&{&1.app_name, &1.service_vm_id}) |> IO.inspect(limit: :infinity)'
+```
+
+### Find a displaced VM afterwards
+
+The lines of the results are best effort: a deploy that died may leave none. The
+displacement record is written before the decision:
+
+```
+Deploy.Runtime: replaced '<app>' service VM <id> with <new>
+```
+
+```sh
+journalctl -u mjolnir --since "2026-12-31 14:49 UTC" -o short-iso |
+  grep -E "Deploy\.Runtime: (replaced '|veto kept |.* previous VM [^ ]+ (stopped|kept|unknown))"
+```
+
+For each `replaced` line without a `stopped` line for the same id, look at the VM
+itself, as above.
+
+### Times, and a restart after a deploy
+
+The decision uses five application settings, in milliseconds. No environment
+variable sets them.
+
+| Setting | Default | Limit |
+|---|---|---|
+| `stop_decide_ms` | 15000 | The last check must be made within this time |
+| `stop_evidence_ms` | 3000 | Longest time from the question to the gateway to that check |
+| `stop_accept_ms` | 2000 | How long the VM may accept the request after that check |
+| `vm_stop_timeout_ms` | 10000 | The wait for the VM to end, and for the read of its state |
+| `stop_cleanup_ms` | 1000 | From the end of the decision to the deploy's return |
+
+A decision takes at most about 30 seconds with the defaults, after the
+publication. Before any restart of the controller, start no app deploy and wait
+31 seconds after the last one returned or was lost. The wait is the sum of all
+settings but `stop_evidence_ms`, plus 3 seconds. Read the values in force:
+
+```sh
+mjrpc 'IO.inspect(Mjolnir.Deploy.Stop.settings())'
+```
+
+After the restart, look at the VMs displaced since the last such look
+("Find a displaced VM afterwards"): a restart can cut a stop short.
+
+### `Deploy.Registry: load incomplete`
+
+The deploy registry is one JSON file per app under
+`/var/lib/mjolnir/deploy/registry/`, read when the registry starts. When a
+`.json` file gave no row, or the directory could not be listed, the journal has:
+
+```
+Deploy.Registry: load incomplete (<n> skipped); a routed deploy that has not yet read its write count keeps its previous VM, until the registry starts with a complete load
+```
+
+Beside it stands the cause: `Deploy.Registry skipping <path>: <reason>` for each
+file, or `Deploy.Registry could not list <dir>: <reason>`, with `<n>` then 0.
+
+What it means: an app whose file was skipped has no row. A routed redeploy of any
+app that gets as far as the write count keeps its previous VM, with the word
+`registry`. An earlier check that fails gives its own word. Nothing but a start
+of the registry with a complete load ends this state. A later deploy of the
+skipped app does not.
+
+What to do: do not move, edit or delete a registry file, and make no controller
+deploy. Note the lines and the files they name, and take them to the owner. The
+repair procedure is not written yet (`mjolnir-08hs.33`).
+
+Check this before and after a controller deploy (the base line check of
+`openspec/changes/add-registry-complete-load/rollout-plan.md`, "The registry
+precondition"):
+
+```sh
+I=$(systemctl show mjolnir -p InvocationID --value); echo "$I"    # not empty
+systemctl show mjolnir -p ExecMainStartTimestamp
+journalctl -u mjolnir _SYSTEMD_INVOCATION_ID="$I" -o short-iso | sed -n 1,2p
+journalctl -u mjolnir _SYSTEMD_INVOCATION_ID="$I" -o cat |
+  grep -cE 'Deploy[.]Registry (skipping|could not list)|Deploy[.]Registry: load incomplete'
+```
+
+The first journal line must be from the start of the invocation, or the count
+proves nothing. The count must be 0. A line from before a restart of the registry
+alone still counts. The plan also compares the files with the rows: every file
+decodes, the names in the files are all different and equal the names of the
+rows, and each file is named after its app (lower case, every character outside
+`a-z`, `0-9`, `_` and `-` replaced by `_`).
+
+### Domain edits
+
+A domain edit (`PUT` or `DELETE /api/apps/<app>/domain`) changes the app's row as
+it is at the write. Only the domain and `updated_at` change, so an edit that
+overlaps a deploy cannot put the old VM back into the row. The right to edit is
+checked again at the write.
+
+**404 `app_not_found`**: there is no such app, or the caller may not change it.
+It can mean that the app changed owner, also between the start of the request and
+the write. Nothing was changed.
+
+**500 `domain_set_failed` or `domain_remove_failed`**: the registry refused or
+failed the write, and nothing was changed. The body gives no reason. The journal
+does. When every edit of one app fails and the line says `row_identity`, the
+app's stored record failed its check:
+
+```
+Deploy.Registry row_identity for "<app>": <what was found>
+```
+
+| What was found | Cause | What to do |
+|---|---|---|
+| `the stored record: enoent` | The file is absent | Redeploy the app. That writes the file |
+| `the stored record: ` and another reason, such as `eacces`, `invalid json at <n>` or `invalid record` | The file cannot be read or decoded | Do not edit it. The next start would skip it: treat it as "load incomplete" |
+| `the stored record is of "<other>"` | Another app name is at that path. Two names that differ only in case or in replaced characters share one file (`mjolnir-08hs.30`) | Do not redeploy either app: a deploy overwrites the file. Take it to the owner |
+
+A request that ends without one of these answers, for example on a timeout, may
+still have been written. Read the app's domain before you repeat it.
 
 ## Gateway certificates
 
@@ -351,7 +547,8 @@ A veto is the last question before a stop. Its words:
 | `connect`, `deadline`, `peer`, `procs`, … | gave no answer that passed the checks; the word names the check (`lib/mjolnir/gateway/serving.ex`) |
 
 Nothing stops a kept VM later (`mjolnir-migo`). The deploy's output and the
-log name it. Check that no route or app uses it before `mj kill`.
+log name it. Check that no route or app uses it before `mj kill`. All reasons for
+a kept VM: "[What became of the previous VM](#what-became-of-the-previous-vm)".
 
 ### When it goes wrong
 

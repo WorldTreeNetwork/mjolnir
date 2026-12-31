@@ -109,6 +109,6 @@ Snapshot `gateway-restructure-test-vm-2026-12-30`, `--memory 8192`. No KVM there
 
 ## Afterwards
 
-- [ ] O1 `docs/runbooks/application-releases.md` and `CLAUDE.md`: the three results and their words; how a displaced VM is found afterwards (D12); that `route: "pending"` means an incomplete cutover; the settings of D5; the word `registry` beside `RL`'s entry on its line (third text, 2026-12-31).
+- [x] O1 `docs/runbooks/application-releases.md` and `CLAUDE.md`: the three results and their words; how a displaced VM is found afterwards (D12); that `route: "pending"` means an incomplete cutover; the settings of D5; the word `registry` beside `RL`'s entry on its line (third text, 2026-12-31).
 - [ ] O2 Beads: on `mjolnir-migo` the words a later retry would start from (D9, limit 2); on `mjolnir-k9rm` that it is the stated exception to D1 (D9, limit 1); on `mjolnir-08hs.8` that the counter of D6 stays when the `[[cert]]` editor goes; on `mjolnir-08hs.7` limit 3 of D9.
 - [ ] O3 At the fold, the sentences of the pending `gateway-serving-query` requirements that the spec delta names, and every inherited scenario that ends in a stop, as its last bullet says (fourth text, 2026-12-31; steer 21).

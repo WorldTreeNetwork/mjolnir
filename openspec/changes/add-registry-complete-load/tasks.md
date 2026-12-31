@@ -52,5 +52,5 @@ Snapshot `gateway-restructure-test-vm-2026-12-30`, `--memory 8192`. No KVM: a pr
 
 ## Afterwards
 
-- [ ] O1 `docs/runbooks/application-releases.md` and `CLAUDE.md`: the line `Deploy.Registry: load incomplete`, what it does to routed redeploys, the plan's base line check, and that repair is bead `mjolnir-08hs.33` (third text, 2026-12-31; steer 14).
+- [x] O1 `docs/runbooks/application-releases.md` and `CLAUDE.md`: the line `Deploy.Registry: load incomplete`, what it does to routed redeploys, the plan's base line check, and that repair is bead `mjolnir-08hs.33` (third text, 2026-12-31; steer 14).
 - [ ] O2 (Second text, 2026-12-31.) Beads: close on `mjolnir-08hs.31`; on `mjolnir-08hs.9` that the rule it relies on is live; on `mjolnir-08hs.28` which change built the comparison of `registry.ex` and which added to it; on `mjolnir-migo` that an incomplete load is one more reason for a kept VM; on `mjolnir-08hs.32` that this change does not reach the immediate stop.
