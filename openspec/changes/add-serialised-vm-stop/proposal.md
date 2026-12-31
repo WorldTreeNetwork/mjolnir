@@ -10,6 +10,8 @@
 
 > **Fifth text (2026-12-31): advise round 3 (send-back, six points) and steer 26 to 32 are written in; not yet reviewed again.** The contract is narrowed to four promises (design, "What this change promises"). The deploy classifies and writes the journal line; the guard is a keeper of the worker's lifetime. The rollout's rules are `../add-registry-complete-load/rollout-plan.md`. Amended places carry "(fifth text, 2026-12-31)". No fork is open; one reading is reported.
 
+> **Sixth text (2026-12-31): advise round 4 (send-back, five points) and steer 33 to 35 are written in; not yet reviewed again.** Nothing of this change ends a worker while its request can still be accepted, and the deploy has one cutoff. Amended places carry "(sixth text, 2026-12-31)".
+
 **Rigor:** architecture (deploy cutover, VM stop)
 **Capability:** serialised-vm-stop (new)
 **Node:** `mjolnir-08hs.9`
@@ -27,7 +29,7 @@ Besides these, the decision has no bound in time today (Fact 5), and a VM kept a
 
 ## What
 
-The stop stays where it is decided today, in the deploy and under the previous VM's lock; the route reconciler is not touched (design D1). The decision runs in one worker process. The deploy monitors it and classifies what it sees; a keeper process ends the worker at the deadline and when the deploy is gone (D3, D5; fifth text, 2026-12-31).
+The stop stays where it is decided today, in the deploy and under the previous VM's lock; the route reconciler is not touched (design D1). The decision runs in one worker process. The deploy monitors it and classifies what it sees; a keeper process ends the worker at the end, and nothing of this change ends it earlier (D3, D5; sixth text, 2026-12-31; steer 34).
 
 - (Third text, 2026-12-31.) A registry whose load was incomplete answers no count: that rule is `add-registry-complete-load`'s. Here the deploy says so, with the word `registry` (D2, D7). Sequence 1.
 - A stop request carries an expiry, and the VM refuses one it takes from its mailbox too late; it answers that it accepted before it begins to stop (D4). Sequence 4.
@@ -56,7 +58,6 @@ Checked in the code at `57d0f93d`. Paths are under `lib/mjolnir/`. The facts und
 - "`latest`, the path and marker that govern a delayed stop" (`add-gateway-serving-query` review 3, item 3). No stop is delayed behind another publication, so the question does not arise.
 - "A stop that the VM accepts and that expires is not worth a new message in every VM process" (the draft's rejection). Decided otherwise by steer 3.
 - (Second text, 2026-12-31.) "Past the send limit no stop is sent" (this change's first reviewed text). The bound is on the VM's acceptance (steer 10; design D5).
-- (Second text, 2026-12-31.) "The deploy watches the worker" (the same text). A guard does (steer 11; design D5).
 - (Fourth text, 2026-12-31.) "`vm.ex` and `deploy/runtime.ex` leave the comparison with `87eec25f`" (the second and third text). They stay, by permitted hunks (steer 17; design D8).
 - (Fifth text, 2026-12-31.) "A guard classifies, forwards and writes the journal" (the second to fourth text). The deploy does, and the contract promises four things only (steer 27, 28; design D5, D7).
 

@@ -1,6 +1,6 @@
 # serialised-vm-stop (delta)
 
-Second text after its review, 2026-12-31. The rules, their order, their numbers and their reasons are in [`design.md`](../../design.md); a requirement here names the decision it comes from and does not restate it. The requirement about a domain edit is in `add-domain-edit-on-current-row` (capability `app-domain-edit`). Third text, 2026-12-31 (steer 15): the requirement "A registry that did not load completely stops no routed previous VM" moved to `add-registry-complete-load` (capability `registry-complete-load`); one scenario here names the word for it. Fifth text, 2026-12-31 (advise round 3, steer 26 to 32): the delta promises the four things of design, "What this change promises", and a SHALL stands only where one of them needs it; what the earlier texts required of a guarding process, of the journal line and of the moment a deciding process ends is description in the design or is gone. Fourth text, 2026-12-31 (advise round 2, steer 19 to 22): the fold covers every inherited stop scenario; the death and lock scenarios are scoped; `stopped` carries no word; the deploy holds a bound itself; the decision line has one writer.
+Second text after its review, 2026-12-31. The rules, their order, their numbers and their reasons are in [`design.md`](../../design.md); a requirement here names the decision it comes from and does not restate it. The requirement about a domain edit is in `add-domain-edit-on-current-row` (capability `app-domain-edit`). Third text, 2026-12-31 (steer 15): the requirement "A registry that did not load completely stops no routed previous VM" moved to `add-registry-complete-load` (capability `registry-complete-load`); one scenario here names the word for it. Fifth text, 2026-12-31 (advise round 3, steer 26 to 32): the delta promises the four things of design, "What this change promises", and a SHALL stands only where one of them needs it; what the earlier texts required of a guarding process, of the journal line and of the moment a deciding process ends is description in the design or is gone. Fourth text, 2026-12-31 (advise round 2, steer 19 to 22): the fold covers every inherited stop scenario; the death and lock scenarios are scoped; `stopped` carries no word; the deploy holds a bound itself; the decision line has one writer. Sixth text, 2026-12-31 (advise round 4, steer 33 to 35): the lock is held while a request can be accepted; the deploy has one cutoff; the scenarios of loss are scoped to what the deploy observed by it.
 
 **Rebased at the fold.** Sentences of requirements that are still pending in other changes are changed by this one. They are edited where they then stand, not here. The requirement "A stop needs every condition the earlier controller needed" stands today in the delta of `remove-elixir-gateway-parser` (its line 21) and in the delta of `add-gateway-serving-query` (its line 343).
 
@@ -16,11 +16,11 @@ Second text after its review, 2026-12-31. The rules, their order, their numbers 
 ## ADDED Requirements
 
 ### Requirement: The stop of a previous VM is decided in one place and in one order
-For a routed deploy that displaced a distinct VM, the controller SHALL decide the stop of that VM in one process started for that decision, under that VM's lock, and SHALL evaluate the conditions in the order of design D3, on the inputs design D3 names: the VM the successful registry write displaced, the domain and port that write stored, and the body of the publication's own check. It SHALL take that VM's lock before it reads anything of the VM. It SHALL send a stop only when every one of them holds, and only to the one process whose state it read, which it SHALL NOT look up again for the send (fourth text, 2026-12-31). It SHALL send at most one stop request per decision, SHALL NOT send again after an uncertain result, and SHALL NOT use the stop that kills the hypervisor by id. (Fifth text, 2026-12-31: that no publication waits behind a decision is how design D1 builds it, and is no requirement.)
+For a routed deploy that displaced a distinct VM, the controller SHALL decide the stop of that VM in one process started for that decision, under that VM's lock, and SHALL evaluate the conditions in the order of design D3, on the inputs design D3 names: the VM the successful registry write displaced, the domain and port that write stored, and the body of the publication's own check. It SHALL take that VM's lock before it reads anything of the VM. It SHALL send a stop only when every one of them holds, and only to the one process whose state it read, which it SHALL NOT look up again for the send (fourth text, 2026-12-31). It SHALL send at most one stop request per decision, SHALL NOT send again after an uncertain result, and SHALL NOT use the stop that kills the hypervisor by id. Once it has sent, it SHALL hold that VM's lock until the VM has answered the request, the VM's process is seen to have ended, or the request's expiry has passed, and nothing of the decision SHALL end the deciding process before the end of design D5, which lies after every expiry (sixth text, 2026-12-31; steer 34; on the premise of design D1, C6). (Fifth text, 2026-12-31: that no publication waits behind a decision is how design D1 builds it, and is no requirement.)
 
 Each observation holds for the step of design D3 that made it: a change after that step is not seen by that decision (design D9, limit 7).
 
-Not covered, each with its owner in design D9: a VM that an operator adopts before the deploy that created it has committed; a render that gives another VM the previous VM's address by the allocator's fallback; a kept VM, which nothing stops later; a reload in flight when the publication was confirmed by inference; a file saved by someone outside the controller after the publication's check; the health of the new VM; an app without a routed domain.
+Not covered, each with its owner in design D9: a VM that an operator adopts before the deploy that created it has committed; a render that gives another VM the previous VM's address by the allocator's fallback; a deciding process killed from outside the decision between its send and the VM's answer (sixth text, 2026-12-31); a kept VM, which nothing stops later; a reload in flight when the publication was confirmed by inference; a file saved by someone outside the controller after the publication's check; the health of the new VM; an app without a routed domain.
 
 #### Scenario: A clean stop
 - GIVEN a redeploy that replaced VM A with VM B, confirmed, with nothing else changed
@@ -32,7 +32,13 @@ Not covered, each with its owner in design D9: a VM that an operator adopts befo
 - GIVEN the same redeploy, and one condition of design D3 that does not hold
 - WHEN the decision runs
 - THEN no stop is sent by this decision (fourth text, 2026-12-31: this said "and A runs", which a decision about a VM that is not running cannot promise)
-- AND the word is that of the first condition that failed, in the order of design D7
+- AND when the deciding process's report is observed by the deploy by the cutoff of design D5, the word is that of the first condition that failed, in the order of design D7 (sixth text, 2026-12-31)
+
+#### Scenario: An adoption waits while a request can be accepted
+- GIVEN (sixth text, 2026-12-31) a decision that has sent its request to a previous VM that has not yet taken it, and an adoption of that VM waiting for its lock
+- WHEN the expiry has not passed, whether or not the deploy still lives
+- THEN the adoption has not read the VM and has written no row
+- AND when the VM then accepts, the adoption fails
 
 #### Scenario: The previous VM is the one the write displaced
 - GIVEN a deploy that read the app's row naming VM X, and whose registry write then displaced VM A
@@ -80,17 +86,23 @@ A stop request of a decision SHALL carry an expiry. The VM SHALL act on it only 
 - THEN the VM accepts it
 
 ### Requirement: A decision is bounded, and the deploy returns
-No stop request of a decision SHALL be accepted by the VM later than the expiry of design D5, which lies within the bounds design D5 gives from the start of the decision and from its evidence. A decision that reads the clock at or after the decide limit, or on evidence older than the window of design D5, SHALL send nothing. No stalled lock, read or call SHALL extend the expiry. The deploy SHALL return from a decision no later than the bound of design D5, whatever became of the deciding process, and SHALL then report by the next requirement. (Fifth text, 2026-12-31; steer 27, 30: when the deciding process ends and when its lock is free are not promised; design D5 says what is scheduled.)
+No stop request of a decision SHALL be accepted by the VM later than the expiry of design D5, which lies within the bounds design D5 gives from the start of the decision and from its evidence. A decision that reads the clock at or after the decide limit, or on evidence older than the window of design D5, SHALL send nothing. No stalled lock, read or call SHALL extend the expiry. The deploy SHALL compute one cutoff at the start of a decision, SHALL make no wait that lasts beyond it, and SHALL return without a further wait once its clock reads the cutoff, whatever became of the deciding process; it SHALL then report by the next requirement (sixth text, 2026-12-31; steer 35: this said "no later than the bound", which a deploy that is scheduled late cannot keep). (Fifth text, 2026-12-31; steer 27, 30: when the deciding process ends and when its lock is free are not promised; design D5 says what is scheduled.)
 
 #### Scenario: The lock is held by someone else
-- GIVEN another process holds the previous VM's lock for longer than the bound
-- WHEN the bound passes
+- GIVEN another process holds the previous VM's lock for longer than the cutoff
+- WHEN the deploy's clock reads the cutoff
 - THEN the deploy returns, and nothing was sent
 
 #### Scenario: The decision is late
 - GIVEN a decision whose reads together take longer than the decide limit
 - WHEN it reads the clock for its send
-- THEN it sends nothing, and the previous VM is reported as kept
+- THEN it sends nothing
+- AND when its report is observed by the cutoff, the previous VM is reported as kept (sixth text, 2026-12-31)
+
+#### Scenario: The deploy comes late to its cleanup
+- GIVEN (sixth text, 2026-12-31) a deploy whose first reading of the clock after the end is close to the cutoff, or past it
+- WHEN it waits for the end of the deciding process
+- THEN that wait is no longer than what is left to the cutoff, and none is made at or after it
 
 #### Scenario: The release of the lock stalls
 - GIVEN a decision that has reported and whose release of the lock does not return
@@ -129,7 +141,7 @@ The controller SHALL count its edits of the base gateway configuration when they
 - THEN the previous VM is kept
 
 ### Requirement: A cutover that displaced a VM ends as stopped, kept or unknown, and the deployer is told which
-The cutover of a routed deploy that displaced a distinct VM SHALL end in exactly one of the three results of design D7, decided by the deploy from what it observed. A previous VM SHALL be reported as stopped only when it accepted the request and its process was then seen to end normally. It SHALL be reported as kept only when the deploy knows that no request of this decision was sent, or that the VM refused it. Every other case SHALL be unknown. A result other than stopped SHALL name the previous VM with the fields and the sentence of design D7 and one word from its closed list, that of the first check that was reached and failed; stopped carries none. The sentence SHALL say that the route is not confirmed only when it is not. A deploy that displaced no distinct VM SHALL report as the earlier controller does. (Fifth text, 2026-12-31; steer 27 to 29: the journal line is the deploy's, is best effort and is no requirement.)
+The cutover of a routed deploy that displaced a distinct VM SHALL end in exactly one of the three results of design D7, decided by the deploy from what it observed. A previous VM SHALL be reported as stopped only when it accepted the request and its process was then seen to end normally. It SHALL be reported as kept only when the deploy knows that no request of this decision was sent, or that the VM refused it. Every other case SHALL be unknown. A result other than stopped SHALL name the previous VM with the fields and the sentence of design D7 and one word from its closed list, that of the row of design D7's tables that won; stopped carries none. The deploy classifies by what it has observed by the cutoff of design D5: a report or an end of the deciding process that it has not observed by then counts for nothing, and table T3 of design D7 gives the result. Every scenario below that names a word of the deciding process is for a report observed by then (sixth text, 2026-12-31; steer 35). The sentence SHALL say that the route is not confirmed only when it is not. A deploy that displaced no distinct VM SHALL report as the earlier controller does. (Fifth text, 2026-12-31; steer 27 to 29: the journal line is the deploy's, is best effort and is no requirement.)
 
 #### Scenario: Stopped
 - GIVEN a previous VM that accepts the request and whose process is then seen to end normally
@@ -172,17 +184,22 @@ The cutover of a routed deploy that displaced a distinct VM SHALL end in exactly
 - THEN the result is unknown, with the word of that observation, and the sentence says a stop may have been sent and was not seen to end cleanly
 
 #### Scenario: The deciding process ends without a report
-- GIVEN (fifth text, 2026-12-31) a deciding process that ends without a valid report
+- GIVEN (sixth text, 2026-12-31) a deciding process that ends without a valid report, and whose end the deploy observes by the cutoff
 - WHEN it had not announced a send
-- THEN the result is kept
+- THEN the result is kept, with a word of table T3 and not that of any check it had failed
 - AND when it had announced one, the result is unknown, whatever the previous VM then does
+
+#### Scenario: Neither a report nor the end is observed
+- GIVEN (sixth text, 2026-12-31) a deciding process of which the deploy has observed neither a valid report nor the end by the cutoff
+- WHEN the deploy classifies
+- THEN the result is unknown with the word `unproven`, whatever that process had done
 
 #### Scenario: Two failures at once
 - GIVEN a decision that reads its clock after the decide limit, on evidence older than the window
-- WHEN the deploy reports
+- WHEN its report is observed by the cutoff (sixth text, 2026-12-31)
 - THEN the word is `deadline`
 
 #### Scenario: A report and the end of the deciding process together
 - GIVEN a deciding process that reports its result and ends at once
-- WHEN the deploy classifies
+- WHEN the deploy observes that end by the cutoff (sixth text, 2026-12-31: the report then lies before it)
 - THEN the result is the one reported
