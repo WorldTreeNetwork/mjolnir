@@ -6,6 +6,8 @@
 
 > **Third text (2026-12-31), after advise round 2 (send-back, five points, all in the rollout and the recovery) and steer 14 to 20; not yet reviewed again.** The rule is confirmed and unchanged. The rollout of design D6 is rewritten; the operator's repair procedure left this contract for bead `mjolnir-08hs.33`. No fork is open.
 
+> **Fourth text (2026-12-31), after advise round 3 and steer 21 and 22; not yet reviewed again.** The rollout left the contract for [`rollout-plan.md`](rollout-plan.md), which is advised and accepted by itself and serves three changes. The rule, its tests and the spec delta are unchanged. No fork is open.
+
 **Rigor:** architecture (deploy cutover, VM stop)
 **Capability:** registry-complete-load (new)
 **Node:** `mjolnir-08hs.31`
@@ -37,7 +39,7 @@ Checked in the code of `0bf37fbb`. Paths are under `lib/mjolnir/`. Advise round 
 - Code: `lib/mjolnir/deploy/registry.ex`.
 - Tests: `test/mjolnir/gateway/veto_test.exs` compares `deploy/registry.ex` with `87eec25f` outside this change's hunks (design D3); new tests of the rule (design D4).
 - Not edited: `lib/mjolnir/deploy/runtime.ex`, `vm.ex`, `deploy/vm_lock.ex`, `api/domains.ex`, the router, the gateway, the deploy scripts.
-- Depends on: the controller half of `remove-elixir-gateway-parser` being deployed and recorded (design D6). On no code of `add-domain-edit-on-current-row`; the two meet in one test file and on one line of `init/1` (design D3).
+- Depends on: the controller half of `remove-elixir-gateway-parser` being deployed and recorded (`rollout-plan.md`, "Order"). On no code of `add-domain-edit-on-current-row`; the two meet in one test file and on one line of `init/1` (design D3).
 - Relied on by: `add-serialised-vm-stop`, whose argument about later publications needs a registry that loaded completely, and which gives the kept VM its word and its sentence.
 
 ## User journey & surfaces
@@ -48,5 +50,5 @@ No new UI because nothing is added to what a deployer reads. On a host where eve
 
 - The word and the sentence for a VM kept for this reason, and everything else about the stop decision (`add-serialised-vm-stop`).
 - (Second text, 2026-12-31.) The immediate stop of a deploy without a stored domain or with routes disabled (bead `mjolnir-08hs.32`); a kept VM that nothing stops later (`mjolnir-migo`); what a complete load does not detect (design D2).
-- Repairing a registry, during a rollout or at any other time (steer 10, 14; design D6; bead `mjolnir-08hs.33`).
+- Repairing a registry, during a rollout or at any other time (steer 10, 14; `rollout-plan.md`, "A finding"; bead `mjolnir-08hs.33`).
 - A guard in the activation against a restart under a sticky state of the certificate store (`mjolnir-08hs.24`).

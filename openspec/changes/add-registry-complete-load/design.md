@@ -4,6 +4,8 @@ Second text of this change, 2026-12-31, after advise round 1 (`reviews/2026-12-3
 
 Third text, 2026-12-31, after advise round 2 (`reviews/2026-12-31-advise-2.md`, send-back, five points, four of them repeats, all in the rollout and the recovery) and steer 14 to 20. The review confirmed the rule, and D1 to D5 are as they were, but for one boundary in D1 that the review asked to be carried into the journal line and the spec. D6's rollout is rewritten and shorter; the operator's repair procedure left D7 for bead `mjolnir-08hs.33` (steer 14). Places amended carry "(third text, 2026-12-31)"; the last section answers the review.
 
+Fourth text, 2026-12-31, after advise round 3 (`reviews/2026-12-31-advise-3.md`, send-back, four points, all in the rollout) and steer 21 and 22. D6 moved to [`rollout-plan.md`](rollout-plan.md), which is advised by itself and answers round 3 there. D1 to D5 and D7 are as they were.
+
 The change was split out of `add-serialised-vm-stop` (node `mjolnir-08hs.9`) by point 15 of that change's `steer.md`, and is node `mjolnir-08hs.31`. There it was: the rule in D1, condition R13 of D8, commit 0 of D10, tasks B0, TB10 and RH10, and a precondition in D12, all of its second text (commit `9cf0042f`).
 
 **Steer n** is point n of [`steer.md`](steer.md) of this directory (second text, 2026-12-31: the first text was written before it existed and cited other changes' steers). Every rule is stated here once (steer 4); [`proposal.md`](proposal.md), [`tasks.md`](tasks.md) and the [spec delta](specs/registry-complete-load/spec.md) cite decisions by number.
@@ -92,51 +94,9 @@ Mutants that must be caught:
 
 One commit is expected: the rule in `deploy/registry.ex`, the comparison of D3, and the tests of D4 with their mutants shown. *Breaks:* the entry `lib/mjolnir/deploy/registry.ex` of `veto_test.exs:22–27`, which D3 replaces. Nothing else is expected to break.
 
-## D6. Rehearsal, rollout and the way back
+## D6. The rollout is a plan of its own
 
-**Nothing on disk changes shape.** Whether the load was complete lives in memory, and this change writes no row. So the way back is the controller release that was live before.
-
-**Order** (steer 1). This change's controller deploy comes after A3 of `RP` is done and recorded (`../remove-elixir-gateway-parser/rollout.md`, A2; its `tasks.md`, A3), and never stands in for it. It may share one controller deploy with another accepted and tested change. `ST` comes after this change and `DE`.
-
-**The certificate-store precondition** (steer 5). An activation restarts the controller, and when its verification fails it restarts it once more, with the previous release; nothing between the two looks at the certificate requests (`scripts/cutover-release.sh:6`; `scripts/release_control.py:294–309`). The guard for that is bead `mjolnir-08hs.24`, and this change does not build it. The rollout has a precondition in its place:
-
-- `CertRequests.status/0` gives the value `dormant` and `claimed: []`; `MJOLNIR_CERT_STORE_NAMES` is unset or empty in `/etc/mjolnir/env`; and `/etc/mjolnir/cert-requests.json` does not exist.
-- It is read at entry, and a second time before the controller restarts (below). From the first read to the end of the rollout nobody changes the allow-list or the requests path.
-- **The second read** (third text, 2026-12-31; steer 18; round 2 point 1). `scripts/deploy.sh` goes from its build straight to the activation (`deploy.sh:107–114`), and it is the local driver that issues the activation. As soon as the remote build unit `mjolnir-build-<release>` runs, the local driver is stopped with `SIGSTOP`. The remote build goes on, and no activation can be issued. The status is then read under a time limit of thirty seconds, because `CertRequests.status/0` has none of its own (`gateway/cert_requests.ex:521`). On a pass within the limit the driver is continued. On anything else, a failed check, a status that cannot be read or the limit, the driver is killed while it is still stopped, and no activation was issued. An operator who cannot stop the driver while the build runs does not start the deploy.
-- **A retained release has no build** (steer 18): for the way back, and for any plain restart, the read is made under the same limit immediately before the command that restarts.
-- When a name is on the allow-list, or the file exists, this change is not deployed until `mjolnir-08hs.24` has landed. When the status cannot be read, zero claims are not inferred and the deploy does not start.
-
-In that state neither sticky reason of the certificate store can arise during the deploy: `unreadable` needs a damaged file at the requests path, and `lost` needs a published real claim (the store's design, lines 409–412 and 458), and a `dormant` controller writes no file and admits no request (line 266). A precondition that fails is not one of those two states diagnosed: any failed check stops the step, and a status that cannot be read diagnoses no damage by itself. The runbook's branch for a status that finds no process says what to read next (`docs/runbooks/application-releases.md:846–865`). Under `unreadable` or `lost` there is no restart, no deploy and no rollback, and "Withdraw by hand" of the runbook comes first (its lines 17–31 and 864–882).
-
-**The registry precondition** (third text, 2026-12-31; steer 10, 15, 17; round 2 point 4 and should-change 2). Four things are recorded of the running controller, each apart, because the last step of a search that finds nothing looks the same as a search that did not run:
-
-1. the invocation id, `systemctl show mjolnir -p InvocationID --value`, which is not empty;
-2. that the journal of that invocation was read without error, and that its earliest line is from the invocation's start (against `ExecMainStartTimestamp` of the unit);
-3. the number of its lines that match `Deploy[.]Registry (skipping|could not list)|Deploy[.]Registry: load incomplete`, which is zero. A restart of the registry alone shares the invocation, so a line from before such a restart counts;
-4. **files against rows.** Each file of the registry directory whose name ends in `.json` has exactly one live row, of the app the file names, and each live row has its file. A clean journal does not show this on a controller without this change, which takes a listing's "does not exist" for an empty directory and says nothing (`deploy/registry.ex:390–391`).
-
-The selection is `journalctl -u mjolnir -o cat _SYSTEMD_INVOCATION_ID=<id>`. The four together are **the base line check**.
-
-**A finding** (steer 15) is: a matching line; an empty id, a failed read, or a journal that does not reach the invocation's start; or a mismatch of files and rows. With a finding at R0 this change is not deployed and the rollout ends with production as it was. Before the hold ends there, the finding is reported to the owner with the files concerned and the VMs their records name. That report is the hand-over: the controller then running behaves as `main` does today. **The rollout repairs no registry**, and no step of it moves, deletes, restores or edits a registry file. Repair is bead `mjolnir-08hs.33`, on an occasion of its own, and the rollout begins again at R0 after it.
-
-**The hold** (third text, 2026-12-31; steer 11, 13, 16; round 2 point 3). While it stands nobody makes a registry write: no deploy, no domain edit, no adoption, no deletion of an app. The one exception is the test redeploy of R3. Nothing enforces it: it is the operator's rule. It stands from R0 until one of the ends the table below names, through the activation and through the automatic return that a failed activation makes (`release_control.py:294–309`), and again from the decision to roll back until that rollback's checks pass.
-
-**The base line** (steer 20; round 2 point 5) is the rows of the registry, as the running controller lists them, and what every public host serves. It is recorded at R0. Under one continuous hold it changes only by what R3 actually wrote: the test app's row as it then is, with its VM, its URL and its backend. When the hold has ended and is taken again for a rollback, the base line check is made and a new base line recorded first, and the rollback is compared with that one.
-
-**After the deploy** (third text, 2026-12-31; steer 19; round 2 point 2). Two things are read before anything else: what the activation unit `mjolnir-release-<release>` reported, and which release is active. Then one row applies.
-
-| Case | How it is known | What follows |
-|---|---|---|
-| Verified candidate | the activation reports its verification passed, and the active release is the candidate | R2. When R2 passes: R3, its checks, and the hold ends. When R2 finds a registry finding: the candidate stays, because it keeps where the earlier release would stop; no R3 and no rollback; the hold stays and the finding goes to the owner. This holds also when something else fails beside it. When R2 fails without a registry finding: R4. |
-| Automatic return, clean | the activation reports a failed verification and its return, the active release is the one of R0, and under the hold the base line check passes and rows and routes equal the base line | No R3: a stop there would be the earlier code's. The rollout has failed, and the hold ends. |
-| Automatic return, registry finding | as above, and the base line check has a finding | No R3. The hold stays, and the finding goes to the owner with the files and the VMs. |
-| Uncertain | the report is missing or contradicts the active release; the active release is neither of the two; or a check cannot be read | No R3 and no further restart. The hold stays, and the matter goes to the owner. |
-
-(The second text's "No return to the old controller with a known registry fault" is the first row; its exception "or for a fault that is not the registry's" is gone.)
-
-**Deploy command.** `MJOLNIR_CALL_ARTIFACT=/var/lib/mjolnir/call-artifacts/<build_id> MJOLNIR_CALL_ARTIFACT_SHA256=<sha256> MJOLNIR_REQUIRE_CALL_PAGE=1 ./scripts/deploy.sh root@45.76.77.97 --app-only`, with build and digest from `clients/call-crypto/logs/artifacts/`. The call page is enabled on production, and a controller release without the page artifact refuses to start. The gateway is not deployed by this change. The campaign's test VM is killed before the deploy (`mjolnir-08hs.20`).
-
-**The rehearsal** runs in the campaign's test VM, which has no KVM. A previous VM there is a stand-in process, and a deploy is `Mjolnir.Deploy.Runtime.start/4` called in the running release with `spawn`, `get_ticket` and `exec` replaced, as `../remove-elixir-gateway-parser/rehearsal.md:56` records. A stand-in is a process of the node: a restart of the controller ends it, and it is started and registered again before the next line that needs it. A restart of the registry process alone ends no stand-in (second text, 2026-12-31). The lines are in the tasks.
+(Fourth text, 2026-12-31; steer 21.) What stood here, the two preconditions, the hold, the second certificate read, the deploy command, what follows the deploy and the way back, is [`rollout-plan.md`](rollout-plan.md), which serves this change, `DE` and `ST` and is advised and accepted by itself. This change may be built when this contract is accepted; nothing is deployed before the plan is accepted too. This change's own part of a rollout is its test step, a routed redeploy of the owner's test app, in task R3. The way back is the controller release that was live before, because whether a load was complete lives in memory and this change writes no row. Where an earlier answer below cites a part of D6, the plan's section of that name is meant.
 
 ## D7. What a deployer and the journal show when a file stays unreadable
 
@@ -153,13 +113,10 @@ On production, with this change live and one registry file that no start can loa
 Read from the code and the reviews, not run. No suite, build or host was used for this text.
 
 - Whether production has a registry file that is skipped at a start. The rollout reads the journal (R0); this text did not.
+- (Fourth text, 2026-12-31.) What was unverified of the rollout is listed in the plan.
 - That the hunks can each be placed by their surrounding lines in `87eec25f`'s file is the review's finding (its note on D3), not tried here. That the shared line of `init/1` takes both changes' hunks one after the other was not tried.
 - That a directory named `x.json` gives a read error under root on the Linux gate is the expected behaviour of `File.read/1`, not run.
 - That each mutant of D4 can be caught is the review's finding for the first text's lists; the mutants the second text adds were not tried. A mutant that no observation catches is reported, not dropped.
-- (Second text, 2026-12-31.) That `_SYSTEMD_INVOCATION_ID` with `systemctl show -p InvocationID` selects exactly the lines of the present run of `mjolnir.service` on that host is how journald is documented, not tried there.
-- (Third text, 2026-12-31.) That a local driver stopped with `SIGSTOP` issues no activation while its running `ssh` child goes on carrying the build was read from `scripts/deploy.sh:107–114`, where the activation is a later command of the same script; it was not tried. Nor was what a driver killed in that state leaves on the host, or that `ExecMainStartTimestamp` and the earliest journal line of an invocation can be compared as D6 says.
-- (Third text, 2026-12-31.) How the activation unit words a passed verification and a return was not read out of a run; D6 names what is read, and the tasks record the lines seen.
-- The exact command of the runbook's controller rollback is cited, not restated.
 
 ## Answers to advise round 1
 
