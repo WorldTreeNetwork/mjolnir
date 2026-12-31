@@ -15,6 +15,7 @@ defmodule Mjolnir.API.DomainEditTest do
   alias Mjolnir.Deploy.Registry
   alias Mjolnir.Gateway.RouteReconciler
   alias Mjolnir.Test.GatewayCutover, as: Cutover
+  alias Mjolnir.Test.GatewaySim
   alias Mjolnir.Test.OldCertPath
 
   @domain "app.example.com"
@@ -61,6 +62,15 @@ defmodule Mjolnir.API.DomainEditTest do
   defp path(app) do
     slug = app |> String.downcase() |> String.replace(~r/[^a-z0-9_-]/, "_")
     Path.join(Application.fetch_env!(:mjolnir, :deploy_state_dir), slug <> ".json")
+  end
+
+  # The stored record, and the one that a row is stored as.
+  defp stored(app), do: app |> path() |> File.read!() |> Jason.decode!()
+
+  defp record(row) do
+    for {key, value} <- Map.from_struct(row), key != :displacement, into: %{} do
+      {Atom.to_string(key), value}
+    end
   end
 
   defp count(vm) do
@@ -204,6 +214,7 @@ defmodule Mjolnir.API.DomainEditTest do
 
           now = row("app")
           assert now == %{deployed | custom_domain: unquote(domain), updated_at: now.updated_at}
+          assert stored("app") == record(now)
           assert count(ctx.a) == count_of_a
           assert count(ctx.b) == 2
           refute Process.alive?(ctx.vm_a)
@@ -411,6 +422,46 @@ defmodule Mjolnir.API.DomainEditTest do
     end
   end
 
+  describe "the arguments" do
+    @actor %{user_id: "localhost"}
+
+    test "a set for an app that is no string has no effect" do
+      for app <- [:app, nil, 1] do
+        assert_raise FunctionClauseError, fn ->
+          Domains.set_domain(app, @next, actor: @actor, ops: told())
+        end
+      end
+
+      assert calls() == []
+    end
+
+    test "a set of a name that is no string has no effect" do
+      for fqdn <- [nil, :app, 1] do
+        assert_raise FunctionClauseError, fn ->
+          Domains.set_domain("app", fqdn, actor: @actor, ops: told())
+        end
+      end
+
+      assert calls() == []
+    end
+
+    test "a removal for an app that is no string has no effect" do
+      for app <- [:app, nil, 1] do
+        assert_raise FunctionClauseError, fn ->
+          Domains.remove_domain(app, actor: @actor, ops: told())
+        end
+      end
+
+      assert calls() == []
+    end
+
+    test "the option wins over the map of the process [D5]" do
+      Process.put(:mjolnir_domain_ops, told(%{registry_get: {:error, :not_found}}))
+      assert {:ok, _} = set(@next, told())
+      assert Domains.remove_domain("app", actor: @actor) == {:error, :not_found}
+    end
+  end
+
   describe "the refusals before the write [TA5]" do
     test "a name that is no canonical host is refused before anything is read [N3]" do
       for name <- ["NOT A HOST", "App.example.com", "app.example.com.", ""] do
@@ -419,33 +470,43 @@ defmodule Mjolnir.API.DomainEditTest do
       end
     end
 
-    test "the reserved hosts and the apexes come from one check [N4]" do
+    # What the first check says; a second one sees another configuration.
+    defp checked do
       test = self()
-      # A second check would see another configuration.
       {:ok, seen} = Agent.start_link(fn -> 0 end)
+      route = %{"fqdn" => "taken.example.com", "backend" => "10.0.0.50:80"}
 
       runner = fn ["config", "check" | _] ->
-        n = Agent.get_and_update(seen, &{&1, &1 + 1})
+        first? = Agent.get_and_update(seen, &{&1 == 0, &1 + 1})
         send(test, :checked)
-        apex = Enum.at(["example.com", "nowhere.dev"], n, "nowhere.dev")
 
         body = %{
           "version" => 1,
           "digest" => String.duplicate("ab", 32),
-          "apexes" => [%{"suffix" => apex}],
-          "hosts" => [],
+          "apexes" => [%{"suffix" => if(first?, do: "example.com", else: "nowhere.dev")}],
+          "hosts" =>
+            if(first?, do: [GatewaySim.host(Map.put(route, "source", "gateway.toml"))], else: []),
           "names" => []
         }
 
         {:ok, Jason.encode!(body), "", 0}
       end
 
-      ops =
-        told()
-        |> Map.drop([:apexes, :reserved_hosts])
-        |> Map.put(:check_opts, runner: runner, routes_enabled: true)
+      told()
+      |> Map.drop([:apexes, :reserved_hosts])
+      |> Map.put(:check_opts, runner: runner, routes_enabled: true)
+    end
 
-      assert {:ok, _} = set(@next, ops)
+    test "the reserved hosts and the apexes come from one check [N4]" do
+      assert {:ok, _} = set(@next, checked())
+      assert calls() == [:registry_get, :registry_set_domain, :reconcile]
+      assert_received :checked
+      refute_received :checked
+    end
+
+    test "a host that the check reserves is refused before the app is looked for [N4, N6]" do
+      assert set("taken.example.com", checked()) == {:error, :host_reserved}
+      assert calls() == []
       assert_received :checked
       refute_received :checked
     end

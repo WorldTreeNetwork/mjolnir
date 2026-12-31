@@ -227,8 +227,9 @@ defmodule Mjolnir.Deploy.RegistrySetDomainTest do
       assert {[{"app.json", _}], _, [1]} = before
 
       for {domain, action} <- @edits do
-        assert {:error, reason} = Registry.set_domain(name, "app", domain, action, @alice)
-        refute reason in [:not_found, :row_identity]
+        assert Registry.set_domain(name, "app", domain, action, @alice) ==
+                 {:error, {:error, :exdev}}
+
         assert_received {:rename, _, _, %{"app" => ^old}}
         assert state(name, dir, [@vm]) == before
       end
@@ -352,6 +353,8 @@ defmodule Mjolnir.Deploy.RegistrySetDomainTest do
             {"app", nil},
             {"app", %{}},
             {"app", %{user_id: nil}},
+            {"app", %{user_id: 1}},
+            {"app", %{user_id: <<255>>}},
             {"unowned", @alice},
             {"unowned", %{user_id: nil}},
             {"sites", %{user_id: sites}}
@@ -377,6 +380,7 @@ defmodule Mjolnir.Deploy.RegistrySetDomainTest do
             {@domain, :deploy},
             {nil, :set_domain},
             {"", :set_domain},
+            {5, :set_domain},
             {@domain, :remove_domain},
             {"", :remove_domain}
           ],
@@ -385,6 +389,40 @@ defmodule Mjolnir.Deploy.RegistrySetDomainTest do
           Registry.set_domain(name, "app", domain, action, actor)
         end)
       end
+    end
+  end
+
+  describe "the arguments" do
+    # JSON cannot hold it, and an exception in the writer would end the registry.
+    test "a domain that is no text is refused, and the registry lives on", %{dir: dir} do
+      name = start!(dir)
+      seed!(name, "app")
+
+      for domain <- [<<255>>, "app" <> <<0xC3>> <> ".example.com"],
+          actor <- [@alice, @operator, @bob] do
+        refused!(name, dir, [@vm], {:error, :invalid_edit}, fn ->
+          Registry.set_domain(name, "app", domain, :set_domain, actor)
+        end)
+      end
+    end
+
+    test "a name that is no string does not reach the registry", %{dir: dir} do
+      name = start!(dir)
+      seed!(name, "app")
+      before = state(name, dir, [@vm])
+
+      for {domain, action} <- @edits, app <- [:app, nil, 1] do
+        {_, steps} =
+          traced(name, fn ->
+            assert_raise FunctionClauseError, fn ->
+              Registry.set_domain(name, app, domain, action, @operator)
+            end
+          end)
+
+        assert steps == []
+      end
+
+      assert state(name, dir, [@vm]) == before
     end
   end
 

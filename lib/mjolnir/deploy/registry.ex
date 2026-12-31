@@ -120,8 +120,8 @@ defmodule Mjolnir.Deploy.Registry do
   `{:error, :not_found}` is a missing row and an actor whom `Mjolnir.Policy.App`
   refuses. `{:error, :row_identity}`: the stored record that would be replaced
   is absent, not readable, or another app's. `{:error, :invalid_edit}`: the
-  action and the domain are not one of the two pairs above. After an error of
-  this function nothing was changed.
+  action and the domain are not one of the two pairs above, or the domain is no
+  valid UTF-8. After an error of this function nothing was changed.
   """
   @spec set_domain(GenServer.server(), String.t(), String.t() | nil, atom(), map() | nil) ::
           {:ok, Entry.t()} | {:error, term()}
@@ -194,7 +194,9 @@ defmodule Mjolnir.Deploy.Registry do
              (action == :remove_domain and is_nil(domain)) do
     %{dir: dir, table: table, rename: rename} = state
 
-    with {:row, %Entry{} = current} <- {:row, lookup(table, app_name)},
+    # A domain that JSON cannot hold would end the registry at the writer.
+    with {:text, true} <- {:text, is_nil(domain) or String.valid?(domain)},
+         {:row, %Entry{} = current} <- {:row, lookup(table, app_name)},
          {:policy, :ok} <- {:policy, Mjolnir.Policy.App.authorize(action, actor, current)},
          {:record, {:ok, %Entry{app_name: ^app_name}}} <- {:record, read_record(dir, app_name)},
          entry = %{current | custom_domain: domain, updated_at: System.os_time(:second)},
@@ -202,6 +204,9 @@ defmodule Mjolnir.Deploy.Registry do
       :ets.insert(table, {app_name, entry})
       {:reply, {:ok, entry}, bump(state, entry.service_vm_id)}
     else
+      {:text, false} ->
+        {:reply, {:error, :invalid_edit}, state}
+
       {:row, nil} ->
         {:reply, {:error, :not_found}, state}
 
