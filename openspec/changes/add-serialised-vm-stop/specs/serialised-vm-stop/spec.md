@@ -86,7 +86,7 @@ A stop request of a decision SHALL carry an expiry. The VM SHALL act on it only 
 - THEN the VM accepts it
 
 ### Requirement: A decision is bounded, and the deploy returns
-No stop request of a decision SHALL be accepted by the VM later than the expiry of design D5, which lies within the bounds design D5 gives from the start of the decision and from its evidence. A decision that reads the clock at or after the decide limit, or on evidence older than the window of design D5, SHALL send nothing. No stalled lock, read or call SHALL extend the expiry. The deploy SHALL arm one wake-up for the cutoff at the start of a decision, SHALL match it in every wait of the decision, and SHALL return when it handles it, if not before, whatever became of the deciding process; it SHALL then report by the next requirement. No clock time of the return is promised (seventh text, 2026-12-31; steer 39). (Fifth text, 2026-12-31; steer 27, 30: when the deciding process ends and when its lock is free are not promised; design D5 says what is scheduled.)
+No stop request of a decision SHALL be accepted by the VM later than the expiry of design D5, which lies within the bounds design D5 gives from the start of the decision and from its evidence. A decision that reads the clock at or after the decide limit, or on evidence older than the window of design D5, SHALL send nothing. No stalled lock, read or call SHALL extend the expiry. The deploy SHALL arm one wake-up for the cutoff at the start of a decision, SHALL match it in every wait of the decision, and SHALL return when it handles it, if not before, whatever became of the deciding process; it SHALL then report by the next requirement. No clock time of the return is promised (seventh text, 2026-12-31; steer 39). It SHALL NOT wait for its journal line to be written (eighth text, 2026-12-31; steer 43). (Fifth text, 2026-12-31; steer 27, 30: when the deciding process ends and when its lock is free are not promised; design D5 says what is scheduled.)
 
 #### Scenario: The lock is held by someone else
 - GIVEN another process holds the previous VM's lock for longer than the cutoff
@@ -100,10 +100,10 @@ No stop request of a decision SHALL be accepted by the VM later than the expiry 
 - AND when its report is observed by the cutoff, the previous VM is reported as kept (sixth text, 2026-12-31)
 
 #### Scenario: The deploy runs late
-- GIVEN (seventh text, 2026-12-31) a deploy that does not run from before the cutoff until after it
+- GIVEN (eighth text, 2026-12-31) a deploy that does not run from before the cutoff until its wake-up lies in its mailbox
 - WHEN it runs again
 - THEN it returns without a further wait
-- AND a valid report that reached it in between is counted
+- AND a valid report that reached it after the wake-up and before it ran is counted
 
 #### Scenario: The release of the lock stalls
 - GIVEN a decision that has reported and whose release of the lock does not return
