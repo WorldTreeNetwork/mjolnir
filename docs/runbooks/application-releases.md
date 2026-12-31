@@ -110,7 +110,7 @@ updated. `--app-only` provides the isolated controller maintenance path.
 
 Live since 2026-12-31: the registry load and the domain edit with `a39be848`
 (14:42 UTC), the stop of the previous VM with `4b91a66f` (14:49 UTC). Record:
-`openspec/changes/add-registry-complete-load/rollout.md`. It also has the first
+`openspec/changes/archive/2026-12-31-add-registry-complete-load/rollout.md`. It also has the first
 redeploys and the first domain edit, made the same day on `5c6b8b58`.
 
 "Routed" below means an app with a stored custom domain, on a controller with
@@ -250,7 +250,7 @@ deploy. Note the lines and the files they name, and take them to the owner. The
 repair procedure is not written yet (`mjolnir-08hs.33`).
 
 Check this before and after a controller deploy (the base line check of
-`openspec/changes/add-registry-complete-load/rollout-plan.md`, "The registry
+`openspec/changes/archive/2026-12-31-add-registry-complete-load/rollout-plan.md`, "The registry
 precondition"):
 
 ```sh

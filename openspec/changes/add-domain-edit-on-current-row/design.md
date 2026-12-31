@@ -4,7 +4,7 @@ Second text of this change, 2026-12-31, after advise round 1 (`reviews/2026-12-3
 
 Third text, 2026-12-31, after advise round 2 (`reviews/2026-12-31-advise-2.md`, send-back, seven points) and steer 10 to 13. A small amendment: only what the seven points and the three should-change items need was changed. `lib/`, `test/` and `scripts/` are still those of `0bf37fbb`. Places amended now carry "(third text, 2026-12-31)"; the section at the end answers round 2.
 
-Fourth text, 2026-12-31, after advise round 3 (`reviews/2026-12-31-advise-3.md`, send-back, three points and three should-change items, no repeat) and point 2 of `../add-registry-complete-load/steer.md`. Seven edits, each marked "(fourth text, 2026-12-31)"; nothing else was re-worded. `RL` is [`add-registry-complete-load`](../add-registry-complete-load/design.md).
+Fourth text, 2026-12-31, after advise round 3 (`reviews/2026-12-31-advise-3.md`, send-back, three points and three should-change items, no repeat) and point 2 of `../archive/2026-12-31-add-registry-complete-load/steer.md`. Seven edits, each marked "(fourth text, 2026-12-31)"; nothing else was re-worded. `RL` is [`add-registry-complete-load`](../archive/2026-12-31-add-registry-complete-load/design.md).
 
 Fifth text, 2026-12-31, after advise round 4 (`reviews/2026-12-31-advise-4.md`, send-back, two points, both on R11) and steer 14 and 15. Steer 14 supersedes steer 2 for `deploy/registry.ex`: the file stays compared with `87eec25f` by permitted hunks, and the conditions R1 to R14 are divided into those whose mutants bind and those the comparison holds (D3). Places amended now carry "(fifth text, 2026-12-31)"; the last section answers round 4. One fork is reported with this text (D3, hunk P4).
 
@@ -270,7 +270,7 @@ A rule that guards a registry write has a test that fails when the rule is broke
 
 *(Seventh text, 2026-12-31; steer 17: rewritten. The earlier texts stated the certificate-store precondition, the second read and the checks of a rollback here; round 6 found two of them behind what `RL` had since decided.)*
 
-**The rules of the rollout are the plan's.** "The plan" below is [`../add-registry-complete-load/rollout-plan.md`](../add-registry-complete-load/rollout-plan.md), in the text accepted there (steer 17; steer 21 of that directory moved them out of that change's D6, which this paragraph named before). Nothing is deployed before the plan is accepted. This rollout takes from it, by reference and without restating:
+**The rules of the rollout are the plan's.** "The plan" below is [`../archive/2026-12-31-add-registry-complete-load/rollout-plan.md`](../archive/2026-12-31-add-registry-complete-load/rollout-plan.md), in the text accepted there (steer 17; steer 21 of that directory moved them out of that change's D6, which this paragraph named before). Nothing is deployed before the plan is accepted. This rollout takes from it, by reference and without restating:
 
 - the certificate-store precondition, with its second read made while the deploy driver is stopped and under a time limit, and the read before a restart that has no build;
 - the registry precondition, that is the base line check, and what a finding does;
@@ -400,11 +400,11 @@ The note on stale output is in D1. The notes on N5 and N9 are in D3. The other n
 
 - *The wrapper's head: taken.* D3, hunk P4: `_ = app_name`, and today's body reused as it stands.
 - *TA4's invalid record: taken.* Valid JSON with the exact name and a string where the time of update belongs; D3's list for R12 has the mutant it tells apart.
-- *The other change's order instructions: already corrected.* The review read `../add-registry-complete-load/design.md` at `3b4a5d6c`. Its second text (`fa989d9f`) replaced those lines with "Beside `DE`": both changes keep the file compared, their hunks side by side. No further commit there was needed.
+- *The other change's order instructions: already corrected.* The review read `../archive/2026-12-31-add-registry-complete-load/design.md` at `3b4a5d6c`. Its second text (`fa989d9f`) replaced those lines with "Beside `DE`": both changes keep the file compared, their hunks side by side. No further commit there was needed.
 
 ## Answers to advise round 6
 
-(Seventh text, 2026-12-31.) `reviews/2026-12-31-advise-6.md`; steer 17. Read before the answers: `../add-registry-complete-load/design.md`, D6, at `77646df8`.
+(Seventh text, 2026-12-31.) `reviews/2026-12-31-advise-6.md`; steer 17. Read before the answers: `../archive/2026-12-31-add-registry-complete-load/design.md`, D6, at `77646df8`.
 
 **Must change**
 

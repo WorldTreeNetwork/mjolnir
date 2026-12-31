@@ -2,7 +2,7 @@
 
 Second text of this change after its review, 2026-12-31: advise round 1 (`reviews/2026-12-31-advise-1.md`, send-back, eleven points) and steer 9 to 14. Written against `main` at `57d0f93d`; `lib/`, `test/` and `scripts/` are unchanged since `0bf37fbb`, so the line numbers are those of both. The text the review read is commit `ce2140bc`. Places amended now carry "(second text, 2026-12-31)"; the last section answers the review point by point.
 
-Third text, 2026-12-31: the split of steer 15, and nothing else. The registry's load rule moved to [`add-registry-complete-load`](../add-registry-complete-load/design.md) (`RL`, node `mjolnir-08hs.31`), which ships first: the rule of D1, condition R13 of D8, commit 0 of D10, tasks B0, TB10 and RH10, and the journal precondition of D12. What stays here is what this change relies on from it (D2) and the word a deploy gives a VM kept for that reason (D7). `lib/`, `test/` and `scripts/` are still those of `0bf37fbb`. Places amended now carry "(third text, 2026-12-31)".
+Third text, 2026-12-31: the split of steer 15, and nothing else. The registry's load rule moved to [`add-registry-complete-load`](../archive/2026-12-31-add-registry-complete-load/design.md) (`RL`, node `mjolnir-08hs.31`), which ships first: the rule of D1, condition R13 of D8, commit 0 of D10, tasks B0, TB10 and RH10, and the journal precondition of D12. What stays here is what this change relies on from it (D2) and the word a deploy gives a VM kept for that reason (D7). `lib/`, `test/` and `scripts/` are still those of `0bf37fbb`. Places amended now carry "(third text, 2026-12-31)".
 
 Fourth text, 2026-12-31: advise round 2 (`reviews/2026-12-31-advise-2.md`, send-back, seven points, five of them repeats) and steer 17 to 23. D8 is rewritten: `vm.ex` and `deploy/runtime.ex` stay compared, by permitted hunks. D7's classification is rewritten as one total table. D5 has the guard as the reviewer states it and the bound the deploy holds itself. `lib/`, `test/` and `scripts/` are still those of `0bf37fbb`. Places amended now carry "(fourth text, 2026-12-31)"; the last section answers round 2. One fork is reported with this text, on the division of D8.
 
@@ -539,7 +539,7 @@ The tests against the real gateway need the hooked binary (`cargo test --no-run`
 
 ## D12. Rehearsal, rollout and the way back
 
-*(Fifth text, 2026-12-31; steer 29, 30; steer 17 of `DE` and steer 21 of `RL`: rewritten. The rules of a controller rollout are [`../add-registry-complete-load/rollout-plan.md`](../add-registry-complete-load/rollout-plan.md), "the plan", and bind here by reference. The earlier texts cited `DE`'s D6 for them and said `RL` and `DE` deploy in either order; both are superseded.)*
+*(Fifth text, 2026-12-31; steer 29, 30; steer 17 of `DE` and steer 21 of `RL`: rewritten. The rules of a controller rollout are [`../archive/2026-12-31-add-registry-complete-load/rollout-plan.md`](../archive/2026-12-31-add-registry-complete-load/rollout-plan.md), "the plan", and bind here by reference. The earlier texts cited `DE`'s D6 for them and said `RL` and `DE` deploy in either order; both are superseded.)*
 
 **From the plan, without restating:** the certificate-store precondition and its second read; the registry precondition; the hold; the base line; the deploy command; the table "After the deploy"; "The end of a test step"; the way back and when it is credited. Nothing is deployed before the plan is accepted.
 

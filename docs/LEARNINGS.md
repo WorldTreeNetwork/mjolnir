@@ -140,3 +140,7 @@ Hard-won facts from folded changes. One dated line each.
 - **2026-12-31 / remove-elixir-gateway-parser:** `cargo build` and `cargo test --no-run` write the same `target/debug/mjolnir-gateway`, and only the second has the test hooks. A binary that is fresh by its date can still be the wrong one for the tagged tests. The test helper asks the binary itself whether it has the hooks. Build it with `cargo test --no-run`.
 
 - **2026-12-31 / remove-elixir-gateway-parser:** A test that forces a write error with a directory of mode `0555` passes on a Mac and fails as root on Linux, because root ignores the mode. Force the error with something root cannot pass either, such as a directory at the path of the file to be written.
+
+- **2026-12-31 / add-registry-complete-load:** `scripts/deploy.sh` stamps the release with `HEAD` but sends the working tree with `rsync`. An uncommitted file is deployed under a commit that does not hold it. Deploy from a git worktree made at the reviewed commit, with `git status --porcelain` empty before and after, and compare `.source-revision` of the staged tree with that commit.
+
+- **2026-12-31 / add-registry-complete-load:** The script that was to pause the deploy for a second certificate-store read looked for the build unit's name in a truncated command line. It never matched, and deploy 1 ran through without the read. Read the full command line of a process before matching on it, and treat "not seen" as a failed check that stops the run.

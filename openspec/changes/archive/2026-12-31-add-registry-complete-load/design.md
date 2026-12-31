@@ -31,7 +31,7 @@ Words. **A** is the previous VM of a deploy, **B** the new one. **The registry**
 
 ## D2. What this closes, and what it does not
 
-**The schedule** is must-change 1 of `../add-serialised-vm-stop/reviews/2026-12-31-advise-1.md` (second text, 2026-12-31: the restart is put where the review of this change puts it). Apps J and H share VM A, which an adoption into a second app allows. H has a routed domain.
+**The schedule** is must-change 1 of `../../add-serialised-vm-stop/reviews/2026-12-31-advise-1.md` (second text, 2026-12-31: the restart is put where the review of this change puts it). Apps J and H share VM A, which an adoption into a second app allows. H has a routed domain.
 
 1. The registry starts. A read error skips J's file, with a warning; the table has H alone.
 2. H is redeployed to B. The write displaces A, and `named`, computed over the rows of the table and the configured extra domains, is false (`registry.ex:256–303`).

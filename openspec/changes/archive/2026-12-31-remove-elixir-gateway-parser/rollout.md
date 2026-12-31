@@ -51,4 +51,4 @@ Confirm zero claims (`CertRequests.status/0`), then install `mjolnir-gateway` fr
 
 ## A2 and A3, 2026-12-31
 
-A2 was ended by the owner after 13 hours, with no publication that had to write. A3 went out at 14:42 UTC inside the deploy of `a39be848`, together with the registry load and the domain edit. Record: [`../../add-registry-complete-load/rollout.md`](../../add-registry-complete-load/rollout.md). Not checked: `GET /api/certs`, a domain edit, a redeploy that stops its previous VM.
+A2 was ended by the owner after 13 hours, with no publication that had to write. A3 went out at 14:42 UTC inside the deploy of `a39be848`, together with the registry load and the domain edit. Record: [`../2026-12-31-add-registry-complete-load/rollout.md`](../2026-12-31-add-registry-complete-load/rollout.md). Not checked: `GET /api/certs`, a domain edit, a redeploy that stops its previous VM.

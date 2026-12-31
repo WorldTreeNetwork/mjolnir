@@ -586,6 +586,15 @@ only as a fallback: when no socket exists, or when
 living spec [`gateway-serving-query`](../openspec/specs/gateway-serving-query/spec.md)
 (`add-gateway-serving-query` folded 2026-12-31).
 
+The deploy registry holds one JSON file per app and builds its table from
+them at each start. The stop of a replaced VM relies on that table to know
+that nothing else names the VM. A registry whose load skipped a file, or
+could not list the directory, answers no write count until it starts again
+with a complete load, and without a count no deploy behind a custom domain
+stops its previous VM. Living spec
+[`registry-complete-load`](../openspec/specs/registry-complete-load/spec.md)
+(`add-registry-complete-load` folded 2026-12-31).
+
 ---
 
 ## Technical Choices and Their Benefits
