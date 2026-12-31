@@ -8,6 +8,7 @@ defmodule Mjolnir.Gateway.BaseFileActivityTest do
 
   alias Mjolnir.Gateway.BaseFile
   alias Mjolnir.Gateway.Certs
+  alias Mjolnir.Test.LockWait
 
   @key {BaseFile, :activity}
 
@@ -52,11 +53,14 @@ defmodule Mjolnir.Gateway.BaseFileActivityTest do
     {pid, _} = holder()
     test = self()
 
+    # It has asked for the lock and was refused.
     waiter =
-      spawn(fn -> BaseFile.transact(fn -> send(test, {:waiter, BaseFile.activity()}) end) end)
+      LockWait.refused!(BaseFile, fn ->
+        BaseFile.transact(fn -> send(test, {:waiter, BaseFile.activity()}) end)
+      end)
 
-    Process.sleep(50)
     assert Process.alive?(waiter)
+    refute_received {:waiter, _}
     assert BaseFile.activity() == {ref, n + 1, n}
     send(pid, :go)
     assert_receive {:waiter, {^ref, began, finished}}, 5_000
@@ -96,11 +100,62 @@ defmodule Mjolnir.Gateway.BaseFileActivityTest do
     assert {_, n, n} = BaseFile.activity(read)
   end
 
-  test "without a reference there is no sample, and an edit runs all the same" do
+  test "without a reference there is no sample, and the first edit makes one and is in it" do
     :persistent_term.erase(@key)
     assert BaseFile.activity() == :unknown
-    assert BaseFile.transact(fn -> :done end) == :done
+    assert {ref, 1, 0} = BaseFile.transact(fn -> BaseFile.activity() end)
+    assert BaseFile.activity() == {ref, 1, 1}
+  end
+
+  # A caller that came in by `rpc` before the application started. Wrong: its pass is
+  # not in the count, and both samples of a decision show nothing in flight.
+  test "steer 44: an edit that spans the start of the application is in the count" do
+    :persistent_term.erase(@key)
+    {pid, mon} = holder()
+    assert {ref, 1, 0} = BaseFile.activity()
+    # It does not wait for the edit: the count is there.
+    assert {:error, {:already_started, _}} = Mjolnir.Application.start(:normal, [])
+    assert BaseFile.activity() == {ref, 1, 0}
+    send(pid, :go)
+    assert_receive {:DOWN, ^mon, :process, ^pid, :normal}
+    assert BaseFile.activity() == {ref, 1, 1}
+  end
+
+  # Wrong: made outside the lock; made again without a second look.
+  test "steer 44: the application makes the count under the lock, and looks again there" do
+    :persistent_term.erase(@key)
+    test = self()
+
+    # Has the lock, and no count yet.
+    holder =
+      spawn(fn ->
+        :global.trans(
+          {BaseFile, self()},
+          fn ->
+            send(test, :held)
+            receive(do: (:go -> :ok))
+          end,
+          [node()]
+        )
+      end)
+
+    on_exit(fn -> Process.exit(holder, :kill) end)
+    assert_receive :held
+
+    starter = LockWait.refused!(BaseFile, fn -> send(test, {:counts, BaseFile.count_edits()}) end)
+    assert Process.alive?(starter)
     assert BaseFile.activity() == :unknown
+    ref = :atomics.new(2, [])
+    :persistent_term.put(@key, ref)
+    send(holder, :go)
+    assert_receive {:counts, :ok}, 12_000
+    assert BaseFile.activity() == {ref, 0, 0}
+  end
+
+  test "a count that exists is found without the lock" do
+    {pid, _} = holder()
+    assert Task.await(Task.async(&BaseFile.count_edits/0), 1_000) == :ok
+    send(pid, :go)
   end
 
   test "a start of the application makes the count, and a second one keeps it with an edit inside" do

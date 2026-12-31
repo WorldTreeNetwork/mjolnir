@@ -21,14 +21,28 @@ defmodule Mjolnir.Gateway.BaseFile do
   @began 1
   @finished 2
 
-  @doc "Start to count the passes through `transact/1`. A count that exists goes on."
+  @doc """
+  Start to count the passes through `transact/1`. A count that exists goes on.
+
+  The first pass makes the count itself when it comes before this, so no pass is in
+  flight that is not counted.
+  """
   @spec count_edits() :: :ok
   def count_edits do
     if :persistent_term.get(@activity, nil) == nil do
-      :persistent_term.put(@activity, :atomics.new(2, []))
+      :global.trans({__MODULE__, self()}, &counters/0, [node()])
     end
 
     :ok
+  end
+
+  # Called under the lock, so that two first callers have one reference.
+  defp counters do
+    with nil <- :persistent_term.get(@activity, nil) do
+      ref = :atomics.new(2, [])
+      :persistent_term.put(@activity, ref)
+      ref
+    end
   end
 
   @doc """
@@ -54,19 +68,14 @@ defmodule Mjolnir.Gateway.BaseFile do
   # Under the lock nobody else is in flight. A holder that was killed left the two
   # numbers apart, and they are brought together before this pass counts itself.
   defp counted(fun) do
-    case :persistent_term.get(@activity, nil) do
-      nil ->
-        fun.()
+    ref = counters()
+    finish(ref)
+    :atomics.add(ref, @began, 1)
 
-      ref ->
-        finish(ref)
-        :atomics.add(ref, @began, 1)
-
-        try do
-          fun.()
-        after
-          finish(ref)
-        end
+    try do
+      fun.()
+    after
+      finish(ref)
     end
   end
 
