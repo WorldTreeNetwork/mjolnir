@@ -110,8 +110,8 @@ updated. `--app-only` provides the isolated controller maintenance path.
 
 Live since 2026-12-31: the registry load and the domain edit with `a39be848`
 (14:42 UTC), the stop of the previous VM with `4b91a66f` (14:49 UTC). Record:
-`openspec/changes/add-registry-complete-load/rollout.md`. No app deploy and no
-domain edit had run on these releases when that record was written.
+`openspec/changes/add-registry-complete-load/rollout.md`. It also has the first
+redeploys and the first domain edit, made the same day on `5c6b8b58`.
 
 "Routed" below means an app with a stored custom domain, on a controller with
 routes enabled. For any other app a redeploy stops the previous VM at once, and
@@ -513,6 +513,57 @@ The controller renders at about 0.5, 15, 60 and 180 seconds after its start.
 A release from before this change rewrites `apps.toml` and reloads each time,
 so the marker and the check can differ for a moment. Compare again before
 calling it a failure.
+
+### What `config check --json` prints
+
+`mjolnir-gateway config check --json` reads the files on disk, not the running
+gateway. It prints one JSON object. When the files do not load it prints the
+reason on stderr and exits 1. The controller uses it for its candidate route
+file (`--replace FILE=CANDIDATE`) and for the last check of a publication.
+
+| Field | Content |
+|---|---|
+| `version` | `1` |
+| `digest` | SHA-256 over the base file and the drop-ins. The requests file is not in it |
+| `apexes` | `suffix`, `fallthrough` (`iroh`, `none`, `parked` or `sites`) and `wildcard` of each |
+| `names` | The DNS-01 list: `[acme].domains` when set, otherwise every name of the base file whose issuer is `dns-01` |
+| `hosts` | Every accepted route and alias: `fqdn`, `kind` (`route` or `alias`), `source` (the file) and `backend` (as written), and the endpoint below |
+| `http01` | Whether ACME is enabled, so that requested names are ordered |
+| `certificates` | `name`, `issuer`, `declared_by`, `apex`, `reason` and `requested` of each name; see [Read the state](#read-the-state) |
+
+The endpoint is what the gateway's loader parsed from `backend`. It is there since
+the gateway of 2026-12-31 01:25 UTC:
+
+- a route to an address has `tcp`: `ip`, `port`, and `scope` only for an IPv6
+  scope id that is not zero;
+- a route to a unix socket has `unix`, the path;
+- an alias has neither.
+
+The controller reads the endpoint and never takes an address out of `backend`.
+
+**`untyped`** means that the check printed routes without `tcp` or `unix`: the
+installed gateway binary is older than these fields. The controller logs
+`Gateway.Routes: untyped check: <binary> prints no endpoints; a previous VM of an
+app with a domain is kept`. Routes are still published, but every redeploy of an
+app with a domain keeps its previous VM, under every value of the setting. This is
+the state after a rollback of the gateway alone to such a binary. Install the
+newer gateway again within the day, and look at the VMs named as kept. A body in
+which some routes have an endpoint and others have none is refused as unreadable.
+
+**In the tests.** The Elixir tests tagged `:gateway_binary` run the real gateway,
+`native/target/debug/mjolnir-gateway`, or `debug/mjolnir-gateway` under
+`CARGO_TARGET_DIR` when that is set. `mix test` does not build it:
+
+```sh
+(cd native/mjolnir_gateway && cargo test --no-run)   # not `cargo build`: it leaves out the test hooks
+MJOLNIR_REQUIRE_GATEWAY_BINARY=1 mix test
+```
+
+`mix test` includes these tests by itself when the binary exists, is not older
+than the files under `native/mjolnir_gateway/src` and has the test hooks.
+Otherwise it leaves them out. It prints one line that says which, and why. With
+`MJOLNIR_REQUIRE_GATEWAY_BINARY=1` an unusable binary ends the run before any
+test; set it for the run before a deploy.
 
 ### Count confirmations and kept VMs
 

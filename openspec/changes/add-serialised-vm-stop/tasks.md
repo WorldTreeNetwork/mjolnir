@@ -103,12 +103,12 @@ Snapshot `gateway-restructure-test-vm-2026-12-30`, `--memory 8192`. No KVM there
 - [x] R0 Recorded before the hold: that the owner's test app has a running VM nothing else names. The rollback set is `/var/lib/mjolnir/rollback/serialised-stop-<date>/`. The campaign's test VM is killed.
 - [x] R1 As the plan.
 - [x] R2 As the plan.
-- [ ] R3 **This change's test step** (D12): a routed redeploy of the owner's test app. Its assertions: no `route` field, the journal line `previous VM <id> stopped`, and that VM gone from `mj list`. Recorded: the test app's row. Then the plan's "The end of a test step".
-- [ ] R4 **Way back**, by the plan, with D12's two additions: the settings read and the quiet interval kept before the restart; after it, the displacement records since this change went live read and each displaced VM looked at, before any `mj kill`.
+- [x] R3 **This change's test step** (D12): a routed redeploy of the owner's test app. Its assertions: no `route` field, the journal line `previous VM <id> stopped`, and that VM gone from `mj list`. Recorded: the test app's row. Then the plan's "The end of a test step". *Two routed redeploys, 2026-12-31: `identikey-website` 15:54 and `taskmaster` 16:03 UTC. Both have the line `previous VM <id> stopped`, and both VMs are gone from `mj list`. The `route` field was not captured (`../add-registry-complete-load/rollout.md`).*
+- [x] R4 **Way back**, by the plan, with D12's two additions: the settings read and the quiet interval kept before the restart; after it, the displacement records since this change went live read and each displaced VM looked at, before any `mj kill`. *Not needed (2026-12-31).*
 - [ ] R5 **One day after.** The displacement records of the day are read (D12), and for each the decision line beside it, when there is one. Every displaced VM whose line is not `stopped`, or is missing, is looked at itself and reported to the orchestrator with its lines. `base` is expected beside any pass through the base-file lock. Nothing is counted.
 
 ## Afterwards
 
 - [x] O1 `docs/runbooks/application-releases.md` and `CLAUDE.md`: the three results and their words; how a displaced VM is found afterwards (D12); that `route: "pending"` means an incomplete cutover; the settings of D5; the word `registry` beside `RL`'s entry on its line (third text, 2026-12-31).
-- [ ] O2 Beads: on `mjolnir-migo` the words a later retry would start from (D9, limit 2); on `mjolnir-k9rm` that it is the stated exception to D1 (D9, limit 1); on `mjolnir-08hs.8` that the counter of D6 stays when the `[[cert]]` editor goes; on `mjolnir-08hs.7` limit 3 of D9.
+- [x] O2 Beads: on `mjolnir-migo` the words a later retry would start from (D9, limit 2); on `mjolnir-k9rm` that it is the stated exception to D1 (D9, limit 1); on `mjolnir-08hs.8` that the counter of D6 stays when the `[[cert]]` editor goes; on `mjolnir-08hs.7` limit 3 of D9.
 - [ ] O3 At the fold, the sentences of the pending `gateway-serving-query` requirements that the spec delta names, and every inherited scenario that ends in a stop, as its last bullet says (fourth text, 2026-12-31; steer 21).

@@ -30,8 +30,8 @@ Run by the orchestrator under the grant on `mjolnir-08hs` and the owner's words 
 
 ## Open
 
-- **First use** of each change (R3): no deploy and no domain edit has run on the new releases. App redeploys fail today for a reason outside these changes (`mjolnir-z1ig`).
-- Not checked from A3 of the parser change: `GET /api/certs`, a domain edit, a redeploy that stops its previous VM.
+- **First use** of each change (R3): open when deploy 2 ended; seen since, in the last section.
+- Not checked from A3 of the parser change: `GET /api/certs`. The domain edit and the redeploy that stops its previous VM are in the last section.
 - R5 of the stop change (the displacement records one day after).
 - Way back (R4): not used. Deploy 2's way back is the `a39be848` release; deploy 1's is the `b66808ae` release.
 
@@ -39,4 +39,8 @@ Run by the orchestrator under the grant on `mjolnir-08hs` and the owner's words 
 
 - **Deploy 3: `5c6b8b58`** (the ticket fix of `mjolnir-z1ig`; one line of `deploy/runtime.ex` and the new `deploy/ticket.ex`). Same steps. Set `/var/lib/mjolnir/rollback/controller-5c6b8b58-2026-12-31/`. Driver stopped 15:29:20, its `ssh` child named `mjolnir-build-5c6b8b58deb6-20261231T152902Z-11739`, status `dormant` with no claims at 15:29:24, continued. Fresh activation `1798731119517867740-3933673`, phase `verified`, previous the `4b91a66f` release. Controller started 15:33:21, invocation `f6356e3ebe9a44de838468f5e80ccbb0`; rows, routes, registry files and VM directories equal; 25 guests running; call page 200. Row 4.
 - **First use (R3), 15:35 to 15:54.** `mj deploy` of `identikey-website` (custom domain `identikey.io`) from a copy of its live source with one comment line added to `README.md`. Release `deploy-09e6e4f1…`. The boot-time Iroh wait missed (15:54:25) and the deploy still got its ticket, which is the fix of deploy 3 at work. 15:54:40.287 `replaced 'identikey-website' service VM MUfMg6Jv4iJMrUYenv9qzW with WfwwUnFNNdktTivzQERp7X`; 15:54:40.696 publication `1798732480294988914316` **confirmed by socket at generation 1**; 15:54:41.318 `Deploy.Runtime: identikey-website previous VM MUfMg6Jv4iJMrUYenv9qzW stopped`. The row holds the new VM and keeps `custom_domain`; `identikey.io` is served from `10.208.114.131:3000` and answers 200. This is also the publication that had to write, which A2 of the parser change asked for, and the redeploy that stops its previous VM, of its A3.
-- Not seen yet: a domain edit; a deploy that says `kept` or `unknown`.
+- **Second redeploy, 16:03.** `taskmaster`, an upgrade to its repo head. 16:03:34 `replaced 'taskmaster' service VM HMdKh2XodEuZgoyr3etEuH with CmQhA8TN1RHu4A7zsvUr37`; 16:03:34.810 publication `1798733014419325451546` **confirmed by socket at generation 2**; 16:03:35.311 `Deploy.Runtime: taskmaster previous VM HMdKh2XodEuZgoyr3etEuH stopped`. `taskmaster.dev` answers.
+- **First domain edit, 16:04:47.** `mj domain set taskmaster taskmaster.dev`, the value it had, answered 200 `{"app":"taskmaster","backend":"10.209.169.239:3000","fqdn":"taskmaster.dev","cert_present":true,"apex_registered":true}`. In the row file only `updated_at` changed (1798733014 to 1798733088). Publication `1798733088526227889674` confirmed by unchanged at generation 2.
+- In both redeploys the previous VM was gone from `mj list` afterwards. Whether the deploy's JSON result had a `route` field was not captured: the `--json` output was not kept.
+- Way back (R4): not needed for any of the three deploys.
+- Not seen yet: a deploy that says `kept` or `unknown`.

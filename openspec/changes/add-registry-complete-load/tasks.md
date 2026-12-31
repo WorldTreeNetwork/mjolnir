@@ -26,7 +26,7 @@ The builder chooses how each is observed; what binds is the mutants of D4.
 
 - [x] G1 Mac: gateway, deploy and API suites over at least four seeds at the commit; the warning set compared with `warnings-4acf8ce9.txt`.
 - [x] G2 Linux, OTP 27, in the campaign's test VM (`. /srv/rehearsal/bin/env.sh`; tree `/srv/mj`): the three suites at the commit, the full tree once, `MJOLNIR_API_PORT` set per run. Failures of the full tree that belong to the families failing on the base commit in that VM are listed apart, each with its family, and count neither for nor against the gate; a failure outside those families fails G2.
-- [ ] G3 Code review before the rehearsal, with the mutant rows of B3 in hand.
+- [x] G3 Code review before the rehearsal, with the mutant rows of B3 in hand. *Accepted: `reviews/2026-12-31-code-1.md`.*
 
 ## Rehearsal, in the test VM
 
@@ -47,10 +47,10 @@ Snapshot `gateway-restructure-test-vm-2026-12-30`, `--memory 8192`. No KVM: a pr
 - [x] R0 (Fourth text of the plan; steer 28.) Nothing of this change's own is recorded before the hold: no test app is chosen. If RH4 was not made against the live release, it is repeated now, before the guests of the base line are recorded. The rollback set is `/var/lib/mjolnir/rollback/registry-load-<date>/`.
 - [x] R1 As the plan.
 - [x] R2 As the plan.
-- [ ] R3 **First use** (not a step of the rollout; the plan, "First use"). The first routed redeploy seen after the hold: whether its result has a `route` field and whether its previous VM is gone from `mj list`, recorded in this change's `rollout.md`.
-- [ ] R4 As the plan.
+- [x] R3 **First use** (not a step of the rollout; the plan, "First use"). The first routed redeploy seen after the hold: whether its result has a `route` field and whether its previous VM is gone from `mj list`, recorded in this change's `rollout.md`. *Seen 2026-12-31 15:54 and 16:03 UTC: the previous VM stopped and gone from `mj list`. The `route` field was not captured (`rollout.md`).*
+- [x] R4 As the plan. *Not needed (2026-12-31).*
 
 ## Afterwards
 
 - [x] O1 `docs/runbooks/application-releases.md` and `CLAUDE.md`: the line `Deploy.Registry: load incomplete`, what it does to routed redeploys, the plan's base line check, and that repair is bead `mjolnir-08hs.33` (third text, 2026-12-31; steer 14).
-- [ ] O2 (Second text, 2026-12-31.) Beads: close on `mjolnir-08hs.31`; on `mjolnir-08hs.9` that the rule it relies on is live; on `mjolnir-08hs.28` which change built the comparison of `registry.ex` and which added to it; on `mjolnir-migo` that an incomplete load is one more reason for a kept VM; on `mjolnir-08hs.32` that this change does not reach the immediate stop.
+- [x] O2 (Second text, 2026-12-31.) Beads: close on `mjolnir-08hs.31`; on `mjolnir-08hs.9` that the rule it relies on is live; on `mjolnir-08hs.28` which change built the comparison of `registry.ex` and which added to it; on `mjolnir-migo` that an incomplete load is one more reason for a kept VM; on `mjolnir-08hs.32` that this change does not reach the immediate stop.

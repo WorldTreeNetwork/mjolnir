@@ -55,7 +55,7 @@ In a Mjolnir VM from the snapshot `gateway-restructure-test-vm-2026-12-30`, with
 Run by the owner, or by the orchestrator under the grant on `mjolnir-08hs`, once the review has accepted and TC10 and TR0 to TR5 pass. Where the runbook's gateway rollback names an earlier rollback directory or binary hash as its example (`docs/runbooks/application-releases.md:961–969`, `1000–1012`), the set of A0 takes its place.
 
 - [x] A0 (third text, 2026-12-30) Save a rollback set `/var/lib/mjolnir/rollback/gateway-parser-<date>/`: the running gateway binary with its sha256, the unit, the path of the live controller release, what every public host serves, and the answer of `mjolnir-gateway serving` with the process id it names. Record `CertRequests.status/0`. Kill the campaign's test VM (bead `mjolnir-08hs.20`).
-- [ ] A1 (third text, 2026-12-30) **Gateway.** `./scripts/deploy.sh root@45.76.77.97 --gateway`. Check:
+- [x] A1 (third text, 2026-12-30) **Gateway.** `./scripts/deploy.sh root@45.76.77.97 --gateway`. Check: *Live since 2026-12-31 01:25:26 UTC; checks in `rollout.md`. Publications confirmed since, as `unchanged` and, from 15:54, by socket.*
   - the effective unit (P2 of the runbook);
   - *the wire:* the saved binary of A0 and the installed one are run one after the other on the live files, and compared as in TR5. The comparison counts only when both outputs carry the same `digest` and `cert-requests.json`, or its absence, was the same for both runs: the digest covers the base file and the drop-ins only, and requested names change `certificates` (fourth text, 2026-12-30). When a publication changed the files in between, or the requests file changed, run both again. Nothing saved in A0 is compared here;
   - every route has `tcp` or `unix`;
@@ -64,14 +64,14 @@ Run by the owner, or by the orchestrator under the grant on `mjolnir-08hs`, once
   - every public host as saved; the live controller's next publication is confirmed.
   *Rollback:* the certificate store's rule first (zero claims in `status/0`), then the saved binary by the runbook's gateway rollback lines. The earlier controller needs nothing from G1.
 - [x] A2 Leave A1 live for one day, or for one controller publication that had to write, whichever is later. `ASK` before A3.
-- [ ] A3 **Controller.** Immediately before it, the restart preflight of D9; under `unreadable` or `lost`, the by-hand procedure first, and no deploy until it is complete. Then `MJOLNIR_CALL_ARTIFACT=… MJOLNIR_CALL_ARTIFACT_SHA256=… MJOLNIR_REQUIRE_CALL_PAGE=1 ./scripts/deploy.sh root@45.76.77.97 --app-only`. Check: `apps.toml` unchanged apart from its id; passes confirmed as `unchanged` or `socket`; no `untyped` in the journal; `GET /api/certs` and a domain edit answer as before; a redeploy of the owner's test app stops its previous VM.
+- [x] A3 **Controller.** Immediately before it, the restart preflight of D9; under `unreadable` or `lost`, the by-hand procedure first, and no deploy until it is complete. Then `MJOLNIR_CALL_ARTIFACT=… MJOLNIR_CALL_ARTIFACT_SHA256=… MJOLNIR_REQUIRE_CALL_PAGE=1 ./scripts/deploy.sh root@45.76.77.97 --app-only`. Check: `apps.toml` unchanged apart from its id; passes confirmed as `unchanged` or `socket`; no `untyped` in the journal; `GET /api/certs` and a domain edit answer as before; a redeploy of the owner's test app stops its previous VM. *Done 2026-12-31 14:42 UTC, inside the deploy of `a39be848`. The redeploy that stops its previous VM was seen at 15:54 and the domain edit at 16:04, both on `5c6b8b58` (`../add-registry-complete-load/rollout.md`). `GET /api/certs` was not checked.*
   *Rollback:* the restart preflight of D9 again, immediately before; then activate the release saved in A0 (`scripts/cutover-release.sh` on that tree). It needs nothing from this change.
-- [ ] A4 (third text, 2026-12-30) After A3, the gateway may be rolled back alone as in A1 (D6). Every VM displaced from an app with a routed domain is then kept, under every value of the serving setting, so restore the gateway of G1 within the day. Stop by hand only the VMs that a deploy's output or the controller's journal names as kept; an app without a domain stops its previous VM at once, as before (`runtime.ex:507–513`). Any controller restart made on the way has the preflight of D9 before it.
+- [x] A4 (third text, 2026-12-30) After A3, the gateway may be rolled back alone as in A1 (D6). Every VM displaced from an app with a routed domain is then kept, under every value of the serving setting, so restore the gateway of G1 within the day. Stop by hand only the VMs that a deploy's output or the controller's journal names as kept; an app without a domain stops its previous VM at once, as before (`runtime.ex:507–513`). Any controller restart made on the way has the preflight of D9 before it. *A standing rule, not a step: no rollback of the gateway was made and no action was needed (2026-12-31).*
 
 ## Documents
 
-- [ ] O1 `docs/runbooks/application-releases.md` and `CLAUDE.md`: the fields of `config check --json`; the word `untyped`; how tests get the binary.
-- [ ] O2 Close on `mjolnir-5lbe` the two `Classify` notes and the `hosts` part of item 4; on `mjolnir-08hs.16` the `ConfigBinaryTest` line.
+- [x] O1 `docs/runbooks/application-releases.md` and `CLAUDE.md`: the fields of `config check --json`; the word `untyped`; how tests get the binary.
+- [x] O2 Close on `mjolnir-5lbe` the two `Classify` notes and the `hosts` part of item 4; on `mjolnir-08hs.16` the `ConfigBinaryTest` line.
 
 ## Not owed by this change
 
