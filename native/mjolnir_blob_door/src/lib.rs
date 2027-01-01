@@ -37,6 +37,10 @@ pub const DEFAULT_MAX_BYTES: u64 = 1 << 40; // 1 TiB
 /// Working-set cache budget on the host SSD.
 pub const DEFAULT_CACHE_BYTES: u64 = 64 << 30; // 64 GiB
 
+/// Eviction budget for `BLOB_DOOR_BACKEND=fs`. The cache does not
+/// preallocate; this is only when it starts dropping cold objects.
+pub const DEFAULT_FS_CACHE_BYTES: u64 = 4 << 30; // 4 GiB
+
 /// Production cache root. Lives **outside** `btrfs_root` so VM / named
 /// snapshots cannot pin cache extents (same reason escrow is not on the
 /// data volume). Wiping this dir does not lose accepted objects.

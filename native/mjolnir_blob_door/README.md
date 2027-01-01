@@ -47,15 +47,22 @@ to install this unit.
 `http://10.200.0.1:7222` after `blob_door_url` is injected into
 `/etc/mjolnir/vm.json`.
 
-Local development stores objects on disk (`BLOB_DOOR_BACKEND=fs`).
-The directory is the archive. The cache stays a separate directory
-beside it. No B2 credentials. Loopback only, same as `memory`.
+Local development stores objects on disk. With no environment the
+binary is that door: loopback `127.0.0.1:7222`, archive under the
+user data directory, cache beside it, 4 GiB cache budget. No B2
+credentials. Production keeps `BLOB_DOOR_BACKEND=b2` in the unit env.
 
 ```
-BLOB_DOOR_BACKEND=fs \
-BLOB_DOOR_FS_DIR=$PWD/var/blob-door \
 cargo run -p mjolnir-blob-door
 ```
 
-`BLOB_DOOR_CACHE_DIR` defaults to `var/mjolnir-blob-door-cache` next
-to that directory. Point Sites or a client at `http://127.0.0.1:7222`.
+| Variable | Default when unset |
+| --- | --- |
+| `BLOB_DOOR_BACKEND` | `fs` |
+| `BLOB_DOOR_BIND` | `127.0.0.1:7222` |
+| `BLOB_DOOR_FS_DIR` | `~/Library/Application Support/mjolnir/blob-door` on macOS, otherwise `$XDG_DATA_HOME/mjolnir/blob-door` or `~/.local/share/mjolnir/blob-door` |
+| `BLOB_DOOR_CACHE_DIR` | `blob-door-cache` beside that directory |
+| `BLOB_DOOR_CACHE_BYTES` | 4 GiB for `fs`, 64 GiB for `b2` |
+| `BLOB_DOOR_MAX_BYTES` | 1 TiB |
+
+Point Sites or a client at `http://127.0.0.1:7222`.

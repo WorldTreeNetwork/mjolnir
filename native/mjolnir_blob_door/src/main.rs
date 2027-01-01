@@ -10,7 +10,8 @@ use mjolnir_blob_door::gateway;
 use mjolnir_blob_door::s3::S3Canonical;
 use mjolnir_blob_door::{
     resolve_cache_dir, router, AppState, DiskCache, FsStore, MemoryStore, DEFAULT_BIND,
-    DEFAULT_BTRFS_ROOT, DEFAULT_CACHE_BYTES, DEFAULT_CACHE_DIR, DEFAULT_MAX_BYTES,
+    DEFAULT_BTRFS_ROOT, DEFAULT_CACHE_BYTES, DEFAULT_CACHE_DIR, DEFAULT_FS_CACHE_BYTES,
+    DEFAULT_MAX_BYTES,
 };
 use tokio::net::TcpListener;
 use tokio::signal::unix::{signal, SignalKind};
@@ -37,12 +38,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(DEFAULT_MAX_BYTES);
+    // Unset is the local filesystem door. Production sets BLOB_DOOR_BACKEND=b2
+    // in the unit env (systemd/blob-door.env.example).
+    let backend = std::env::var("BLOB_DOOR_BACKEND").unwrap_or_else(|_| "fs".into());
     let cache_budget = std::env::var("BLOB_DOOR_CACHE_BYTES")
         .ok()
         .and_then(|s| s.parse().ok())
-        .unwrap_or(DEFAULT_CACHE_BYTES);
-
-    let backend = std::env::var("BLOB_DOOR_BACKEND").unwrap_or_else(|_| "b2".into());
+        .unwrap_or(if backend == "fs" {
+            DEFAULT_FS_CACHE_BYTES
+        } else {
+            DEFAULT_CACHE_BYTES
+        });
     let gateway_bind = gateway_listener::configured_bind()?;
     if gateway_bind.is_some() && backend != "b2" {
         return Err("BLOB_DOOR_GATEWAY_BIND requires BLOB_DOOR_BACKEND=b2".into());
@@ -171,19 +177,39 @@ async fn serve<S: mjolnir_blob_door::CanonicalStore + 'static>(
 }
 
 fn fs_root() -> Result<PathBuf, Box<dyn std::error::Error + Send + Sync>> {
-    let raw = std::env::var("BLOB_DOOR_FS_DIR")
-        .map_err(|_| "BLOB_DOOR_BACKEND=fs requires BLOB_DOOR_FS_DIR")?;
-    if raw.is_empty() {
-        return Err("BLOB_DOOR_FS_DIR is empty".into());
+    match std::env::var("BLOB_DOOR_FS_DIR") {
+        Ok(raw) if !raw.is_empty() => Ok(PathBuf::from(raw)),
+        _ => Ok(local_data_dir()?.join("blob-door")),
     }
-    Ok(PathBuf::from(raw))
 }
 
-/// Default cache sits beside the store so a Mac can run without `/var/lib/mjolnir`.
+/// Cache sits beside the store. A store at the default path uses
+/// `blob-door-cache` in the same data directory. A custom
+/// `BLOB_DOOR_FS_DIR` gets a sibling `mjolnir-blob-door-cache`.
 fn fs_cache_dir(store: &PathBuf) -> PathBuf {
-    match store.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => parent.join("mjolnir-blob-door-cache"),
-        _ => PathBuf::from("mjolnir-blob-door-cache"),
+    match store.file_name().and_then(|n| n.to_str()) {
+        Some("blob-door") => store.with_file_name("blob-door-cache"),
+        _ => match store.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => {
+                parent.join("mjolnir-blob-door-cache")
+            }
+            _ => PathBuf::from("mjolnir-blob-door-cache"),
+        },
+    }
+}
+
+fn local_data_dir() -> Result<PathBuf, Box<dyn std::error::Error + Send + Sync>> {
+    if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
+        if !xdg.is_empty() {
+            return Ok(PathBuf::from(xdg).join("mjolnir"));
+        }
+    }
+    let home = std::env::var("HOME").map_err(|_| "HOME is unset; set BLOB_DOOR_FS_DIR")?;
+    let base = PathBuf::from(home);
+    if cfg!(target_os = "macos") {
+        Ok(base.join("Library/Application Support/mjolnir"))
+    } else {
+        Ok(base.join(".local/share/mjolnir"))
     }
 }
 
@@ -194,6 +220,29 @@ fn drain_limit() -> Result<Duration, Box<dyn std::error::Error + Send + Sync>> {
             format!("BLOB_DOOR_DRAIN_SECS is not a number: {v}")
         })?)),
         Err(_) => Ok(Duration::from_secs(15)),
+    }
+}
+
+#[cfg(test)]
+mod defaults {
+    use super::*;
+
+    #[test]
+    fn cache_sits_beside_the_default_store() {
+        let store = PathBuf::from("/tmp/data/blob-door");
+        assert_eq!(
+            fs_cache_dir(&store),
+            PathBuf::from("/tmp/data/blob-door-cache")
+        );
+    }
+
+    #[test]
+    fn custom_store_gets_a_sibling_cache() {
+        let store = PathBuf::from("/tmp/my-blobs");
+        assert_eq!(
+            fs_cache_dir(&store),
+            PathBuf::from("/tmp/mjolnir-blob-door-cache")
+        );
     }
 }
 
