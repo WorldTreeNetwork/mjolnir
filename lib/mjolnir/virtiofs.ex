@@ -112,7 +112,30 @@ defmodule Mjolnir.VirtioFS do
         ] ++
           if(mode, do: ["--migration-mode=#{mode}"], else: [])
 
-      {:ok, %{tag: tag, socket: socket_path, argv: [bin | args]}}
+      argv = [bin | args]
+      # Enforce read-only on the server even if guest root mounts rw.
+      argv =
+        if opts[:readonly] do
+          [
+            "unshare",
+            "--mount",
+            "--propagation",
+            "private",
+            "--",
+            "/bin/sh",
+            "-ec",
+            ~S(mount --bind "$1" "$1" && mount -o remount,bind,ro "$1" && shift && exec "$@"),
+            "volume",
+            shared_dir | argv
+          ]
+        else
+          argv
+        end
+
+      daemon = %{tag: tag, socket: socket_path, argv: argv}
+
+      {:ok,
+       if(opts[:writer_lock], do: Map.put(daemon, :writer_lock, opts[:writer_lock]), else: daemon)}
     else
       {:error, {:shared_dir_not_found, shared_dir}}
     end

@@ -23,6 +23,43 @@ struct ExecResponse {
 
 // --- API commands ---
 
+pub(crate) async fn cmd_volume(
+    profile: &Profile,
+    api: &Option<String>,
+    token: &Option<String>,
+    owner: Option<String>,
+    action: crate::VolumeAction,
+) -> Result<()> {
+    let body = match action {
+        crate::VolumeAction::List => None,
+        _ => Some(serde_json::to_value(action)?),
+    };
+    let path = "/api/volumes";
+    let text = if let Some(sock) = operator_socket() {
+        curl_operator(
+            &sock,
+            if body.is_some() { "POST" } else { "GET" },
+            path,
+            owner
+                .as_deref()
+                .context("operator volume requires --owner")?,
+            body.as_ref(),
+        )
+        .await?
+    } else {
+        let client = api_client(token).await;
+        let base = crate::config::resolve_api(api, profile);
+        let url = format!("{}{path}", base.trim_end_matches('/'));
+        let request = match body {
+            Some(params) => client.post(url).json(&params),
+            None => client.get(url),
+        };
+        send_text(request, "volume").await?
+    };
+    println!("{text}");
+    Ok(())
+}
+
 pub async fn cmd_spawn(
     profile: &Profile,
     api_flag: &Option<String>,
@@ -41,8 +78,14 @@ pub async fn cmd_spawn(
     allow: &[String],
     space: Option<u64>,
     publish_udp: &[PublishUdp],
+    volumes: &crate::VolumeMount,
     mk: &crate::microkernel::MkFlags<'_>,
 ) -> Result<()> {
+    if volumes.workspace.is_some()
+        && (target.is_some() || mk.wants_microkernel() || kind == Some("unikernel"))
+    {
+        anyhow::bail!("--workspace requires a regular Linux spawn without --target");
+    }
     if target.is_some() && !publish_udp.is_empty() {
         anyhow::bail!("--publish-udp is not available with --target");
     }
@@ -156,6 +199,10 @@ pub async fn cmd_spawn(
         entity_key,
         allow: allow.to_vec(),
         space,
+        volumes: volumes
+            .workspace
+            .as_ref()
+            .map(|_| serde_json::json!(volumes)),
         published_ports: publish_udp.to_vec(),
         ..SpawnOptions::default()
     };
@@ -1473,6 +1520,9 @@ fn spawn_body(opts: &SpawnOptions) -> serde_json::Value {
     if let Some(space) = opts.space {
         body["space"] = serde_json::json!(space);
     }
+    if let Some(volumes) = &opts.volumes {
+        body["volumes"] = volumes.clone();
+    }
     if !opts.published_ports.is_empty() {
         body["published_ports"] = published_ports_json(&opts.published_ports);
     }
@@ -2101,6 +2151,7 @@ mod tests {
             &[],
             None,
             &[],
+            &crate::VolumeMount::default(),
             &crate::microkernel::MkFlags {
                 base: None,
                 kind: None,

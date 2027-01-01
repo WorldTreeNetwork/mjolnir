@@ -37,6 +37,7 @@ defmodule Mjolnir.Deploy.BuildPlan do
     field(:port, pos_integer())
     field(:base_image, String.t() | nil, default: nil)
 
+    field(:volumes, map() | nil, default: nil)
     field(:guest, %{base: String.t(), files: [String.t()]} | nil, default: nil)
     field(:memory_mb, pos_integer() | nil, default: nil)
 

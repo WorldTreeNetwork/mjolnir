@@ -253,6 +253,7 @@ defmodule Mjolnir.Deploy.Manifest do
          {:ok, runtime} <- fetch_optional_string(map, "runtime", ""),
          {:ok, base_image} <- fetch_optional_name(map, "base_image"),
          {:ok, guest} <- fetch_guest(map),
+         {:ok, volumes} <- fetch_volumes(map, guest),
          {:ok, memory_mb} <- fetch_guest_memory(map, guest) do
       {:ok,
        %BuildPlan{
@@ -264,8 +265,17 @@ defmodule Mjolnir.Deploy.Manifest do
          base_image: base_image,
          build: build,
          guest: guest,
+         volumes: volumes,
          memory_mb: memory_mb
        }}
+    end
+  end
+
+  defp fetch_volumes(map, guest) do
+    case Mjolnir.Volumes.parse(map["volumes"]) do
+      {:ok, nil} -> {:ok, nil}
+      {:ok, s} when is_nil(guest) -> {:ok, s}
+      _ -> {:error, {:invalid_manifest, "invalid [volumes] or unsupported guest"}}
     end
   end
 

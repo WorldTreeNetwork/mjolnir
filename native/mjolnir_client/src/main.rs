@@ -74,6 +74,8 @@ enum Command {
     /// Spawn a new VM
     #[command(next_help_heading = "VM Operations")]
     Spawn {
+        #[command(flatten)]
+        volumes: VolumeMount,
         /// Mjolnir API base URL
         #[arg(long)]
         api: Option<String>,
@@ -427,6 +429,20 @@ enum Command {
         action: SnapshotAction,
     },
 
+    /// Manage persistent Linux workspace and data volumes
+    #[command(next_help_heading = "Storage")]
+    Volume {
+        #[arg(long, global = true)]
+        api: Option<String>,
+        #[arg(long, global = true, env = "MJOLNIR_TOKEN")]
+        token: Option<String>,
+        /// Canonical account ID for the operator socket
+        #[arg(long, global = true)]
+        owner: Option<String>,
+        #[command(subcommand)]
+        action: VolumeAction,
+    },
+
     // --- Storage ---
     /// List @base catalog names and unmanaged subvolumes
     #[command(next_help_heading = "Storage")]
@@ -567,6 +583,48 @@ enum Command {
     Server {
         #[command(subcommand)]
         action: server::ServerCommand,
+    },
+}
+
+#[derive(clap::Args, Default, serde::Serialize)]
+struct VolumeMount {
+    /// Mount this named volume on /workspace
+    #[arg(long)]
+    workspace: Option<String>,
+    #[arg(long="workspace-mode", requires="workspace", value_parser=["ro","rw"])]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mode: Option<String>,
+    /// Read-only volume on /data
+    #[arg(long, requires = "workspace")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    data: Option<String>,
+    #[arg(long, requires = "data")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    data_owner: Option<String>,
+    #[arg(long, requires = "workspace")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scratch_gib: Option<u32>,
+}
+
+#[derive(Subcommand, serde::Serialize)]
+#[serde(tag = "action", rename_all = "lowercase")]
+enum VolumeAction {
+    List,
+    Create {
+        name: String,
+        #[arg(long, default_value_t = 16)]
+        quota_gib: u32,
+        /// Account allowed to attach this as read-only data (repeatable)
+        #[arg(long = "reader")]
+        readers: Vec<String>,
+    },
+    Snapshot {
+        source: String,
+        name: String,
+    },
+    Fork {
+        source: String,
+        name: String,
     },
 }
 
@@ -1061,6 +1119,7 @@ async fn run_control_plane(
         Command::Compute { command } => compute::run(command, &profile).await,
         // --- VM Operations ---
         Command::Spawn {
+            volumes,
             api,
             connect,
             token,
@@ -1112,6 +1171,7 @@ async fn run_control_plane(
                 &allow,
                 space,
                 &publish_udp,
+                &volumes,
                 &mk,
             )
             .await
@@ -1245,6 +1305,12 @@ async fn run_control_plane(
         } => connect::cmd_proxy_target(&profile, &api, &token, &target, port, relay, &ip).await,
 
         // --- Snapshots ---
+        Command::Volume {
+            api,
+            token,
+            owner,
+            action,
+        } => api::cmd_volume(&profile, &api, &token, owner, action).await,
         Command::Snapshot { action } => match action {
             SnapshotAction::Create {
                 id,
@@ -1692,4 +1758,25 @@ mod tests {
             _ => panic!("expected Message"),
         }
     }
+}
+
+#[test]
+fn volume_cli_payloads() {
+    let cli = Cli::try_parse_from(["mj", "spawn", "--workspace", "lab", "--data", "raw"]).unwrap();
+    let Command::Spawn { volumes, .. } = cli.command else {
+        panic!()
+    };
+    assert_eq!(
+        serde_json::json!(volumes),
+        serde_json::json!({"workspace":"lab","data":"raw"})
+    );
+    let cli = Cli::try_parse_from(["mj", "volume", "fork", "base", "next"]).unwrap();
+    let Command::Volume { action, .. } = cli.command else {
+        panic!()
+    };
+    assert_eq!(
+        serde_json::json!(action),
+        serde_json::json!({"action":"fork","source":"base","name":"next"})
+    );
+    assert!(Cli::try_parse_from(["mj", "spawn", "--data", "raw"]).is_err());
 }

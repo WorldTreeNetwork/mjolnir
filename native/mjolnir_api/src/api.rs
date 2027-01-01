@@ -507,6 +507,7 @@ pub async fn await_pty(
 /// the request body so the host applies its defaults.
 #[derive(Default)]
 pub struct SpawnOptions {
+    pub volumes: Option<serde_json::Value>,
     pub memory_mb: Option<u32>,
     pub snapshot: Option<String>,
     pub base_image: Option<String>,
@@ -574,6 +575,9 @@ pub async fn spawn_vm(
     }
     if let Some(space) = opts.space {
         body["space"] = serde_json::json!(space);
+    }
+    if let Some(volumes) = &opts.volumes {
+        body["volumes"] = volumes.clone();
     }
     if !opts.published_ports.is_empty() {
         body["published_ports"] = published_ports_json(&opts.published_ports);

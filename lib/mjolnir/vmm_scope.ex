@@ -62,6 +62,13 @@ defmodule Mjolnir.VmmScope do
   end
 
   def wrapper(hypervisor_argv, daemons) do
+    # The scope shell and its children inherit the open file description.
+    # BEAM restarts and detach/reattach never release a live writer's lock.
+    locks =
+      for %{writer_lock: path} <- daemons, into: "" do
+        "exec {writer}<" <> quote_arg(path) <> " || exit 1\nflock -n \"$writer\" || exit 75\n"
+      end
+
     starts =
       Enum.map_join(daemons, "\n", fn daemon ->
         # Each daemon's output goes to a file, never to the orchestrator's pipe.
@@ -91,6 +98,7 @@ defmodule Mjolnir.VmmScope do
     trap cleanup EXIT
     trap 'exit 143' TERM INT
     trap '' HUP
+    #{locks}
     #{starts}
     #{readiness}
     #{command(hypervisor_argv)} < /dev/null >> /dev/null 2>&1 &

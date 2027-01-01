@@ -160,7 +160,7 @@ defmodule Mjolnir.VM do
 
   @bun_kind_strings ["bun-microkernel", "bun_microkernel"]
 
-  @config_key_allowlist ~w(vcpus memory_mb enable_iroh ssh_public_key owner_id snapshot preserve_iroh_key secrets_mode extra_mounts restart_policy published_ports)
+  @config_key_allowlist ~w(vcpus memory_mb enable_iroh ssh_public_key owner_id snapshot preserve_iroh_key secrets_mode extra_mounts volumes restart_policy published_ports)
 
   # await_boot blocks the caller until do_boot completes. Non-managed boots are
   # comfortably under 30s. A :managed secrets boot ALSO creates/opens a LUKS
@@ -201,6 +201,7 @@ defmodule Mjolnir.VM do
           optional(:preserve_iroh_key) => boolean(),
           optional(:enable_iroh) => boolean(),
           optional(:owner_id) => String.t() | nil,
+          optional(:volumes) => map() | nil,
           optional(:extra_mounts) => list(extra_mount()),
           optional(:published_ports) => list(map()),
           optional(:secrets_mode) => :none | :ephemeral | :persistent | :managed,
@@ -261,7 +262,8 @@ defmodule Mjolnir.VM do
   def spawn(opts \\ %{}) do
     with {:ok, opts} <- prepare_guest_kind(opts) do
       result =
-        with :ok <- Mjolnir.Unikernel.preflight(opts),
+        with :ok <- Mjolnir.Volumes.validate_spawn(opts),
+             :ok <- Mjolnir.Unikernel.preflight(opts),
              {:ok, opts} <- resolve_spawn_network(opts),
              :ok <- reject_memory_snapshot_spawn(opts),
              :ok <- reject_live_iroh_identity(opts),
@@ -339,6 +341,13 @@ defmodule Mjolnir.VM do
   defp reject_live_iroh_identity(_opts), do: :ok
 
   defp do_spawn(opts) do
+    Mjolnir.Volumes.with_writer(opts[:owner_id], opts[:volumes], fn ->
+      with :ok <- Mjolnir.Volumes.check_writer(opts[:owner_id], opts[:volumes]),
+           do: start_child_and_wait(opts)
+    end)
+  end
+
+  defp start_child_and_wait(opts) do
     vm_id = opts.id
 
     case DynamicSupervisor.start_child(
@@ -347,7 +356,9 @@ defmodule Mjolnir.VM do
          ) do
       {:ok, pid} ->
         # Wait for boot to complete
-        case GenServer.call(pid, :await_boot, await_boot_timeout(opts)) do
+        timeout = if opts[:volumes], do: :infinity, else: await_boot_timeout(opts)
+
+        case GenServer.call(pid, :await_boot, timeout) do
           {:ok, vm} -> {:ok, vm}
           {:error, reason} -> {:error, reason}
         end
@@ -472,6 +483,14 @@ defmodule Mjolnir.VM do
     GenServer.call(via_tuple(vm_id), {:revoke_pty, xid})
   catch
     :exit, _ -> {:error, :not_found}
+  end
+
+  @doc "Stop a running service for replacement, retaining its root for rollback."
+  def park_for_handoff(id, record, unit) do
+    case registered_process(id) do
+      nil -> {:error, :previous_not_running}
+      pid -> GenServer.call(pid, {:park_for_handoff, record, unit}, :infinity)
+    end
   end
 
   @doc """
@@ -939,8 +958,9 @@ defmodule Mjolnir.VM do
 
       [] ->
         case Mjolnir.StateStore.get(vm_id) do
-          {:ok, _record} ->
+          {:ok, record} ->
             rootfs = Mjolnir.Reconcile.rootfs_path(vm_id)
+            if record.spawn_config["volumes"], do: Mjolnir.Volumes.discard_scratch(record.uuid)
 
             case Mjolnir.BTRFS.trash_subvolume(rootfs) do
               {:ok, _trash_path} -> Mjolnir.StateStore.delete(vm_id)
@@ -1328,7 +1348,8 @@ defmodule Mjolnir.VM do
   def spawn_with_id(opts) do
     vm_id = opts[:id] || raise ArgumentError, ":id is required for spawn_with_id"
 
-    with {:ok, opts} <- resolve_spawn_network(opts),
+    with :ok <- Mjolnir.Volumes.validate_spawn(opts),
+         {:ok, opts} <- resolve_spawn_network(opts),
          :ok <- reject_memory_snapshot_spawn(opts) do
       do_spawn(Map.put(opts, :id, vm_id))
     end
@@ -1394,7 +1415,12 @@ defmodule Mjolnir.VM do
 
       {:ok, _} ->
         try do
-          do_resume(record)
+          cfg = record.spawn_config
+
+          Mjolnir.Volumes.with_writer(cfg["owner_id"], cfg["volumes"], fn ->
+            with :ok <- Mjolnir.Volumes.check_writer(cfg["owner_id"], cfg["volumes"]),
+                 do: do_resume(record)
+          end)
         after
           Registry.unregister(Mjolnir.VMRegistry, {:resume, uuid})
         end
@@ -1424,6 +1450,7 @@ defmodule Mjolnir.VM do
       # because the policy was dropped. Reconcile still refuses to boot a
       # dead :never record. Attach does not boot either.
       restart_policy: normalize_restart_policy(Map.get(cfg, "restart_policy")),
+      volumes: cfg["volumes"],
       extra_mounts: decode_extra_mounts(Map.get(cfg, "extra_mounts")),
       # Absent on records written before published ports existed.
       published_ports: Mjolnir.PublishedPorts.decode(Map.get(cfg, "published_ports")),
@@ -1780,7 +1807,9 @@ defmodule Mjolnir.VM do
   # usually still in the mailbox when the boot fails, and stopping would
   # answer it with an EXIT instead of the reason. bun_microkernel callers
   # (deploy) need the reason and its serial tail, so take that call now.
-  defp reply_queued_await_boot(%{config: %{guest_kind: :bun_microkernel}}, reply) do
+  defp reply_queued_await_boot(%{config: config}, reply)
+       when config.guest_kind == :bun_microkernel or
+              (is_map_key(config, :volumes) and not is_nil(config.volumes)) do
     receive do
       {:"$gen_call", from, :await_boot} -> GenServer.reply(from, reply)
     after
@@ -1795,6 +1824,22 @@ defmodule Mjolnir.VM do
   def in_time?(now, expiry), do: now <= expiry
 
   @impl true
+  def handle_call({:park_for_handoff, record, unit}, _, state) do
+    if state.state == :running and Mjolnir.StateStore.get(state.id) == {:ok, record} do
+      with {:ok, _} <- execute_command(state, "systemctl stop -- #{unit} && sync", 100_000),
+           :ok <- Mjolnir.StateStore.put(%{record | intent: :stopped}) do
+        # A normal stop owns scope teardown. The parked state preserves the root.
+        {:stop, :normal, :ok, %{state | state: :stopped}}
+      else
+        _ ->
+          _ = execute_command(state, "systemctl start -- #{unit}")
+          {:reply, {:error, :previous_not_parked}, state}
+      end
+    else
+      {:reply, {:error, :previous_not_parked}, state}
+    end
+  end
+
   def handle_call(:await_boot, _from, %{state: :running} = state) do
     {:reply, {:ok, state}, state}
   end
@@ -2078,6 +2123,9 @@ defmodule Mjolnir.VM do
       {:error, _reason} = err -> {:reply, err, state}
     end
   end
+
+  def handle_call({:freeze, _, _}, _, %{config: %{volumes: spec}} = state) when not is_nil(spec),
+    do: {:reply, {:error, :volumes_cannot_freeze}, state}
 
   def handle_call({:freeze, _name, _opts}, _from, %{state: state_name} = state)
       when state_name != :running do
@@ -2659,6 +2707,7 @@ defmodule Mjolnir.VM do
     end
 
     unless preserve do
+      if Map.get(state.config, :volumes), do: Mjolnir.Volumes.discard_scratch(state.id)
       _ = Mjolnir.StateStore.delete(state.id)
 
       if Map.get(state.config, :guest_kind) == :unikernel and
@@ -2795,6 +2844,13 @@ defmodule Mjolnir.VM do
   defp normalize_restart_policy("never"), do: :never
   defp normalize_restart_policy(_), do: :always
 
+  defp normalize_volumes(nil), do: nil
+
+  defp normalize_volumes(spec) do
+    {:ok, normalized} = Mjolnir.Volumes.parse(spec)
+    normalized
+  end
+
   defp build_config(opts) do
     kind = opts[:kind] || :linux
 
@@ -2837,6 +2893,7 @@ defmodule Mjolnir.VM do
       # Map.get(state.config, :extra_mounts, []) to start the extra virtiofsd
       # shares. Before this it was never copied from spawn opts, so any
       # :extra_mounts passed to spawn/1 was silently dropped (gge.1.9).
+      volumes: normalize_volumes(opts[:volumes]),
       extra_mounts: opts[:extra_mounts] || [],
       # Parsed, resolved and claimed in init/1 before this is built.
       published_ports: opts[:published_ports] || []
@@ -3534,7 +3591,13 @@ defmodule Mjolnir.VM do
            virtiofsd_socket = Mjolnir.VirtioFS.socket_path(socket_dir, state.id),
            {:ok, virtiofsd_port} <- Mjolnir.VirtioFS.prepare(rootfs_path, virtiofsd_socket),
            _ = boot_partial_put(:virtiofsd_port, virtiofsd_port),
-           extra_mounts = Map.get(state.config, :extra_mounts, []),
+           {:ok, extra_mounts} <-
+             Mjolnir.Volumes.prepare(
+               state.owner_id,
+               Map.get(state.config, :volumes),
+               state.id,
+               Map.get(state.config, :extra_mounts, [])
+             ),
            {:ok, extra_virtiofsd_ports} <-
              Mjolnir.VirtioFS.prepare_many(socket_dir, state.id, extra_mounts),
            _ = boot_partial_put(:extra_virtiofsd_ports, extra_virtiofsd_ports),
@@ -3584,7 +3647,8 @@ defmodule Mjolnir.VM do
 
         complete_guest_setup(booted)
       else
-        {:error, :still_booting} ->
+        {:error, :still_booting}
+        when not is_map_key(state.config, :volumes) or is_nil(state.config.volumes) ->
           {:still_booting, adopt_live_boot(state, socket_path, vsock_path, serial_path)}
 
         error ->
@@ -3596,6 +3660,10 @@ defmodule Mjolnir.VM do
   rescue
     e ->
       cleanup_partial_boot(state.hypervisor, nil, nil, nil)
+
+      if Map.get(state.config, :volumes) && !state.resume_mode,
+        do: Mjolnir.Volumes.discard_scratch(state.id)
+
       {:error, {:boot_exception, e}}
   end
 
@@ -3609,8 +3677,8 @@ defmodule Mjolnir.VM do
     # idempotent re-pushes that would restart iroh. Fresh spawns probe empty.
     probe = probe_resume_state_safe(state, vsock_path)
 
-    with :ok <-
-           maybe_configure_network(state, probe, vsock_path, state.net_config.guest_ip) do
+    with :ok <- mount_volumes(vsock_path, Map.get(state.config, :volumes)),
+         :ok <- maybe_configure_network(state, probe, vsock_path, state.net_config.guest_ip) do
       if state.ssh_public_key do
         case maybe_configure_ssh(state, probe, vsock_path, state.ssh_public_key) do
           :ok -> Logger.info("SSH keys ok for VM #{state.id}")
@@ -3790,7 +3858,9 @@ defmodule Mjolnir.VM do
   defp handle_boot_failure(state, error, socket_path, vsock_path, serial_path) do
     partial = Process.get(:boot_partial, %{})
 
-    if (not state.resume_mode and partial[:rootfs_path]) && transient_boot_error?(error) do
+    if (not state.resume_mode and is_nil(Map.get(state.config, :volumes)) and
+          partial[:rootfs_path]) &&
+         transient_boot_error?(error) do
       Logger.warning(
         "VM #{state.id}: transient boot failure (#{inspect(error)}); " <>
           "preserving rootfs and persisting :running record for Reconcile retry"
@@ -3803,6 +3873,9 @@ defmodule Mjolnir.VM do
     end
 
     cleanup_partial_boot(state.hypervisor, socket_path, vsock_path, serial_path)
+
+    if Map.get(state.config, :volumes) && !state.resume_mode,
+      do: Mjolnir.Volumes.discard_scratch(state.id)
   end
 
   # Recognize boot failures that are worth retrying (resource pressure, timing)
@@ -4423,6 +4496,17 @@ defmodule Mjolnir.VM do
 
   defp parse_iroh_status_response(other) do
     {:error, {:unexpected_response, other}}
+  end
+
+  defp mount_volumes(_, nil), do: :ok
+
+  defp mount_volumes(socket, spec) do
+    request = Mjolnir.Vsock.Protocol.exec_request(Mjolnir.Volumes.mount_command(spec))
+
+    case vsock_request(socket, request) do
+      {:ok, %{"exit_code" => 0}} -> :ok
+      _ -> {:error, :required_volume_mount_failed}
+    end
   end
 
   defp configure_guest_network(vsock_path, guest_ip) do
@@ -5220,6 +5304,11 @@ defmodule Mjolnir.VM do
       end
 
     spawn_config =
+      if Map.get(state.config, :volumes),
+        do: Map.put(spawn_config, "volumes", state.config.volumes),
+        else: spawn_config
+
+    spawn_config =
       case encode_extra_mounts(Map.get(state.config, :extra_mounts, [])) do
         [] -> spawn_config
         mounts -> Map.put(spawn_config, "extra_mounts", mounts)
@@ -5377,6 +5466,11 @@ defmodule Mjolnir.VM do
       restart_policy: state.restart_policy,
       published_ports: Mjolnir.PublishedPorts.encode(Map.get(state.config, :published_ports, []))
     }
+    |> then(fn config ->
+      if Map.get(state.config, :volumes),
+        do: Map.put(config, :volumes, state.config.volumes),
+        else: config
+    end)
   end
 
   defp normalize_config_keys(config) do

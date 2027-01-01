@@ -170,6 +170,16 @@ defmodule Mjolnir.Deploy.Registry do
   end
 
   @impl true
+  def handle_call({:put, app_name, %{expected_vm: expected} = attrs}, from, state) do
+    case lookup(state.table, app_name) do
+      %{service_vm_id: ^expected} ->
+        handle_call({:put, app_name, Map.delete(attrs, :expected_vm)}, from, state)
+
+      _ ->
+        {:reply, {:error, :deployment_changed}, state}
+    end
+  end
+
   def handle_call({:put, app_name, attrs}, _from, %{dir: dir, table: table} = state) do
     existing = lookup(table, app_name)
     entry = build_entry(app_name, attrs, existing)
@@ -348,7 +358,8 @@ defmodule Mjolnir.Deploy.Registry do
 
   # Domain is filled by the caller from the stored entry. Kept here so the
   # map shape is stable; `commit` reads `entry.custom_domain`.
-  defp names_vm?(rows, canonical_id) do
+  @doc false
+  def names_vm?(rows, canonical_id) do
     Enum.any?(rows, fn row ->
       is_binary(row.service_vm_id) and canonical(row.service_vm_id) == canonical_id
     end) or extra_names?(canonical_id, rows)

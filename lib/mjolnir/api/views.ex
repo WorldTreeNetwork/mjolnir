@@ -251,5 +251,6 @@ defmodule Mjolnir.API.Views do
       base_image: config.base_image,
       snapshot: config.snapshot
     }
+    |> Map.merge(Map.take(config, [:volumes]))
   end
 end

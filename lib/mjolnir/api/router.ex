@@ -296,6 +296,42 @@ defmodule Mjolnir.API.Router do
     end
   end
 
+  get "/api/volumes" do
+    volume_request(conn, "vms:read", &Mjolnir.Volumes.list/1)
+  end
+
+  post "/api/volumes" do
+    volume_request(conn, "vms:spawn", &Mjolnir.Volumes.create(&1, conn.body_params))
+  end
+
+  defp volume_request(conn, scope, fun) do
+    conn = require_scope(conn, scope)
+
+    if conn.halted do
+      conn
+    else
+      with {:ok, owner} <-
+             Mjolnir.Deploy.Owner.resolve(
+               conn.assigns[:user_id],
+               List.first(get_req_header(conn, "x-owner-id"))
+             ),
+           {:ok, result} <- fun.(owner) do
+        json(conn, 200, %{result: result})
+      else
+        {:error, reason} ->
+          status =
+            case reason do
+              :volume_exists -> 409
+              :volume_not_found -> 404
+              :volume_storage_failed -> 503
+              _ -> 400
+            end
+
+          json(conn, status, %{error: to_string(reason)})
+      end
+    end
+  end
+
   # Spawn a new VM
   post "/api/vms" do
     conn = require_scope(conn, "vms:spawn")
@@ -312,6 +348,9 @@ defmodule Mjolnir.API.Router do
 
         # Owner stamped as for any spawn: the operator principal is not an
         # account; Deploy.Owner.resolve names it (header or `sub`).
+        {:bun_microkernel, _} when is_map_key(conn.body_params, "volumes") ->
+          json(conn, 400, %{error: "invalid_volumes"})
+
         {:bun_microkernel, base} ->
           case Mjolnir.Deploy.Owner.resolve(
                  conn.assigns[:user_id],
@@ -2044,6 +2083,8 @@ defmodule Mjolnir.API.Router do
   defp not_ready_cause({tag, _}) when is_atom(tag), do: Atom.to_string(tag)
   defp not_ready_cause(_), do: "not_ready"
 
+  defp spawn_failure(conn, :volume_busy), do: json(conn, 409, %{error: "volume_busy"})
+
   defp spawn_failure(conn, :boot_timeout) do
     json(conn, 500, %{
       error: "spawn_failed",
@@ -2148,6 +2189,18 @@ defmodule Mjolnir.API.Router do
               :reflect_client_key_invalid
             ] do
     json(conn, 500, %{error: "spawn_failed", reason: Atom.to_string(reason)})
+  end
+
+  defp spawn_failure(conn, reason)
+       when reason in [
+              :invalid_volumes,
+              :volume_not_found,
+              :readonly_snapshot,
+              :reserved_volume_tag,
+              :required_volume_mount_failed,
+              :volume_storage_failed
+            ] do
+    json(conn, 400, %{error: to_string(reason)})
   end
 
   defp spawn_failure(conn, _reason) do
@@ -2673,6 +2726,13 @@ defmodule Mjolnir.API.Router do
 
         _ ->
           Keyword.put(opts, :_validation_error, "secrets must be a JSON object")
+      end
+
+    opts =
+      case Mjolnir.Volumes.parse(conn.body_params["volumes"]) do
+        {:ok, nil} -> opts
+        {:ok, s} -> Keyword.put(opts, :volumes, s)
+        _ -> Keyword.put(opts, :_validation_error, "invalid_volumes")
       end
 
     # Short-circuit on any validation error (base_image, snapshot, etc.)
@@ -3243,6 +3303,9 @@ defmodule Mjolnir.API.Router do
     cond do
       allowed == [] ->
         {:error, "extra_mounts disabled: no allowed_mount_prefixes configured"}
+
+      Mjolnir.Volumes.protected_path?(expanded) ->
+        {:error, "reserved storage"}
 
       String.contains?(expanded, "..") ->
         {:error, "mount path must not contain '..'"}

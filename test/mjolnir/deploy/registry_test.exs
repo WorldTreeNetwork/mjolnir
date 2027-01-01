@@ -24,6 +24,31 @@ defmodule Mjolnir.Deploy.RegistryTest do
     {:ok, dir: dir, name: name, pid: pid}
   end
 
+  test "a stale volume cutover or rollback cannot displace another deployment", %{name: name} do
+    attrs = %{
+      service_vm_id: "current",
+      release_snapshot: "release",
+      url: "https://app.example.org"
+    }
+
+    assert {:ok, _} = Registry.put(name, "app", attrs)
+
+    assert {:error, :deployment_changed} =
+             Registry.put(name, "app", Map.put(attrs, :expected_vm, "older"))
+
+    assert {:ok, _} =
+             Registry.put(
+               name,
+               "app",
+               Map.merge(attrs, %{service_vm_id: "next", expected_vm: "current"})
+             )
+
+    assert {:error, :deployment_changed} =
+             Registry.put(name, "app", Map.put(attrs, :expected_vm, "current"))
+
+    assert {:ok, %{service_vm_id: "next"}} = Registry.get(name, "app")
+  end
+
   describe "put/get round-trip" do
     test "put then get returns the same entry", %{name: name} do
       assert {:ok, entry} =

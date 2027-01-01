@@ -35,6 +35,7 @@ defmodule Mjolnir.Deploy.Runtime do
   """
 
   require Logger
+  alias Mjolnir.Deploy.VolumeHandoff
 
   @secrets_target "mjolnir-secrets.target"
   @secrets_target_path "/etc/systemd/system/mjolnir-secrets.target"
@@ -146,8 +147,15 @@ defmodule Mjolnir.Deploy.Runtime do
     start_command = fetch!(plan, :start_command)
     boot = Map.merge(%{snapshot: release_snapshot, enable_iroh: true}, Map.new(spawn_opts))
 
+    spec = Map.get(plan, :volumes) || boot[:volumes]
+    boot = if spec, do: Map.put(boot, :volumes, spec), else: boot
     secrets_mode = Map.get(boot, :secrets_mode)
-    unit = systemd_unit(app_name, start_command, port, workdir, secrets_mode: secrets_mode)
+
+    unit =
+      systemd_unit(app_name, start_command, port, workdir,
+        secrets_mode: secrets_mode,
+        volumes: spec
+      )
 
     Logger.info("Deploy.Runtime: starting service '#{app_name}' from #{release_snapshot}")
 
@@ -160,20 +168,22 @@ defmodule Mjolnir.Deploy.Runtime do
       true ->
         case admit(ops, app_name, prev, custom_domain_opt) do
           :ok ->
-            do_start(
-              ops,
-              app_name,
-              release_snapshot,
-              port,
-              boot,
-              workdir,
-              domain,
-              ticket_timeout,
-              custom_domain_opt,
-              owner_id_opt,
-              secrets_mode,
-              unit
-            )
+            VolumeHandoff.run(ops, app_name, prev, boot, fn ops ->
+              do_start(
+                ops,
+                app_name,
+                release_snapshot,
+                port,
+                boot,
+                workdir,
+                domain,
+                ticket_timeout,
+                custom_domain_opt,
+                owner_id_opt,
+                secrets_mode,
+                unit
+              )
+            end)
 
           {:error, _} = err ->
             err
@@ -328,28 +338,36 @@ defmodule Mjolnir.Deploy.Runtime do
       {:ok, vm} ->
         vm_id = Map.fetch!(vm, :id)
 
-        case secrets_gate(boot, vm) do
-          :ok ->
-            finish(
-              ops,
-              app_name,
-              release_snapshot,
-              vm_id,
-              unit,
-              workdir,
-              port,
-              domain,
-              ticket_timeout,
-              custom_domain_opt,
-              owner_id_opt,
-              secrets_mode
-            )
+        ops = Map.put(ops, :volume_service, boot[:volumes] != nil)
 
-          {:error, reason} ->
-            # Do not leave a VM running that is one `systemctl start` away from
-            # writing plaintext where an encrypted volume was supposed to be.
-            _ = ops.stop.(vm_id)
-            {:error, reason}
+        try do
+          case secrets_gate(boot, vm) do
+            :ok ->
+              finish(
+                ops,
+                app_name,
+                release_snapshot,
+                vm_id,
+                unit,
+                workdir,
+                port,
+                domain,
+                ticket_timeout,
+                custom_domain_opt,
+                owner_id_opt,
+                secrets_mode
+              )
+
+            {:error, reason} ->
+              # Do not leave a VM running that is one `systemctl start` away from
+              # writing plaintext where an encrypted volume was supposed to be.
+              teardown(ops, vm_id)
+              {:error, reason}
+          end
+        catch
+          kind, reason ->
+            teardown(ops, vm_id)
+            :erlang.raise(kind, reason, __STACKTRACE__)
         end
 
       {:error, reason} ->
@@ -407,7 +425,8 @@ defmodule Mjolnir.Deploy.Runtime do
          secrets_mode
        ) do
     with {:ok, ticket} <- await_ticket(ops, vm_id, ticket_timeout),
-         :ok <- install_unit(ops, vm_id, app_name, unit, workdir, secrets_mode) do
+         :ok <- install_unit(ops, vm_id, app_name, unit, workdir, secrets_mode),
+         :ok <- volume_ready(ops, vm_id, port) do
       url = gateway_url(ticket, port, domain)
 
       # Read the prior entry ONCE, before Registry.put. put rebuilds a fresh
@@ -497,6 +516,7 @@ defmodule Mjolnir.Deploy.Runtime do
   # immediate cutover from before retirement existed.
   defp commit(ops, app_name, attrs, prev_entry, new_vm_id) do
     attrs = drop_blank_domain(attrs)
+    attrs = if ops[:parked], do: Map.put(attrs, :expected_vm, ops.parked), else: attrs
 
     case ops.registry_put.(app_name, attrs) do
       {:ok, written} ->
@@ -506,9 +526,31 @@ defmodule Mjolnir.Deploy.Runtime do
 
         if present_domain?(domain) and ops[:routes_enabled] == true do
           port = Map.get(written, :port)
-          {:ok, finish_routed(ops, app_name, report, domain, new_vm_id, port), written}
+
+          route =
+            if ops[:parked] do
+              try do
+                finish_routed(ops, app_name, report, domain, new_vm_id, port)
+              catch
+                _, _ -> :pending
+              end
+            else
+              finish_routed(ops, app_name, report, domain, new_vm_id, port)
+            end
+
+          if ops[:parked] && route != :confirmed do
+            restored = ops.registry_put.(app_name, Map.put(prev_entry, :expected_vm, new_vm_id))
+            Mjolnir.Gateway.RouteReconciler.trigger()
+
+            case restored do
+              {:ok, _} -> {:error, :route_unconfirmed}
+              error -> {:error, {:route_restore_failed, error}}
+            end
+          else
+            {:ok, route, written}
+          end
         else
-          stop_displaced(ops, app_name, report, new_vm_id)
+          unless ops[:parked], do: stop_displaced(ops, app_name, report, new_vm_id)
           Mjolnir.Gateway.RouteReconciler.trigger()
           {:ok, :immediate, written}
         end
@@ -607,6 +649,9 @@ defmodule Mjolnir.Deploy.Runtime do
 
       report.named ->
         keep_previous(ops, app_name, report, new_vm_id, "named", domain)
+
+      ops[:parked] == prev ->
+        :confirmed
 
       true ->
         # The worker reads the address of the previous VM and asks each question of it.
@@ -931,6 +976,29 @@ defmodule Mjolnir.Deploy.Runtime do
 
   # --- systemd unit installation --------------------------------------------
 
+  defp volume_unit(nil), do: ""
+
+  defp volume_unit(spec) do
+    """
+    ExecStartPre=/bin/sh -ec '#{Mjolnir.Volumes.mount_command(spec)}'
+    ExecStartPre=/bin/mkdir -p /scratch/cache /scratch/tmp /scratch/downloads /scratch/venvs /scratch/duckdb
+    Environment=TMPDIR=/scratch/tmp XDG_CACHE_HOME=/scratch/cache UV_PROJECT_ENVIRONMENT=/scratch/venvs/project UV_CACHE_DIR=/scratch/cache/uv PIP_CACHE_DIR=/scratch/cache/pip PYTHONPYCACHEPREFIX=/scratch/cache/python
+    """
+  end
+
+  defp volume_ready(%{volume_service: true} = ops, id, port) do
+    case ops.exec.(
+           id,
+           "timeout 20 bash -c 'until : > /dev/tcp/127.0.0.1/#{port}; do sleep 0.2; done'",
+           timeout: 25000
+         ) do
+      {:ok, _} -> :ok
+      {:error, reason} -> {:error, {:volume_service_unready, reason}}
+    end
+  end
+
+  defp volume_ready(_, _, _), do: :ok
+
   defp install_unit(ops, vm_id, app_name, unit, workdir, secrets_mode) do
     unit_path = "/etc/systemd/system/#{unit_name(app_name)}"
     # Materialize the WorkingDirectory first: a missing dir is a hard
@@ -962,6 +1030,16 @@ defmodule Mjolnir.Deploy.Runtime do
   defp target_prelude(_), do: ""
 
   defp teardown(ops, vm_id) do
+    if ops[:volume_service] do
+      case ops.disarm.(vm_id) do
+        :ok ->
+          :ok
+
+        error ->
+          Logger.error("volume candidate #{vm_id} could not be disarmed: #{inspect(error)}")
+      end
+    end
+
     case ops.stop.(vm_id) do
       :ok ->
         :ok
@@ -995,7 +1073,7 @@ defmodule Mjolnir.Deploy.Runtime do
     WorkingDirectory=#{workdir}
     Environment=HOST=0.0.0.0
     Environment=PORT=#{port}
-    ExecStart=/bin/sh -lc '#{escape_single_quotes(start_command)}'
+    #{volume_unit(opts[:volumes])}ExecStart=/bin/sh -lc '#{escape_single_quotes(start_command)}'
     Restart=on-failure
     RestartSec=2
 
@@ -1114,6 +1192,12 @@ defmodule Mjolnir.Deploy.Runtime do
 
   defp default_ops do
     %{
+      record: &Mjolnir.StateStore.get/1,
+      park: &Mjolnir.VM.park_for_handoff/3,
+      disarm: &VolumeHandoff.disarm/1,
+      recover: &VolumeHandoff.recover/2,
+      retire: &VolumeHandoff.retire/1,
+      exclusive: &VolumeHandoff.exclusive?/2,
       spawn: &Mjolnir.VM.spawn/1,
       exec: &Mjolnir.VM.exec/3,
       get_ticket: &Mjolnir.Deploy.Ticket.get/1,
