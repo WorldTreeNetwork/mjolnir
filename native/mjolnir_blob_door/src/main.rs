@@ -9,8 +9,8 @@ use futures_util::FutureExt;
 use mjolnir_blob_door::gateway;
 use mjolnir_blob_door::s3::S3Canonical;
 use mjolnir_blob_door::{
-    resolve_cache_dir, router, AppState, DiskCache, MemoryStore, DEFAULT_BIND, DEFAULT_BTRFS_ROOT,
-    DEFAULT_CACHE_BYTES, DEFAULT_CACHE_DIR, DEFAULT_MAX_BYTES,
+    resolve_cache_dir, router, AppState, DiskCache, FsStore, MemoryStore, DEFAULT_BIND,
+    DEFAULT_BTRFS_ROOT, DEFAULT_CACHE_BYTES, DEFAULT_CACHE_DIR, DEFAULT_MAX_BYTES,
 };
 use tokio::net::TcpListener;
 use tokio::signal::unix::{signal, SignalKind};
@@ -47,14 +47,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     if gateway_bind.is_some() && backend != "b2" {
         return Err("BLOB_DOOR_GATEWAY_BIND requires BLOB_DOOR_BACKEND=b2".into());
     }
+    let fs_dir = if backend == "fs" {
+        Some(fs_root()?)
+    } else {
+        None
+    };
     let requested_cache_dir = std::env::var("BLOB_DOOR_CACHE_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|_| {
-            if backend == "memory" {
-                std::env::temp_dir().join("mjolnir-blob-door-memory")
-            } else {
-                PathBuf::from(DEFAULT_CACHE_DIR)
-            }
+        .unwrap_or_else(|_| match backend.as_str() {
+            "memory" => std::env::temp_dir().join("mjolnir-blob-door-memory"),
+            "fs" => fs_cache_dir(fs_dir.as_ref().expect("fs root")),
+            _ => PathBuf::from(DEFAULT_CACHE_DIR),
         });
     let btrfs_root = std::env::var("MJOLNIR_BTRFS_ROOT")
         .map(PathBuf::from)
@@ -76,6 +79,30 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 bind,
                 AppState {
                     store: Arc::new(MemoryStore::new()),
+                    cache: Arc::new(cache),
+                    max_bytes,
+                },
+                None,
+            )
+            .await
+        }
+        "fs" => {
+            let root = fs_dir.expect("fs root");
+            let store = FsStore::open(&root).await?;
+            let root = store.root().to_path_buf();
+            if cache_dir == root || cache_dir.starts_with(&root) || root.starts_with(&cache_dir) {
+                return Err(format!(
+                    "BLOB_DOOR_FS_DIR ({}) and the cache ({}) must not nest",
+                    root.display(),
+                    cache_dir.display()
+                )
+                .into());
+            }
+            tracing::info!(dir = %root.display(), "blob door filesystem store");
+            serve(
+                bind,
+                AppState {
+                    store: Arc::new(store),
                     cache: Arc::new(cache),
                     max_bytes,
                 },
@@ -140,6 +167,23 @@ async fn serve<S: mjolnir_blob_door::CanonicalStore + 'static>(
             tracing::warn!(seconds = drain.as_secs(), "drain limit reached, closing open transfers");
             Ok(())
         }
+    }
+}
+
+fn fs_root() -> Result<PathBuf, Box<dyn std::error::Error + Send + Sync>> {
+    let raw = std::env::var("BLOB_DOOR_FS_DIR")
+        .map_err(|_| "BLOB_DOOR_BACKEND=fs requires BLOB_DOOR_FS_DIR")?;
+    if raw.is_empty() {
+        return Err("BLOB_DOOR_FS_DIR is empty".into());
+    }
+    Ok(PathBuf::from(raw))
+}
+
+/// Default cache sits beside the store so a Mac can run without `/var/lib/mjolnir`.
+fn fs_cache_dir(store: &PathBuf) -> PathBuf {
+    match store.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.join("mjolnir-blob-door-cache"),
+        _ => PathBuf::from("mjolnir-blob-door-cache"),
     }
 }
 

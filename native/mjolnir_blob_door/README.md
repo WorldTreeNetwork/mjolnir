@@ -46,3 +46,16 @@ to install this unit.
 `BLOB_DOOR_BACKEND=memory` is for tests only (loopback). Guests use
 `http://10.200.0.1:7222` after `blob_door_url` is injected into
 `/etc/mjolnir/vm.json`.
+
+Local development stores objects on disk (`BLOB_DOOR_BACKEND=fs`).
+The directory is the archive. The cache stays a separate directory
+beside it. No B2 credentials. Loopback only, same as `memory`.
+
+```
+BLOB_DOOR_BACKEND=fs \
+BLOB_DOOR_FS_DIR=$PWD/var/blob-door \
+cargo run -p mjolnir-blob-door
+```
+
+`BLOB_DOOR_CACHE_DIR` defaults to `var/mjolnir-blob-door-cache` next
+to that directory. Point Sites or a client at `http://127.0.0.1:7222`.

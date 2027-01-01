@@ -8,6 +8,7 @@
 //! Host disk is a write-through cache, not the archive.
 
 pub mod cache;
+pub mod fs;
 pub mod gateway;
 pub mod gateway_listener;
 pub mod http;
@@ -22,6 +23,7 @@ pub mod store;
 
 pub use cache::DiskCache;
 pub use http::{router, AppState};
+pub use fs::FsStore;
 pub use memory::MemoryStore;
 pub use put::{put_file, PutError};
 pub use store::{BlobStream, CanonicalStore, StoreError};
