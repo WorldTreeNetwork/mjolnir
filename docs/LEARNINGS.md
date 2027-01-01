@@ -150,3 +150,7 @@ Hard-won facts from folded changes. One dated line each.
 - **2026-12-31 / add-domain-edit-on-current-row:** The registry table is keyed by the exact app name, and its files by the name in lower case with other characters replaced. `Shop` and `shop` are two rows and one file, and after a restart only the last one written exists. A domain edit now refuses in that case (`row_identity`); a deploy or an adoption still overwrites the file (`mjolnir-08hs.30`).
 
 - **2027-01-01 / add-serialised-vm-stop** — Cite requirements and scenarios by name when a change amends another pending change. Both deltas cited in O3 had already moved to the [living spec](../openspec/specs/gateway-serving-query/spec.md) by the time O3 landed. Their line numbers no longer identified the edits.
+
+- **2027-01-01 / certificate renewal** — A log event from a release RPC can follow the caller’s group leader and disappear when that node exits. [The renewal worker](../lib/mjolnir/api/certs.ex) sets the log group leader locally for the call and restores it afterwards. Check the controller journal as well as the timer’s exit status.
+
+- **2027-01-01 / routed deploys** — A stop decision goes to the journal asynchronously and can be missing. Start with each replacement record, match the app and displaced VM, and inspect the VM itself if the decision is missing or anything other than `stopped`. See [the day-after check](../openspec/changes/archive/2027-01-01-add-serialised-vm-stop/rollout.md).
