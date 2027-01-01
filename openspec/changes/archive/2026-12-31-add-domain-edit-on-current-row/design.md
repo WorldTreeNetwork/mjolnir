@@ -81,7 +81,7 @@ So a domain edit never writes a VM id it read earlier, never changes a row its c
 1. It does not touch the stop of a previous VM: `deploy/runtime.ex`, `vm.ex` and `deploy/vm_lock.ex` are not edited, and their comparison with `87eec25f` stays (D3). The stop itself is `add-serialised-vm-stop`.
 2. It does not change the other two writers of rows. A deploy still writes a full row for the VM it just started (`runtime.ex:501`), and an adoption still writes a full row under the VM's lock (`api/adopt.ex:48–71`). An adoption gives no guest attribute, so it still erases the four (`api/adopt.ex:57–64`, `registry.ex:226–229`). That is tracked as bead `mjolnir-08hs.29` (second text, 2026-12-31; steer 6 and 9) and is not built here.
 3. It does not repair two names that share a file for a deploy or an adoption (bead `mjolnir-08hs.30`; D1, "Why step 4").
-4. A VM that an operator adopts before the deploy that created it has committed stays open (bead `mjolnir-k9rm`; `../../add-serialised-vm-stop/steer.md`, point 4).
+4. A VM that an operator adopts before the deploy that created it has committed stays open (bead `mjolnir-k9rm`; `../2027-01-01-add-serialised-vm-stop/steer.md`, point 4).
 5. `Registry.put/2`, `generation/1`, the displacement and the file format are unchanged. A row written by `set_domain/4` has the fields a row has today. The one addition beside the operation is the test seam of D5 in the registry's start options.
 
 ## D3. The comparison with `87eec25f`

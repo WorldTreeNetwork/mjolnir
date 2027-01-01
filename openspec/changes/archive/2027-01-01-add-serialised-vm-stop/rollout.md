@@ -1,6 +1,6 @@
 # Rollout record
 
-Deployed 2026-12-31. The record of both controller deploys of that day is [`../archive/2026-12-31-add-registry-complete-load/rollout.md`](../archive/2026-12-31-add-registry-complete-load/rollout.md).
+Deployed 2026-12-31. The record of both controller deploys of that day is [`../2026-12-31-add-registry-complete-load/rollout.md`](../2026-12-31-add-registry-complete-load/rollout.md).
 
 ## R5 — day-after check, 2027-01-01
 

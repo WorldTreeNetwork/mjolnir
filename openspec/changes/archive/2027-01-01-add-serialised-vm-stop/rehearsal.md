@@ -53,8 +53,8 @@ In the forced run the counter existed as soon as the edit had the lock, and the 
 | Name | Build | SHA-256 |
 |---|---|---|
 | gateway of RH0 | release, sources of `a39be848`; `native`, `systemd`, `config`, `priv` and `mix.lock` are the same at `4b91a66f` | `cc0707cc520cbe59bbe7d4a03dac090fb346c7ac6fe1ff651b1e8ebae90f9acd` |
-| gateway without typed endpoints (RH8) | release, `54f9c0b1`, the binary of the [parser change's rehearsal](../archive/2026-12-31-remove-elixir-gateway-parser/rehearsal.md) | `ab8033275c7348127c4b00fe4982c4cb9242b9d5451790dd16a6a175cabc8210` |
-| `dr-new` | `MIX_ENV=prod mix release`, `a39be848`, from the [last rehearsal](../archive/2026-12-31-add-registry-complete-load/rehearsal.md) | |
+| gateway without typed endpoints (RH8) | release, `54f9c0b1`, the binary of the [parser change's rehearsal](../2026-12-31-remove-elixir-gateway-parser/rehearsal.md) | `ab8033275c7348127c4b00fe4982c4cb9242b9d5451790dd16a6a175cabc8210` |
+| `dr-new` | `MIX_ENV=prod mix release`, `a39be848`, from the [last rehearsal](../2026-12-31-add-registry-complete-load/rehearsal.md) | |
 | `ss-new` | the same, `4b91a66f` | |
 
 - `ss-new` was built with the compile and release steps of `build-release.sh`, with the compiled dependencies of `dr-new` (same `mix.lock`) and the application compiled afresh. Not run of that script: `mix hex.audit`, the QUIC helper, the call page.

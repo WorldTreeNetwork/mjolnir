@@ -595,6 +595,25 @@ stops its previous VM. Living spec
 [`registry-complete-load`](../openspec/specs/registry-complete-load/spec.md)
 (`add-registry-complete-load` folded 2026-12-31).
 
+The stop itself is decided outside the deploy's process. For a routed
+deploy that displaced a distinct VM, `Mjolnir.Deploy.Stop` starts a worker
+and a keeper. The worker takes the previous VM's lock before it reads
+anything of that VM. It reads every condition in a fixed order, and it
+sends at most one stop request, to the process whose state it read. The
+request carries an expiry, computed from the clock reading that allowed
+the decision. The VM checks that expiry when it takes the request and
+refuses the request if it is late. The lock is held until the VM answers,
+its process ends, or the expiry passes. An edit of the base
+`gateway.toml` counts when it begins and when it ends
+(`BaseFile.transact/1`). If an edit was in flight at the deploy's note, or
+began before the decision read the counts, the VM is kept. The deploy arms
+one wake-up for its cutoff and returns when it handles that message or
+earlier. Scheduling can delay that return. It reports
+the previous VM as `stopped`, `kept (<word>)` or `unknown (<word>)`, by
+what it observed. Living spec
+[`serialised-vm-stop`](../openspec/specs/serialised-vm-stop/spec.md)
+(`add-serialised-vm-stop` folded 2027-01-01).
+
 An edit of an app's domain is one operation inside the registry process. It
 takes the row as it is at that moment, applies the app policy to it, checks
 that the stored file is that app's, and changes only the domain and the time

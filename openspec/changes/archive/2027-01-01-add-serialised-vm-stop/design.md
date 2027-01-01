@@ -2,7 +2,7 @@
 
 Second text of this change after its review, 2026-12-31: advise round 1 (`reviews/2026-12-31-advise-1.md`, send-back, eleven points) and steer 9 to 14. Written against `main` at `57d0f93d`; `lib/`, `test/` and `scripts/` are unchanged since `0bf37fbb`, so the line numbers are those of both. The text the review read is commit `ce2140bc`. Places amended now carry "(second text, 2026-12-31)"; the last section answers the review point by point.
 
-Third text, 2026-12-31: the split of steer 15, and nothing else. The registry's load rule moved to [`add-registry-complete-load`](../archive/2026-12-31-add-registry-complete-load/design.md) (`RL`, node `mjolnir-08hs.31`), which ships first: the rule of D1, condition R13 of D8, commit 0 of D10, tasks B0, TB10 and RH10, and the journal precondition of D12. What stays here is what this change relies on from it (D2) and the word a deploy gives a VM kept for that reason (D7). `lib/`, `test/` and `scripts/` are still those of `0bf37fbb`. Places amended now carry "(third text, 2026-12-31)".
+Third text, 2026-12-31: the split of steer 15, and nothing else. The registry's load rule moved to [`add-registry-complete-load`](../2026-12-31-add-registry-complete-load/design.md) (`RL`, node `mjolnir-08hs.31`), which ships first: the rule of D1, condition R13 of D8, commit 0 of D10, tasks B0, TB10 and RH10, and the journal precondition of D12. What stays here is what this change relies on from it (D2) and the word a deploy gives a VM kept for that reason (D7). `lib/`, `test/` and `scripts/` are still those of `0bf37fbb`. Places amended now carry "(third text, 2026-12-31)".
 
 Fourth text, 2026-12-31: advise round 2 (`reviews/2026-12-31-advise-2.md`, send-back, seven points, five of them repeats) and steer 17 to 23. D8 is rewritten: `vm.ex` and `deploy/runtime.ex` stay compared, by permitted hunks. D7's classification is rewritten as one total table. D5 has the guard as the reviewer states it and the bound the deploy holds itself. `lib/`, `test/` and `scripts/` are still those of `0bf37fbb`. Places amended now carry "(fourth text, 2026-12-31)"; the last section answers round 2. One fork is reported with this text, on the division of D8.
 
@@ -14,7 +14,7 @@ Seventh text, 2026-12-31: advise round 5 (`reviews/2026-12-31-advise-5.md`, send
 
 Eighth text, 2026-12-31: advise round 6 (`reviews/2026-12-31-advise-6.md`, send-back, six points, none against the design) and steer 41 to 43. Only the lines those points name are changed, and they carry "(eighth text, 2026-12-31)"; the last section answers round 6.
 
-**Steer n** is point n of [`steer.md`](steer.md). `DE` is [`add-domain-edit-on-current-row`](../archive/2026-12-31-add-domain-edit-on-current-row/design.md), now at its fifth text (`e2081653`; fourth text, 2026-12-31: this line named its second), which ships first (steer 1). `RL` is at its second text (`fa989d9f`). Every rule is stated here once (steer 8); [`proposal.md`](proposal.md), [`tasks.md`](tasks.md) and the [spec delta](specs/serialised-vm-stop/spec.md) cite decisions by number.
+**Steer n** is point n of [`steer.md`](steer.md). `DE` is [`add-domain-edit-on-current-row`](../2026-12-31-add-domain-edit-on-current-row/design.md), now at its fifth text (`e2081653`; fourth text, 2026-12-31: this line named its second), which ships first (steer 1). `RL` is at its second text (`fa989d9f`). Every rule is stated here once (steer 8); [`proposal.md`](proposal.md), [`tasks.md`](tasks.md) and the [spec delta](specs/serialised-vm-stop/spec.md) cite decisions by number.
 
 **Numbering.** The decisions keep the numbers of the first text (`c0dcf4ca`), so that the steer's references hold. D2 states what this change relies on from `DE` and, since the third text, from `RL`.
 
@@ -37,7 +37,7 @@ Everything else this text says of reporting is description and best effort: when
 
 Advise round 1 tried the argument first: claims C1 to C5 hold, and C6 was broken as an exhaustive proof by a registry that had skipped a row at its start. C6 is rewritten below and claims what holds (second text, 2026-12-31).
 
-**The schedule the earlier reviews gave** (`../archive/2026-12-31-add-gateway-serving-query/reviews/2026-12-29-advise-1.md`, must-fix 1). H is the app's name.
+**The schedule the earlier reviews gave** (`../2026-12-31-add-gateway-serving-query/reviews/2026-12-29-advise-1.md`, must-fix 1). H is the app's name.
 
 1. A deploy replaces A with B. Its publication is confirmed: H is served at B.
 2. A second deploy replaces B with C. Its registry write names C (`deploy/runtime.ex:433–443`, `501`). Its publication has written the generated file and its reload is held just before the gateway swaps tables.
@@ -341,7 +341,7 @@ On an uncertain dispatch the deploy does not send again and does not kill by id 
 - **S2** (second text, 2026-12-31): "the route is confirmed; previous VM `<id>` was not stopped (`<word>`) and may still be running. Check that no route or app still uses it before mj kill `<id>`. Until then both versions can run, including scheduled jobs against a shared database."
 - **S3** (second text, 2026-12-31): "the route is confirmed; a stop may have been sent to previous VM `<id>`, and it was not seen to end cleanly (`<word>`). It may have ended, may be ending or may still be running: see mj info `<id>`. Check that no route or app still uses it before mj kill `<id>`."
 
-This corrects finding F1 of the `RP` rehearsal (`../archive/2026-12-31-remove-elixir-gateway-parser/rehearsal.md`): a VM kept after a confirmed route is no longer reported as "the route is not confirmed".
+This corrects finding F1 of the `RP` rehearsal (`../2026-12-31-remove-elixir-gateway-parser/rehearsal.md`): a VM kept after a confirmed route is no longer reported as "the route is not confirmed".
 
 *Not chosen: also `route: "confirmed"` for a VM kept after a confirmed route.* It changes the meaning of an absent `route` field and on the order of a hundred assertions (steer 6).
 *Not chosen: journal words only.* The deployer would still read "the route is not confirmed" for a confirmed route.
@@ -539,7 +539,7 @@ The tests against the real gateway need the hooked binary (`cargo test --no-run`
 
 ## D12. Rehearsal, rollout and the way back
 
-*(Fifth text, 2026-12-31; steer 29, 30; steer 17 of `DE` and steer 21 of `RL`: rewritten. The rules of a controller rollout are [`../archive/2026-12-31-add-registry-complete-load/rollout-plan.md`](../archive/2026-12-31-add-registry-complete-load/rollout-plan.md), "the plan", and bind here by reference. The earlier texts cited `DE`'s D6 for them and said `RL` and `DE` deploy in either order; both are superseded.)*
+*(Fifth text, 2026-12-31; steer 29, 30; steer 17 of `DE` and steer 21 of `RL`: rewritten. The rules of a controller rollout are [`../2026-12-31-add-registry-complete-load/rollout-plan.md`](../2026-12-31-add-registry-complete-load/rollout-plan.md), "the plan", and bind here by reference. The earlier texts cited `DE`'s D6 for them and said `RL` and `DE` deploy in either order; both are superseded.)*
 
 **From the plan, without restating:** the certificate-store precondition and its second read; the registry precondition; the hold; the base line; the deploy command; the table "After the deploy"; "The end of a test step"; the way back and when it is credited. Nothing is deployed before the plan is accepted.
 
@@ -558,7 +558,7 @@ The tests against the real gateway need the hooked binary (`cargo test --no-run`
 
 ## Answers to what the draft owed
 
-"Review n" is `../archive/2026-12-31-add-gateway-serving-query/reviews/2026-12-29-advise-n.md`.
+"Review n" is `../2026-12-31-add-gateway-serving-query/reviews/2026-12-29-advise-n.md`.
 
 | Owed | Answer |
 |---|---|

@@ -14,6 +14,15 @@ text mean that change and its
 [`design.md`](../../changes/archive/2026-12-31-remove-elixir-gateway-parser/design.md).
 Its "Excluded" paragraph lost the domain edit on 2026-12-31, closed by
 [`app-domain-edit`](../app-domain-edit/spec.md) (node `mjolnir-08hs.28`).
+On 2027-01-01
+[`add-serialised-vm-stop`](../../changes/archive/2027-01-01-add-serialised-vm-stop/proposal.md)
+(node `mjolnir-08hs.9`) rebased every stop this spec promises: that
+requirement, the sentence of "One more look before the stop can only keep
+the VM" on the result it reports, and each scenario that ends in a stop now
+name its [`design.md`](../../changes/archive/2027-01-01-add-serialised-vm-stop/design.md)
+and [`registry-complete-load`](../registry-complete-load/spec.md), and the
+Excluded paragraph lost what that change closed. Its own requirements:
+[`serialised-vm-stop`](../serialised-vm-stop/spec.md).
 The rule that a replaced VM is stopped only
 after the gateway has applied the new route:
 [`gateway-certs`](../gateway-certs/spec.md).
@@ -370,9 +379,9 @@ The controller SHALL read a reply under one time limit that covers connecting, r
 - AND from the fourth the caller receives the head of the answer and the answers to its questions, and nothing else
 
 ### Requirement: A stop needs every condition the earlier controller needed
-The controller SHALL decide the stop of a deploy's previous VM where the controller of commit `87eec25f` decides it, in the deploy's process and under the same lock, and SHALL evaluate every condition of that controller on the same input: the body of the publication's `config check`, the registry count and epoch read last, and the registered process compared immediately before the stop is sent. Where supplied, the endpoint of a route in that body SHALL be the one the gateway's loader parsed, compared as design D4 and D5 say; a route without one is judged by design D4. A stop SHALL NOT be sent unless every one of those conditions holds. For a check whose routes all carry an endpoint, three things SHALL differ from that controller and nothing else: the evidence on which a publication counts as applied by the gateway, one added condition before the stop, and a route whose address is written with the scope id zero, which is compared as the address it is; and with the setting `off`, and whenever a publication is confirmed by inference, only the third SHALL differ. For a check whose routes carry no endpoint, which is the check of a gateway binary older than this change, the previous VM of an app with a routed domain SHALL be kept, however the publication was confirmed and under every value of the setting (design D6).
+The controller SHALL decide the stop of a deploy's previous VM where the controller of commit `87eec25f` decides it, in a process the deploy starts for that decision, under the same lock, and SHALL evaluate every condition of that controller on the same input: the body of the publication's `config check`, the registry count and epoch read last, and the registered process compared at step 7 of design D3 of `add-serialised-vm-stop`, after which the stop goes to that process and to no other. Where supplied, the endpoint of a route in that body SHALL be the one the gateway's loader parsed, compared as design D4 and D5 say; a route without one is judged by design D4. A stop SHALL NOT be sent unless every one of those conditions holds. For a check whose routes all carry an endpoint, three things SHALL differ from that controller, and besides them only what design D3 to D7 of `add-serialised-vm-stop` and the requirement of `registry-complete-load` add: the evidence on which a publication counts as applied by the gateway, one added condition before the stop, and a route whose address is written with the scope id zero, which is compared as the address it is; and with the setting `off`, and whenever a publication is confirmed by inference, only the third and those additions SHALL differ. For a check whose routes carry no endpoint, which is the check of a gateway binary older than this change, the previous VM of an app with a routed domain SHALL be kept, however the publication was confirmed and under every value of the setting (design D6). Where this requirement or its scenarios promise that a previous VM is stopped, the promise is subject to the conditions that design D3 to D7 of `add-serialised-vm-stop` and the requirement of `registry-complete-load` add.
 
-Excluded. This requirement and the next do not promise that no sequence of events can stop a VM that is still routed. They do not cover: any change of the gateway's table after the instant that the answer to the question before the stop describes; a later publication of the controller that changes what is served while a stop is decided; a certificate install that writes an older base file back; a stop that was sent and not seen to finish, which may take effect later (all owned by bead `mjolnir-08hs.9`); a VM that an operator adopts before the deploy that created it has committed (bead `mjolnir-k9rm`); a kept VM, which nothing stops later (bead `mjolnir-migo`); who wrote `applied-config` when a publication is confirmed by inference (node `mjolnir-08hs.7`); a listener inherited from a process that has died; an app without a domain, whose previous VM is stopped at once as before; the health of the new VM, connections opened under an earlier table, and the reuse of an address.
+Excluded. This requirement and the next do not promise that no sequence of events can stop a VM that is still routed. They do not cover: any change of the gateway's table after the instant that the answer to the question before the stop describes, and any other change after the step of design D3 of `add-serialised-vm-stop` that observed it (limit 7 of its design D9); when a deciding process dies and when its lock is free (limit 8); a registry `delete` whose file could not be removed (limit 9); a render that gives another VM the previous VM's address by the allocator's fallback (bug `mjolnir-08hs.34`); a VM that an operator adopts before the deploy that created it has committed (bead `mjolnir-k9rm`); a kept VM, which nothing stops later (bead `mjolnir-migo`); who wrote `applied-config` when a publication is confirmed by inference (node `mjolnir-08hs.7`); a listener inherited from a process that has died; an app without a domain, whose previous VM is stopped at once as before; the health of the new VM, connections opened under an earlier table, and the reuse of an address.
 
 #### Scenario: Every keep of the earlier controller
 - GIVEN each case of the earlier controller's cutover tests in which a deploy that displaced a VM of an app with a routed domain keeps that VM, other than the case of a marker that is late
@@ -387,19 +396,19 @@ Excluded. This requirement and the next do not promise that no sequence of event
 #### Scenario: The registered process changes just before the stop
 - GIVEN a deploy whose every other condition holds and whose question to the gateway was answered in its favour
 - AND the VM registry has restarted, so that the previous VM's process is no longer the registered one
-- WHEN the deploy comes to send the stop
+- WHEN the decision looks the previous VM's process up for the last time
 - THEN nothing is sent and the previous VM keeps running
 
 #### Scenario: Confirmed by the gateway where the marker would have been late
 - GIVEN a gateway that applies the file at once and writes `applied-config` only after the publication's deadline
 - WHEN a redeploy publishes its route and the gateway answers
-- THEN the publication is confirmed and the previous VM is stopped
+- THEN the publication is confirmed and the previous VM is stopped when the conditions that design D3 to D7 of `add-serialised-vm-stop` and the requirement of `registry-complete-load` add hold as well
 - AND with the setting `off` the same case keeps the previous VM
 
 #### Scenario: A scope id written as zero
 - GIVEN a gateway configuration that holds a route of another name to `[fe80::1%0]:80`
 - WHEN an app is redeployed and its publication is confirmed
-- THEN the previous VM is stopped when every other condition holds
+- THEN the previous VM is stopped when every other condition holds, the conditions that design D3 to D7 of `add-serialised-vm-stop` and the requirement of `registry-complete-load` add among them
 - AND with a scope id that is not zero in that route the previous VM keeps running
 
 #### Scenario: An earlier gateway binary, under every setting
@@ -409,19 +418,19 @@ Excluded. This requirement and the next do not promise that no sequence of event
 - AND the previous VM keeps running in both
 
 ### Requirement: One more look before the stop can only keep the VM
-When a publication was confirmed by the gateway, the deploy SHALL ask the gateway once more after every earlier condition has held and before it reads the registry count. It SHALL send the stop only when that answer passes every check; comes from the instance that confirmed the publication, with a generation not lower; shows the gateway at rest with its most recent reload applied; shows the app's domain served at the new VM's address and port alone; and shows no route declaration that points to the previous VM's address. In every other case, which includes no entry at the socket path, no answer in time and a reload in flight, the deploy SHALL keep the previous VM and SHALL report it by name as possibly still running, with the result it gives today for a route that is not confirmed. This condition SHALL NOT replace or relax any other condition, and SHALL NOT be asked when the publication was confirmed by inference. It does not exclude a change of the gateway's table after the instant that the answer describes; that is under "Excluded" in the requirement before this one.
+When a publication was confirmed by the gateway, the deploy SHALL ask the gateway once more after every earlier condition has held and before it reads the registry count. It SHALL send the stop only when that answer passes every check; comes from the instance that confirmed the publication, with a generation not lower; shows the gateway at rest with its most recent reload applied; shows the app's domain served at the new VM's address and port alone; and shows no route declaration that points to the previous VM's address. In every other case, which includes no entry at the socket path, no answer in time and a reload in flight, the deploy SHALL keep the previous VM and SHALL report it by name as possibly still running, with the result of design D7 of `add-serialised-vm-stop`. This condition SHALL NOT replace or relax any other condition, and SHALL NOT be asked when the publication was confirmed by inference. It does not exclude a change of the gateway's table after the instant that the answer describes; that is under "Excluded" in the requirement before this one.
 
 #### Scenario: Nothing changed
 - GIVEN a redeploy that replaced VM A with VM B, confirmed by the gateway, and a gateway whose table has not changed since
 - WHEN the deploy comes to its stop
-- THEN it asks the gateway once, reads the registry count after the answer, and stops A
+- THEN it asks the gateway once, reads the registry count after the answer, and A is stopped when the conditions that design D3 to D7 of `add-serialised-vm-stop` and the requirement of `registry-complete-load` add hold as well
 
 #### Scenario: A route to the previous VM is live just before the stop
 - GIVEN a redeploy that replaced VM A with VM B, confirmed by the gateway
 - AND a reload that has finished since then has made another hostname point to A's address
 - WHEN the deploy comes to its stop
 - THEN A keeps running and the deploy names it
-- AND with the setting `off` the same case stops A
+- AND with the setting `off` the same case stops A when the conditions that design D3 to D7 of `add-serialised-vm-stop` and the requirement of `registry-complete-load` add hold as well
 
 #### Scenario: A route to the previous VM's address on port 0 is live
 - GIVEN the same deploy, and a reload since then that added a route of another name to A's address on port 0
@@ -456,7 +465,7 @@ When a publication was confirmed by the gateway, the deploy SHALL ask the gatewa
 #### Scenario: A publication confirmed by inference
 - GIVEN a publication confirmed by inference, and a socket that has appeared since
 - WHEN the deploy comes to its stop
-- THEN the gateway is not asked, and the stop is decided as before this change
+- THEN the gateway is not asked, and the stop is decided without a question to the gateway, on the body of the publication's own check, and by design D3 to D7 of `add-serialised-vm-stop` and the requirement of `registry-complete-load`
 
 ### Requirement: Nothing is written when the gateway already serves the routes
 The controller SHALL NOT write the generated file and SHALL NOT signal a reload when all of these hold: the gateway answers and is at rest; its most recent reload was applied; the generated file on disk holds exactly the routes the controller would write; the gateway's declarations from that file are exactly those routes; each of those routes is served alone at its address in the gateway's answer; and a fresh `config check` of the files on disk, which the controller SHALL run after it has that answer and under the publication's deadline, has the digest that is in the answer. The controller SHALL read the generated file for this comparison after it has the answer as well. When any of them does not hold it SHALL publish in the normal way. A publication that ends without a write SHALL hand on the body of that later check, whether or not a deploy is waiting for it, and is a confirmation and nothing more: a stop after it is decided by the same conditions as after any other confirmation.
@@ -490,7 +499,7 @@ The controller SHALL NOT write the generated file and SHALL NOT signal a reload 
 - WHEN the pass that the deploy waits for runs
 - THEN nothing is written and no reload is signalled
 - AND the body the deploy judges is the body of a `config check` that was run after the gateway's answer
-- AND A is stopped
+- AND A is stopped when the conditions that design D3 to D7 of `add-serialised-vm-stop` and the requirement of `registry-complete-load` add hold as well
 
 #### Scenario: The disk was clean before the table was
 - GIVEN a deploy that replaced VM A with VM B, whose route an earlier pass has already published, and a hand-written drop-in, loaded by the gateway, that routes another name to A's address
@@ -543,7 +552,7 @@ While the gateway still writes `applied-config`, the controller SHALL confirm by
 - GIVEN no entry at the socket path when the controller asked after the rename, and the setting `auto`
 - WHEN a socket appears and answers before the publication and its stop have ended
 - THEN the publication is confirmed by the marker
-- AND the stop is decided as before this change, and the socket is not asked
+- AND the stop is decided without a question to the gateway, on the body of the publication's own check, and by design D3 to D7 of `add-serialised-vm-stop` and the requirement of `registry-complete-load`, and the socket is not asked
 
 #### Scenario: The socket disappears after it answered
 - GIVEN the gateway answered when the count was noted
