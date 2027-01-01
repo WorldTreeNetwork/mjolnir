@@ -105,7 +105,7 @@ Snapshot `gateway-restructure-test-vm-2026-12-30`, `--memory 8192`. No KVM there
 - [x] R2 As the plan.
 - [x] R3 **This change's test step** (D12): a routed redeploy of the owner's test app. Its assertions: no `route` field, the journal line `previous VM <id> stopped`, and that VM gone from `mj list`. Recorded: the test app's row. Then the plan's "The end of a test step". *Two routed redeploys, 2026-12-31: `identikey-website` 15:54 and `taskmaster` 16:03 UTC. Both have the line `previous VM <id> stopped`, and both VMs are gone from `mj list`. The `route` field was not captured (`../archive/2026-12-31-add-registry-complete-load/rollout.md`).*
 - [x] R4 **Way back**, by the plan, with D12's two additions: the settings read and the quiet interval kept before the restart; after it, the displacement records since this change went live read and each displaced VM looked at, before any `mj kill`. *Not needed (2026-12-31).*
-- [ ] R5 **One day after.** The displacement records of the day are read (D12), and for each the decision line beside it, when there is one. Every displaced VM whose line is not `stopped`, or is missing, is looked at itself and reported to the orchestrator with its lines. `base` is expected beside any pass through the base-file lock. Nothing is counted.
+- [x] R5 **One day after.** The displacement records of the day are read (D12), and for each the decision line beside it, when there is one. Every displaced VM whose line is not `stopped`, or is missing, is looked at itself and reported to the orchestrator with its lines. `base` is expected beside any pass through the base-file lock. Nothing is counted.
 
 ## Afterwards
 
